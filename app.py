@@ -1763,7 +1763,7 @@ def require_setup_if_no_users():
 def enforce_role_permissions():
     if not current_user.is_authenticated or request.endpoint in {"static", "logout", "dashboard"}:
         return
-    admin_endpoints = {"settings", "update_routing_settings", "update_quote_model", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "flow_page", "flow_save", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import",
+    admin_endpoints = {"settings", "update_routing_settings", "update_quote_model", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "flow_page", "flow_save", "flow_network", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import",
                        "job_analytics", "cooper_account", "test_cooper_account", "check_cooper_prices", "cancel_cooper_price_sync", "cooper_sync_preview",
                        "apply_cooper_prices", "start_cooper_catalog", "unconfirmed_switch", "update_job_materials_from_cooper",
                        "labor_calculator", "upload_labor_reference", "apply_labor_proposals", "ask_mike", "update_labor_rate", "download_cooper_listener"}
@@ -8902,7 +8902,55 @@ def flow_page():
         data = flow_clean(json.loads(chart.data_json)) if chart.data_json else {"nodes": [], "edges": []}
     except ValueError:
         data = {"nodes": [], "edges": []}
-    return render_template("flow.html", chart=chart, data=data)
+    return render_template("flow.html", chart=chart, data=data, network=network_data(), network_view=request.args.get("view") == "network")
+
+
+# ---------------- Power House Flow: the live jobs network ----------------
+# The same page, switched to a network: the eight stages of a job as boxes joined by lines, every open job a chip (its
+# client) in the box it is in now. Read only. The stages are the job statuses grouped as the office talks about them.
+NETWORK_STAGES = [
+    ("new", "New request", ("new_request", "review_scheduled"), "Just came in, or the site visit is booked"),
+    ("quote", "Needs a quote", ("working_quote",), "Site visit done: build the quote"),
+    ("meeting", "Quote meeting set", ("quote_scheduled",), "A time is booked to go over the quote"),
+    ("waiting", "Waiting on client", ("awaiting_decision",), "Quote shown, waiting for a yes"),
+    ("approved", "Approved", ("approved",), "They said yes: get it on the calendar"),
+    ("scheduled", "Scheduled", ("scheduled",), "On the calendar, work not started"),
+    ("working", "In progress", ("active",), "The crew is on it"),
+    ("done", "Done", ("completed",), "Finished (last 30 days)"),
+]
+NETWORK_STAGE_OF = {status: key for key, _label, statuses, _hint in NETWORK_STAGES for status in statuses}
+NETWORK_DONE_DAYS = 30
+
+
+def network_data():
+    """Every open job by stage (and jobs finished in the last 30 days), for the live network."""
+    since = datetime.utcnow() - timedelta(days=NETWORK_DONE_DAYS)
+    jobs = (Job.query.options(db.joinedload(Job.client))
+            .filter(Job.status.in_(list(NETWORK_STAGE_OF)))
+            .filter(db.or_(Job.status != "completed", Job.updated_at >= since))
+            .order_by(Job.updated_at.desc()).limit(600).all())
+    rows = []
+    for job in jobs:
+        when, said = None, ""
+        if job.status in ("scheduled", "active") and job.work_start_date:
+            when, said = job.work_start_date.isoformat(), "Work starts"
+        elif job.status == "quote_scheduled" and job.quote_presentation_at:
+            when, said = job.quote_presentation_at.date().isoformat(), "Quote meeting"
+        elif job.status == "review_scheduled" and job.review_at:
+            when, said = job.review_at.date().isoformat(), "Site visit"
+        rows.append({"id": job.id, "number": job.job_number, "client": job.client.full_name if job.client else "No client",
+                     "client_id": job.client_id, "title": job.title, "stage": NETWORK_STAGE_OF[job.status], "status": job.status_label,
+                     "url": url_for("job_detail", job_id=job.id), "when": when, "when_said": said,
+                     "updated": job.updated_at.isoformat(timespec="minutes") if job.updated_at else ""})
+    counts = {key: sum(1 for r in rows if r["stage"] == key) for key, *_ in NETWORK_STAGES}
+    return {"stages": [{"key": key, "label": label, "hint": hint, "count": counts[key]} for key, label, _s, hint in NETWORK_STAGES],
+            "jobs": rows, "declined": Job.query.filter_by(status="declined").count(), "at": datetime.utcnow().isoformat(timespec="seconds")}
+
+
+@app.route("/flow/network.json")
+@login_required
+def flow_network():
+    return jsonify(network_data())
 
 
 @app.route("/flow/save", methods=["POST"])
