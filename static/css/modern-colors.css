@@ -484,3 +484,8 @@
 :where(html[data-theme="modern"]) .tier-order-warn { border-left: 3px solid #a70a0a; }
 :where(html[data-theme="modern"]) .price-suggestion .pick-thumb { background: #16141f; }
 :where(html[data-theme="modern"]) .price-suggestion .pick-thumb-none { background: var(--panel-soft, rgba(30, 22, 70, 0.036)); }
+:where(html[data-theme="modern"]) .flow-view-btn[aria-selected="true"] { box-shadow: 0 1px 4px rgba(30, 22, 70, 0.087); }
+:where(html[data-theme="modern"]) .fn-stage { box-shadow: 0 6px 20px rgba(30, 22, 70, 0.063); }
+:where(html[data-theme="modern"]) .fn-count { color: #16141f; }
+:where(html[data-theme="modern"]) .fn-ghost { box-shadow: 0 12px 28px rgba(30, 22, 70, 0.122); }
+:where(html[data-theme="modern"]) .fn-stage.is-match { box-shadow: 0 0 0 2px var(--accent), 0 6px 20px rgba(30, 22, 70, 0.063); }

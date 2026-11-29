@@ -4,6 +4,10 @@
 <div class="flow-page" id="flow-app" data-save-url="{{ url_for('flow_save') }}" data-csrf="{{ csrf_token() }}" data-version="{{ chart.version }}">
   <div class="page-heading heading-actions flow-heading">
     <div><span class="eyebrow">Planning</span><h1>Power House Flow</h1><p>How the business runs, from the first call to the last step. Mark each step by how much the software handles today, so it is clear what to build next.</p></div>
+    <div class="flow-view-switch" role="tablist" aria-label="View">
+      <button type="button" role="tab" class="flow-view-btn" data-flow-view="chart" aria-selected="{{ 'false' if network_view else 'true' }}">⇶ Flow chart</button>
+      <button type="button" role="tab" class="flow-view-btn" data-flow-view="network" aria-selected="{{ 'true' if network_view else 'false' }}">◉ Where jobs are</button>
+    </div>
     <div class="flow-toolbar" role="toolbar" aria-label="Flow tools">
       <span class="flow-saved" id="flow-saved" aria-live="polite"{% if chart.updated_at %} title="Last saved {{ chart.updated_at.strftime('%b %-d, %Y %-I:%M %p') }} UTC{% if chart.updated_by %} by {{ chart.updated_by.username }}{% endif %}"{% endif %}>{% if chart.updated_at %}Saved {{ chart.updated_at.strftime('%b %-d') }}{% if chart.updated_by %} by {{ chart.updated_by.username }}{% endif %}{% endif %}</span>
       <button type="button" class="btn btn-secondary btn-small" data-flow="undo" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
@@ -13,7 +17,23 @@
     </div>
   </div>
 
-  <div class="flow-layout">
+  <section class="flow-network panel" id="flow-network" data-url="{{ url_for('flow_network') }}" hidden>
+    <div class="fn-head">
+      <div><h2>Where every job is</h2><p class="muted">Each box is a stage, in order. Every chip is a job, named by its client: click it to open the job. Jobs that moved since you last looked jump to their new box.</p></div>
+      <label class="fn-find"><span class="sr-only">Find a client or job</span><input type="search" placeholder="Find a client or job #" data-fn-find></label>
+    </div>
+    <div class="fn-board" data-fn-board>
+      <svg class="fn-lines" data-fn-lines aria-hidden="true"></svg>
+      {% for stage in network.stages %}<article class="fn-stage fn-stage-{{ stage.key }}" data-fn-stage="{{ stage.key }}" style="--n: {{ loop.index0 }}">
+        <header><span class="fn-step">{{ loop.index }}</span><strong>{{ stage.label }}</strong><b class="fn-count" data-fn-count>{{ stage.count }}</b></header>
+        <small class="fn-hint">{{ stage.hint }}</small>
+        <div class="fn-chips" data-fn-chips></div>
+      </article>{% endfor %}
+    </div>
+    <p class="fn-foot muted"><span data-fn-declined>{{ network.declined }}</span> declined or closed jobs are not shown. Updates every minute.</p>
+  </section>
+
+  <div class="flow-layout" data-flow-chart>
     <div class="flow-stage panel" id="flow-stage">
       <div class="flow-linking" id="flow-linking" hidden>Click the step this one leads to. <button type="button" class="btn btn-small btn-secondary" data-flow="cancel-link">Cancel</button></div>
       <div class="flow-empty" id="flow-empty" hidden>
@@ -33,5 +53,7 @@
   </div>
 </div>
 <script id="flow-data" type="application/json">{{ data|tojson }}</script>
+<script id="flow-network-data" type="application/json">{{ network|tojson }}</script>
 <script src="{{ url_for('static', filename='js/flow.js', v=asset_version) }}"></script>
+<script src="{{ url_for('static', filename='js/flow-network.js', v=asset_version) }}"></script>
 {% endblock %}
