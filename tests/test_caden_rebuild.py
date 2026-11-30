@@ -115,7 +115,8 @@ names = [c.get("text", {}).get("format", {}).get("name") for c in CALLS]
 check(names[0] == "powerhouse_job_scope" and "powerhouse_quote_plan" in names and names.index("powerhouse_quote_plan") > 0,
       "the scope is worked out first, then priced (%s)" % names)
 scope_call = CALLS[0]
-check(scope_call["model"] == "gpt-5" and scope_call.get("reasoning", {}).get("effort") == "medium", "quotes are built by a reasoning model")
+check(scope_call["model"] == "gpt-5" and scope_call.get("reasoning", {}).get("effort") == "low" and scope_call.get("timeout") == m.STEP_TIMEOUTS["powerhouse_job_scope"],
+      "quotes are built by a reasoning model, thinking at 'low' with a time limit per step (to stay under 3 minutes)")
 check("Romex connector" in scope_call["instructions"] and "UF-B" in scope_call["instructions"], "the scope step is given the electrical knowledge")
 plan = next(c for c in CALLS if c.get("text", {}).get("format", {}).get("name") == "powerhouse_quote_plan")
 check("JOB_SCOPE" in plan["instructions"] and "CATALOG_MATCHES" in plan["instructions"] and '"price_item_id": %d' % ids["conn"] in plan["instructions"],
@@ -124,7 +125,7 @@ library = plan["instructions"].split("PRICE_LIBRARY")[1].split("MIKE_LABOR_ADVIS
 check("Whole home surge protector" not in library and "6in LED wafer light" in library, "not a dump of the whole Pricing Sheet: only what matched the scope")
 check("powerhouse_client_wording" in names, "a line that read wrong was sent back to be rewritten")
 review_calls = [c for c in CALLS if c.get("text", {}).get("format", {}).get("name") == "powerhouse_peer_review"]
-check(len(review_calls) == 2 and "Caden" in review_calls[0]["instructions"] and "Romex" in review_calls[0]["instructions"]
+check(len(review_calls) == 1 and "Caden" in review_calls[0]["instructions"] and "Romex" in review_calls[0]["instructions"]
       and "6in LED wafer light" in review_calls[0]["input"], "Caleb peer-reviews every priced line of the draft before anyone sees it")
 plans = [c for c in CALLS if c.get("text", {}).get("format", {}).get("name") == "powerhouse_quote_plan"]
 check(any("No cable connectors at the lights." in json.dumps(c.get("input")) for c in plans), "Caden gets Caleb's findings and rebuilds")
@@ -136,14 +137,16 @@ with app.app_context():
           "and the quote has the rewritten line, never the mangled one")
     check(q.scope and q.scope["site"].startswith("Finished single-family kitchen") and len(q.scope["tiers"][0]["components"]) == 4,
           "how Caden worked it out is kept on the quote")
-    check(q.labor_suggestions.get(str(ids["conn"]), {}).get("hours") == 0.05, "Mike's time for the item with 0 hr is filled in right after the build")
-    check(q.review and q.review["approved"] and q.review["fixed"] == ["Gold: No cable connectors at the lights."] and q.review["rounds"] == 2,
+    check(q.review and q.review["approved"] and q.review["fixed"] == ["Gold: No cable connectors at the lights."] and q.review["rounds"] == 2 and q.review["summary"] == "Caden fixed what Caleb found.",
           "the review is kept: approved after Caden fixed what Caleb found")
     check("Cable connectors at every light" in q.options[1].bullets, "and the quote is the revised one")
     check("Peer review (Caleb): Caleb reviewed the draft and Caden fixed 1 point(s)" in q.messages[-1].content or any("Peer review (Caleb)" in x.content for x in q.messages if x.role == "assistant"),
           "Caden's message says Caleb reviewed it")
 page = owner.get(url).get_data(as_text=True)
-check("✓ Caleb reviewed it" in page and "Fixed before you saw it (1)" in page and "Complete and to code now." in page, "the draft shows Caleb's peer review")
+check("✓ Caleb reviewed it" in page and "Fixed before you saw it (1)" in page and "Caden fixed what Caleb found." in page, "the draft shows Caleb's peer review")
+r = owner.post("/quotes/%d/labor-suggestions" % quote_id, data=CSRF, headers={"Accept": "application/json"})
+check(r.json["suggestions"].get(str(ids["conn"]), {}).get("hours") == 0.05, "Mike's time for the item with 0 hr is asked for by the draft (the quote never waits for it)")
+page = owner.get(url).get_data(as_text=True)
 check("How Caden worked it out" in page and "One at every light and the switch box." in page and "What Caden assumed about the site" in page,
       "the draft shows the parts list and why")
 check('value="0.05"' in page and "A connector takes a few minutes." in page, "and Mike's time is ready to Accept")
