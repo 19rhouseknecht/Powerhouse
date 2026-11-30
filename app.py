@@ -3447,17 +3447,50 @@ def use_service_for_missing(quote, key, service):
     return redirect(url_for("quote_assistant", job_id=quote.job_id) + ("#needs-price" if quote.has_missing_pricing else ""))
 
 
+SEARCH_CANDIDATES = 1500
+
+
+def rank_sheet_search(typed, items):
+    """Best first for what was typed: the exact name (or Cooper part number), then names that start with it, then names that
+    hold it, then the most of its words; confirmed items before Unconfirmed, priced before $0, shorter names first."""
+    wanted = canonical_item_name(typed)
+    words = wanted.split()
+    part = canonical_part_number(typed)
+
+    def score(item):
+        name = canonical_item_name(item.name)
+        points = 0
+        if wanted and name == wanted:
+            points += 1000
+        elif wanted and name.startswith(wanted):
+            points += 500
+        elif wanted and wanted in name:
+            points += 300
+        if part and len(part) >= 4 and canonical_part_number(item.cooper_part_number) == part:
+            points += 900
+        have = set(name.split())
+        points += 25 * sum(1 for w in words if w in have) + 5 * sum(1 for w in words if w in name)
+        if item.category == UNCONFIRMED:
+            points -= 60
+        if not item.price or item.price <= 0:
+            points -= 40
+        return (-points, len(item.name), item.name)
+    return sorted(items, key=score)
+
+
 @app.route("/quoting/pricing/find.json")
 @login_required
 def find_pricing_items():
-    """Pricing Sheet items (Unconfirmed included) and Services matching what was typed, for matching an item on a quote."""
+    """Pricing Sheet items (Unconfirmed included) and Services matching what was typed, for matching an item on a quote.
+    Ranked (rank_sheet_search), so the item whose exact name was typed is first however many others share its words; items
+    without a price are listed too (marked) so a typed name is never "not found"."""
     words = [w for w in re.split(r"\s+", request.args.get("q", "").strip()) if w][:6]
     if not words or not any(current_user.can(p) for p in ("view_quoting", "view_jobs", "view_services", "view_pricing")):
         return jsonify({"results": []})
     only_items = request.args.get("items") == "1" or not current_user.can("view_quoting")      # a job's materials: Pricing Sheet items only
-    items = PriceItem.query.filter(PriceItem.active.is_(True))
-    if request.args.get("unpriced") != "1":                  # the service form also offers items still without a price
-        items = items.filter(PriceItem.price > 0)
+    typed = " ".join(words)
+    base = PriceItem.query.filter(PriceItem.active.is_(True))
+    items = base
     services = Service.query
     for word in words:
         like = f"%{word}%"
@@ -3469,9 +3502,16 @@ def find_pricing_items():
                                    for s in services.order_by(Service.name).limit(15 if only_services else 5).all()]
     if only_services:
         return jsonify({"results": found})
-    rows = items.order_by(PriceItem.category == UNCONFIRMED, PriceItem.name).limit(20).all()
+    exact = base.filter(db.or_(db.func.lower(PriceItem.name) == typed.lower(), PriceItem.name.ilike(f"{typed}%"),
+                               db.func.lower(PriceItem.cooper_part_number) == typed.lower())).limit(50).all()
+    pool = items.order_by(db.func.length(PriceItem.name)).limit(SEARCH_CANDIDATES).all()
+    if not pool and len(words) > 1:                          # no item holds every word: the ones holding the most of them
+        hits = sum(db.case((PriceItem.name.ilike(f"%{w}%"), 1), else_=0) for w in words)
+        pool = base.filter(db.or_(*[PriceItem.name.ilike(f"%{w}%") for w in words])).order_by(hits.desc()).limit(SEARCH_CANDIDATES).all()
+    rows = rank_sheet_search(typed, list(dict.fromkeys(exact + pool)))[:20]
     found += [{"id": str(i.id), "name": i.name, "kind": "Pricing Sheet" + (" (Unconfirmed)" if i.category == UNCONFIRMED else ""),
-               "price": round(i.price, 2), "unit": i.unit, "part": i.cooper_part_number,
+               "price": round(i.price, 2), "unit": i.unit, "part": i.cooper_part_number, "no_price": not i.price or i.price <= 0,
+               "profile": url_for("price_item_profile", item_id=i.id),
                "image": url_for("static", filename=i.image_path) if i.image_path else ""} for i in rows]
     watch = ask_cooper_for_pictures(rows[:8]) if only_items else ""      # what the dropdown shows without a picture: Cooper brings it
     return jsonify({"results": found, "picture_watch": watch})

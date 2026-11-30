@@ -1990,3 +1990,6 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .draft-option .add-service-form .price-suggestions { display:none; }
 .draft-option .add-service-form .price-suggestions.open { display:block; }
 .draft-option .add-service-form .price-suggestion.has-pic { display:grid; }
+
+.sheet-pick.is-unpriced b { opacity:.85; }
+.sheet-pick.is-unpriced { border-style:dashed; }
