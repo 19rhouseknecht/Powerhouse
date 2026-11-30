@@ -1923,3 +1923,8 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
   .fn-stage:nth-child(n) { grid-column:auto; grid-row:auto; } }
 @media (max-width: 640px) { .fn-board { grid-template-columns:1fr; } .fn-find input { min-width:0; width:100%; } .fn-find { width:100%; } }
 @media (prefers-reduced-motion: reduce) { .fn-chip.fn-moved { animation:none; } }
+
+.ai-steps { margin-top:8px; border-collapse:collapse; font-size:12px; width:100%; max-width:760px; }
+.ai-steps th, .ai-steps td { text-align:left; padding:4px 8px; border-bottom:1px solid var(--border); vertical-align:top; }
+.ai-steps th { color:var(--muted); font-weight:600; font-size:11px; }
+.ai-steps tr.is-bad td { color:#fca5a5; }

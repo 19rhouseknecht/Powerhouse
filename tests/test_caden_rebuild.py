@@ -166,8 +166,10 @@ FakeOpenAI.create = broken
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
     plan = next(c for c in CALLS if c.get("text", {}).get("format", {}).get("name") == "powerhouse_quote_plan")
-    check(len(q.options) == 3 and "JOB_SCOPE" not in plan["instructions"] and "Whole home surge protector" in plan["instructions"],
-          "if the scope step fails, Caden builds from the whole Pricing Sheet as before")
+    check(len(q.options) == 3 and "JOB_SCOPE" not in plan["instructions"] and "6in LED wafer light" in plan["instructions"]
+          and "Whole home surge protector" not in plan["instructions"],
+          "if the scope step fails, Caden prices from the items that match the job's words (never the whole Pricing Sheet)")
+    check(any("did not finish (RuntimeError: scope down)" in x.content for x in q.messages if x.role == "assistant"), "and his message says the first step didn't finish, and why")
 
 # 6. lighting: UF outdoors with its connectors; Romex outdoors is called out
 with app.app_context():
