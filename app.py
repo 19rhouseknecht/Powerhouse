@@ -1025,6 +1025,8 @@ def describe_ai_error(error):
         "BadRequestError": "OpenAI rejected the request format. The server error log contains the technical details.",
         "JSONDecodeError": "Caden returned an incomplete structured response. Try reworking once more; the existing draft was left unchanged.",
     }
+    if error_name == "BadRequestError":
+        return f"OpenAI refused the request: {_refusal_words(error)}"
     if error_name in explanations:
         return explanations[error_name]
     if isinstance(error, ValueError):
@@ -7078,13 +7080,14 @@ def quote_model():
 MODEL_USED = {}
 
 
-def note_model_used(model, wanted, response=None):
-    """Remember which model actually answered the last quote step (Settings -> AI models shows it). Only in memory: nothing
-    may write to the database while Caden waits on the AI, or every page that saves waits for him (SQLite has one writer)."""
+def note_model_used(model, wanted, response=None, refused=""):
+    """Remember which model actually answered the last quote step, and what refused before it (Settings -> AI models shows
+    it). Only in memory: nothing may write to the database while Caden waits on the AI, or every page that saves waits for
+    him (SQLite has one writer)."""
     used = getattr(response, "model", None)
     MODEL_USED.clear()
     MODEL_USED.update({"model": str(used if isinstance(used, str) and used else model), "wanted": wanted, "fell_back": model != wanted,
-                       "at": datetime.utcnow().isoformat(timespec="minutes")})
+                       "refused": refused, "at": datetime.utcnow().isoformat(timespec="minutes")})
 
 
 def save_model_used():
@@ -7107,24 +7110,62 @@ def account_models():
     return sorted(set(keep), reverse=True)
 
 
+SCHEMA_LIMIT_KEYS = {"minItems", "maxItems", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minLength", "maxLength",
+                     "pattern", "format", "multipleOf", "uniqueItems", "minProperties", "maxProperties"}
+
+
+def portable_schema(schema):
+    """The answer format with only what every model's strict mode accepts (types, properties, required, enum): limits such
+    as "more than 0" or "at least 2 bullets" are dropped, because newer models refuse some of them. The app checks those
+    itself after the answer comes back (quantities, tiers, bullets)."""
+    if isinstance(schema, dict):
+        return {k: portable_schema(v) for k, v in schema.items() if k not in SCHEMA_LIMIT_KEYS}
+    if isinstance(schema, list):
+        return [portable_schema(v) for v in schema]
+    return schema
+
+
+def _portable(args):
+    fmt = (args.get("text") or {}).get("format") or {}
+    if isinstance(fmt.get("schema"), dict):
+        args = dict(args, text=dict(args["text"], format=dict(fmt, schema=portable_schema(fmt["schema"]))))
+    return args
+
+
+def _too_big(error):
+    words = str(error).lower()
+    return any(w in words for w in ("context length", "context_length", "maximum context", "too many tokens", "too long", "context window"))
+
+
+def _refusal_words(error):
+    """OpenAI's own words for a refused request, short and without a key in them."""
+    words = " ".join(str(getattr(error, "message", None) or error).split())
+    return re.sub(r"sk-[A-Za-z0-9_-]+", "[API key hidden]", words)[:300]
+
+
 def ask_quote_model(client, **args):
-    """One call to the quote model with reasoning; when the account or model refuses the model or the reasoning setting,
-    the same call again on OPENAI_MODEL without it. Raises what the last try raised."""
+    """One call to the quote model. Tries, in order: the chosen model with reasoning; the chosen model without the reasoning
+    setting (some models take other values); then OPENAI_MODEL. Every try sends the portable answer format. A request too big
+    for the model is raised at once (the caller has its own way out). Remembers what refused and why (Settings -> AI models)."""
     wanted = quote_model()
-    tries = [dict(args, model=wanted, reasoning={"effort": os.environ.get("OPENAI_QUOTE_EFFORT", "medium")})]
     fallback = os.environ.get("OPENAI_MODEL", "gpt-5-mini")
-    tries.append(dict(args, model=fallback))
-    last = None
+    args = _portable(args)
+    tries = [dict(args, model=wanted, reasoning={"effort": os.environ.get("OPENAI_QUOTE_EFFORT", "medium")}), dict(args, model=wanted)]
+    if fallback != wanted:
+        tries.append(dict(args, model=fallback))
+    last, refused = None, ""
     for attempt in tries:
         try:
             response = client.responses.create(**attempt)
-            note_model_used(attempt["model"], wanted, response)
+            note_model_used(attempt["model"], wanted, response, refused)
             return response
         except Exception as error:  # noqa: BLE001
-            words = str(error).lower()
-            if any(w in words for w in ("context", "too long", "tokens")) or \
-                    not any(w in words for w in ("model", "reasoning", "not supported", "unsupported", "does not exist", "not found", "access")):
-                raise
+            name = error.__class__.__name__
+            if _too_big(error) or name in ("AuthenticationError", "RateLimitError", "APIConnectionError", "APITimeoutError"):
+                raise                          # the same on every model: no point trying another
+            if not refused:
+                refused = f"{attempt['model']}{' (with reasoning)' if 'reasoning' in attempt else ''} refused: {_refusal_words(error)}"
+            app.logger.warning("Quote model try failed (%s): %s", attempt["model"], _refusal_words(error))
             last = error
     raise last
 
