@@ -115,7 +115,8 @@ with app.app_context():
     quote = m.Quote(job=job, option_count=3); db.session.add(quote); db.session.commit()
     m.build_ai_quote_response(job, quote)
     sent = SENT[-1]
-    check('"name": "200A panel"' in sent and sent.count('"unconfirmed": true') == 60, "Caden sees every confirmed item and only 60 matching Unconfirmed ones")
+    check('"name": "200A panel"' not in sent and sent.count('"unconfirmed": true') == 60,
+          "Caden sees only the Pricing Sheet items that match the job (never the whole sheet) and at most 60 matching Unconfirmed ones")
     FAIL_ONCE[0] = True
     result = m.build_ai_quote_response(job, quote)
     check('"unconfirmed": true' not in SENT[-1] and not m.caden_uses_unconfirmed(), "a quote too big with Unconfirmed items is rebuilt without them, and they are switched off")

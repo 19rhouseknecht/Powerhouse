@@ -70,7 +70,7 @@ GO.set()
 check(wait_until(lambda: not owner.get("/quotes/%d/caden-status" % quote_id).json["working"]), "when he is done the status says so")
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
-    check(len(q.options) == 3 and any(msg.content == "Built your options." for msg in q.messages), "and the options are on the quote")
+    check(len(q.options) == 3 and any(msg.content.startswith("Built your options.") for msg in q.messages), "and the options are on the quote")
 page = owner.get(url).get_data(as_text=True)
 check("Building your options" not in page and "Option 2" in page, "the page shows the options, not the working bubble")
 

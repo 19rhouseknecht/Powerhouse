@@ -1,5 +1,6 @@
 import os
 import secrets
+import time
 import calendar
 import json
 import base64
@@ -7078,6 +7079,9 @@ def quote_model():
 
 
 MODEL_USED = {}
+QUOTE_STEPS = []           # the last build's AI calls: [{step, model, seconds, ok, said}]
+STEP_NAMES = {"powerhouse_job_scope": "Parts list (scope)", "powerhouse_quote_plan": "Pricing the options", "powerhouse_peer_review": "Caleb's peer review",
+              "powerhouse_client_wording": "Wording check", "labor_suggestions": "Mike's labor times"}
 
 
 def note_model_used(model, wanted, response=None, refused=""):
@@ -7087,7 +7091,7 @@ def note_model_used(model, wanted, response=None, refused=""):
     used = getattr(response, "model", None)
     MODEL_USED.clear()
     MODEL_USED.update({"model": str(used if isinstance(used, str) and used else model), "wanted": wanted, "fell_back": model != wanted,
-                       "refused": refused, "at": datetime.utcnow().isoformat(timespec="minutes")})
+                       "refused": refused, "at": datetime.utcnow().isoformat(timespec="minutes"), "steps": list(QUOTE_STEPS)})
 
 
 def save_model_used():
@@ -7154,12 +7158,18 @@ def ask_quote_model(client, **args):
     if fallback != wanted:
         tries.append(dict(args, model=fallback))
     last, refused = None, ""
+    step = STEP_NAMES.get(((args.get("text") or {}).get("format") or {}).get("name"), "Other")
     for attempt in tries:
+        started = time.monotonic()
         try:
             response = client.responses.create(**attempt)
+            QUOTE_STEPS.append({"step": step, "model": attempt["model"], "seconds": round(time.monotonic() - started), "ok": True, "said": ""})
             note_model_used(attempt["model"], wanted, response, refused)
             return response
         except Exception as error:  # noqa: BLE001
+            QUOTE_STEPS.append({"step": step, "model": attempt["model"], "seconds": round(time.monotonic() - started), "ok": False,
+                                "said": f"{error.__class__.__name__}: {_refusal_words(error)[:200]}"})
+            MODEL_USED["steps"] = list(QUOTE_STEPS)
             name = error.__class__.__name__
             if _too_big(error) or name in ("AuthenticationError", "RateLimitError", "APIConnectionError", "APITimeoutError"):
                 raise                          # the same on every model: no point trying another
@@ -7189,8 +7199,55 @@ SCOPE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["s
             "unit": {"type": "string", "enum": ["ea", "ft", "roll", "box", "lb", "job"]}, "why": {"type": "string"}, "search": {"type": "string"}}}}}}}}}
 
 
+QUOTE_INSTRUCTIONS_MAX = 900_000          # characters; OpenAI refuses instructions over 1,048,576
+PRICE_ROWS_LIMIT = 300
+SCOPE_WHY = []
+
+
+def relevant_price_items(texts, limit=PRICE_ROWS_LIMIT):
+    """Confirmed Pricing Sheet items whose names share words with the job and the conversation, most shared first, in one
+    query (with their supplier part numbers), at most `limit`. Never the whole sheet."""
+    stop = SCOPE_FILLER | MATCH_WORD_FILLER | {"add", "please", "need", "needs", "want", "wants", "with", "from", "this", "that", "they",
+                                                "quote", "job", "client", "customer", "home", "house", "would", "like", "also", "some", "all"}
+    words = []
+    for word in re.findall(r"[a-z0-9/]{3,}", " ".join(t or "" for t in texts).lower()):
+        word = word[:-1] if len(word) > 4 and word.endswith("s") and not word.endswith("ss") else word
+        if word not in stop and word not in words:
+            words.append(word)
+    words = words[:40]
+    if not words:
+        return []
+    hits = sum(db.case((PriceItem.name.ilike(f"%{w}%"), 1), else_=0) for w in words)
+    return (PriceItem.query.options(db.selectinload(PriceItem.supplier_parts))
+            .filter(PriceItem.active.is_(True), PriceItem.price > 0, PriceItem.category != UNCONFIRMED,
+                    db.or_(*[PriceItem.name.ilike(f"%{w}%") for w in words]))
+            .order_by(hits.desc(), PriceItem.name).limit(limit).all())
+
+
+def fit_instructions(instructions, price_rows, services):
+    """Keep a request under OpenAI's size limit: fewer Pricing Sheet rows first (the best matches are first), then the
+    Services without their parts lists. Returns the instructions to send."""
+    if len(instructions) <= QUOTE_INSTRUCTIONS_MAX:
+        return instructions
+    sent = json.dumps(price_rows)
+    rows = list(price_rows)
+    while len(instructions) > QUOTE_INSTRUCTIONS_MAX and len(rows) > 20:
+        rows = rows[: len(rows) // 2]
+        smaller = json.dumps(rows)
+        instructions = instructions.replace(sent, smaller); sent = smaller
+    if len(instructions) > QUOTE_INSTRUCTIONS_MAX:
+        slim = [{k: v for k, v in s.items() if k != "materials"} for s in services]
+        instructions = instructions.replace(json.dumps(services), json.dumps(slim))
+    if len(instructions) > QUOTE_INSTRUCTIONS_MAX:
+        instructions = instructions[:QUOTE_INSTRUCTIONS_MAX]
+    app.logger.warning("Quote instructions were trimmed to fit (%d Pricing Sheet rows kept)", len(rows))
+    return instructions
+
+
 def plan_job_scope(client, context_text, conversation, tiers):
-    """Step 1: every part each tier needs, as a master electrician lists it. None when the step fails or answers oddly."""
+    """Step 1: every part each tier needs, as a master electrician lists it. None when the step fails or answers oddly
+    (SCOPE_WHY says why)."""
+    SCOPE_WHY.clear()
     instructions = f"""You are the estimating electrician on Power House Electrical Solutions' quoting team. Before anything is priced,
 work out the COMPLETE scope of this job for each tier: every part an electrician would load on the truck, with its spec and
 quantity, and why it is needed. Think about where every cable runs (dry/damp/wet, interior/exterior/underground, finished or open
@@ -7209,11 +7266,13 @@ site: one sentence describing the location and wiring conditions you assumed. as
     try:
         response = ask_quote_model(client, instructions=instructions, input=conversation,
                                    text={"format": {"type": "json_schema", "name": "powerhouse_job_scope", "schema": SCOPE_SCHEMA, "strict": True}})
-    except Exception:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001
         app.logger.exception("Caden's scope step failed; building without it")
+        SCOPE_WHY.append(f"{error.__class__.__name__}: {_refusal_words(error)[:160]}")
         return None
     scope = _json_or_none(response)
     if not scope or not isinstance(scope.get("tiers"), list) or not scope["tiers"] or not all(isinstance(t, dict) and isinstance(t.get("components"), list) for t in scope["tiers"]):
+        SCOPE_WHY.append("its answer was not a parts list")
         return None
     return scope
 
@@ -7414,11 +7473,14 @@ def build_ai_quote_response(job, quote):
         })
     def _price_row(item):
         return {"price_item_id": item.id, "name": item.name, "unit": item.unit, "material_unit_price": round(item.price, 2), "labor_hours_per_unit": round(item.labor_hours_per_unit, 4), "category": item.category, "supplier_parts": [{"supplier": row.supplier, "part_number": row.part_number} for row in item.supplier_parts]}
-    # Confirmed items always; from Cooper's Unconfirmed catalog only the ones matching this job (never the whole catalog)
-    price_catalog = [_price_row(item) for item in PriceItem.query.filter(PriceItem.active.is_(True), PriceItem.category != UNCONFIRMED).order_by(PriceItem.name).all()]
+    QUOTE_STEPS.clear()
+    # Never the whole Pricing Sheet (it can hold Cooper's catalog: tens of megabytes, far over what a request may carry):
+    # the items that match the job's words, and those already on this quote. The scope step narrows it further below.
+    texts = [job.title or "", job.description or ""] + [getattr(message, "content", "") for message in quote.messages[-8:] if getattr(message, "role", "") == "user"]
+    on_quote = [line.price_item for option in getattr(quote, "options", None) or [] for line in option.lines if line.price_item_id and line.price_item]
+    price_catalog = [_price_row(item) for item in dict.fromkeys(relevant_price_items(texts) + [i for i in on_quote if i.category != UNCONFIRMED])]
     unconfirmed_rows = []
     if caden_uses_unconfirmed():
-        texts = [job.title or "", job.description or ""] + [message.content for message in quote.messages[-8:] if message.role == "user"]
         unconfirmed_rows = [dict(_price_row(item), unconfirmed=True) for item in relevant_unconfirmed(texts)]
     agent = AiAgent.query.filter(db.func.lower(AiAgent.name) == "caden", AiAgent.active.is_(True)).first()
     agent_context = build_agent_context(agent)
@@ -7446,11 +7508,10 @@ ONSITE_INSPECTION:
 GENERATOR_WORK (saved on this job from Generators -> Sizing / Upgrading):
 {generator_context(job) or "Nothing saved for this job."}"""
     scope = plan_job_scope(client, context_text, conversation, tiers)
+    scope_why = SCOPE_WHY[0] if SCOPE_WHY else ""
     matches, matched_items = scope_candidates(scope) if scope else ({}, {})
     if scope:
-        picked_ids = set(matched_items)
-        price_catalog = [row for row in price_catalog if row["price_item_id"] in picked_ids] + [
-            _price_row(item) for item in matched_items.values() if item.category == UNCONFIRMED and item.id not in {r["price_item_id"] for r in price_catalog}]
+        price_catalog = [_price_row(item) for item in dict.fromkeys(list(matched_items.values()) + on_quote)]
         unconfirmed_rows = []
     instructions = f"""You are Caden, the active quoting agent configured in Power House Flow.
 {agent_context}
@@ -7578,6 +7639,7 @@ An item that is not in either library goes in missing_services, and the office m
         "required": ["ready", "message", "questions", "quote_title", "introduction", "mike_question", "options", "pricing_needed"],
         "additionalProperties": False,
     }
+    instructions = fit_instructions(instructions, price_catalog + unconfirmed_rows, catalog)
     response_args = {"instructions": instructions, "text": {"format": {"type": "json_schema", "name": "powerhouse_quote_plan", "schema": schema, "strict": True}}}
     stopped_unconfirmed = False
     create = lambda **args: ask_quote_model(client, **args)  # noqa: E731  (the quote model, with its fallback)
@@ -7660,6 +7722,9 @@ An item that is not in either library goes in missing_services, and the office m
         result["options"] = review_client_wording(client, result["options"])
     if scope and result.get("ready"):
         result["scope"] = scope
+    if not scope and scope_why and result.get("ready"):
+        result["message"] = (str(result.get("message") or "") + f"\n\nNote: the first step (working out every part the job needs) did not finish ({scope_why}), "
+                             "so I priced from the job's own words. Settings → AI models shows each step's time.").strip()
     return result
 
 
