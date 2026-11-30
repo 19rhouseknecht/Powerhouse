@@ -68,3 +68,8 @@ reads it again (`Quote.review_json`, drawn on the draft); (4)
 wrote; (5) `after_caden_build`: the scope is kept on the quote (`Quote.scope_json`) and Mike suggests labor for 0-hr items. Every
 call goes through `ask_quote_model` (OPENAI_QUOTE_MODEL, default gpt-5 with reasoning, falling back to OPENAI_MODEL). Test fakes
 answer by `text.format.name`. Lighting: `lighting_wiring(room)` picks NM / MC / UF; `wire_for_lighting` + `connectors_for_lighting`.
+Speed and size (1.47.x): a quote must take 3 minutes or less and no AI request may carry the whole Pricing Sheet (it holds
+Cooper's catalog: tens of MB, OpenAI's limit is 1 MB). Every step has `STEP_TIMEOUTS` and effort "low", the client has
+`max_retries=0`, optional steps (Caleb's single review, wording) skip past `QUOTE_BUDGET_SECONDS`, Mike's labor times fill in from
+the draft page. Items go to a prompt only through `relevant_price_items` / `scope_candidates`; any prompt that lists items goes
+through `fit_instructions` or `cap_instructions`.

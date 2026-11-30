@@ -2829,7 +2829,6 @@ def _caden_worker(quote_id, work):
         try:
             quote = db.session.get(Quote, quote_id)
             work(quote.job, quote)
-            fill_labor_suggestions(quote)
         except Exception as exc:  # noqa: BLE001 — Caden never takes the web worker down
             app.logger.exception("Caden's background work failed")
             db.session.rollback()
@@ -3057,7 +3056,7 @@ def build_ai_pricing_repair(quote, repair_instructions, only_missing_key=""):
     services = [{"service_id": row.id, "name": row.name, "example_quantity": row.example_quantity, "material_price": round(row.material_total, 2), "labor_hours": round(row.estimated_labor_hours, 4), "installed_price": round(row.example_total, 2)} for row in Service.query.order_by(Service.name).all()]
     def _repair_row(row):
         return {"price_item_id": row.id, "name": row.name, "unit": row.unit, "material_unit_price": round(row.price, 2), "labor_hours_per_unit": round(row.labor_hours_per_unit, 4)}
-    items = [_repair_row(row) for row in PriceItem.query.filter(PriceItem.active.is_(True), PriceItem.category != UNCONFIRMED).order_by(PriceItem.name).all()]
+    items = [_repair_row(row) for row in relevant_price_items([repair_instructions] + [group["name"] for group in missing_groups], limit=400)]
     if caden_uses_unconfirmed():
         items += [dict(_repair_row(row), unconfirmed=True) for row in relevant_unconfirmed([repair_instructions] + [group["name"] for group in missing_groups], limit=40)]
     agent = AiAgent.query.filter(db.func.lower(AiAgent.name) == "caden", AiAgent.active.is_(True)).first()
@@ -6837,7 +6836,8 @@ def build_agent_context(agent):
 
 
 def generate_labor_proposals(mike, reference):
-    items = PriceItem.query.filter_by(active=True).order_by(PriceItem.name).all()
+    # the items the reference talks about (sharing its words; confirmed first), never the whole sheet
+    items = relevant_price_items([reference.extracted_text[:60000]], limit=1500, include_unconfirmed=False, words_max=200)
     catalog = [{"id": item.id, "name": item.name, "unit": item.unit, "current_labor_hours_per_unit": item.labor_hours_per_unit} for item in items]
     schema = {"type":"object","properties":{"proposals":{"type":"array","items":{"type":"object","properties":{"price_item_id":{"type":"integer"},"proposed_hours":{"type":"number","minimum":0},"confidence":{"type":"string","enum":["low","medium","high"]},"rationale":{"type":"string"},"source_excerpt":{"type":"string"}},"required":["price_item_id","proposed_hours","confidence","rationale","source_excerpt"],"additionalProperties":False}}},"required":["proposals"],"additionalProperties":False}
     instructions = f"""You are Mike, Power House Electrical Solutions' labor-estimating specialist.
@@ -6848,7 +6848,7 @@ Analyze only the supplied labor reference and match supported labor units to exa
 PRICING SHEET:
 {json.dumps(catalog)}
 """
-    response = OpenAI().responses.create(model=os.environ.get("OPENAI_MODEL", "gpt-5-mini"), instructions=instructions, input=f"REFERENCE FILE — {reference.original_name}:\n{reference.extracted_text}", text={"format":{"type":"json_schema","name":"labor_rate_proposals","schema":schema,"strict":True}})
+    response = OpenAI().responses.create(model=os.environ.get("OPENAI_MODEL", "gpt-5-mini"), instructions=cap_instructions(instructions), input=f"REFERENCE FILE — {reference.original_name}:\n{reference.extracted_text}"[:900000], text={"format":{"type":"json_schema","name":"labor_rate_proposals","schema":schema,"strict":True}})
     result = json.loads(response.output_text)
     lookup = {item.id:item for item in items}; reference_key = " ".join(reference.extracted_text.split()).casefold()
     batch = LaborProposalBatch(reference_file=reference, created_by=current_user)
@@ -6867,17 +6867,21 @@ PRICING SHEET:
 
 
 def ask_mike_labor_question(mike, question):
-    catalog = [{"name":item.name,"unit":item.unit,"labor_hours_per_unit":item.labor_hours_per_unit} for item in PriceItem.query.filter_by(active=True).order_by(PriceItem.name).all()]
+    # the Pricing Sheet labor that matters to this question (items sharing its words, then other items with a labor time),
+    # never the whole sheet: with Cooper's catalog on it that is tens of megabytes, far over what a request may carry
+    related = relevant_price_items([question], limit=250, include_unconfirmed=True)
+    timed = PriceItem.query.filter(PriceItem.active.is_(True), PriceItem.labor_hours_per_unit > 0, PriceItem.category != UNCONFIRMED).order_by(PriceItem.name).limit(250).all()
+    catalog = [{"name": item.name, "unit": item.unit, "labor_hours_per_unit": item.labor_hours_per_unit} for item in dict.fromkeys(related + timed)]
     services = [{"name":service.name,"example_quantity":service.example_quantity,"labor_hours":service.estimated_labor_hours} for service in Service.query.order_by(Service.name).all()]
     instructions = f"""You are Mike, Power House Electrical Solutions' labor-time advisor.
 {build_agent_context(mike)}
 
 Answer the electrician's labor question using the uploaded references, then existing Pricing Sheet labor, then Service labor—in that order. Explain assumptions such as access, wall type, crew size, setup, and distance. Distinguish reference-backed facts from your inference. If the references do not support a reliable answer, say what is missing and give a clearly labeled planning range only when reasonable. Never change a Pricing Sheet item from chat and never discuss material selling prices.
 
-PRICING SHEET LABOR: {json.dumps(catalog)}
+PRICING SHEET LABOR (the items related to the question, and others with a labor time): {json.dumps(catalog)}
 SERVICE LABOR: {json.dumps(services)}
 """
-    response = OpenAI().responses.create(model=os.environ.get("OPENAI_MODEL", "gpt-5-mini"), instructions=instructions, input=question)
+    response = OpenAI().responses.create(model=os.environ.get("OPENAI_MODEL", "gpt-5-mini"), instructions=cap_instructions(instructions), input=question)
     return response.output_text.strip()
 
 
@@ -7147,6 +7151,19 @@ def _refusal_words(error):
     return re.sub(r"sk-[A-Za-z0-9_-]+", "[API key hidden]", words)[:300]
 
 
+# A quote should take 3 minutes or less. Each step thinks at "low" (OPENAI_QUOTE_EFFORT changes it), has its own time limit
+# (a step that runs over is dropped or answered by the next try, never retried silently by the SDK), and the optional
+# steps (Caleb's review, the wording check) are skipped when the build is already past its budget.
+QUOTE_BUDGET_SECONDS = 170
+STEP_TIMEOUTS = {"powerhouse_job_scope": 75, "powerhouse_quote_plan": 120, "powerhouse_peer_review": 50, "powerhouse_client_wording": 40}
+BUILD_STARTED = [0.0]
+
+
+def quote_seconds():
+    """How long the current build has been running."""
+    return time.monotonic() - BUILD_STARTED[0] if BUILD_STARTED[0] else 0.0
+
+
 def ask_quote_model(client, **args):
     """One call to the quote model. Tries, in order: the chosen model with reasoning; the chosen model without the reasoning
     setting (some models take other values); then OPENAI_MODEL. Every try sends the portable answer format. A request too big
@@ -7154,7 +7171,10 @@ def ask_quote_model(client, **args):
     wanted = quote_model()
     fallback = os.environ.get("OPENAI_MODEL", "gpt-5-mini")
     args = _portable(args)
-    tries = [dict(args, model=wanted, reasoning={"effort": os.environ.get("OPENAI_QUOTE_EFFORT", "medium")}), dict(args, model=wanted)]
+    limit = STEP_TIMEOUTS.get(((args.get("text") or {}).get("format") or {}).get("name"))
+    if limit and "timeout" not in args:
+        args = dict(args, timeout=limit)
+    tries = [dict(args, model=wanted, reasoning={"effort": os.environ.get("OPENAI_QUOTE_EFFORT", "low")}), dict(args, model=wanted)]
     if fallback != wanted:
         tries.append(dict(args, model=fallback))
     last, refused = None, ""
@@ -7204,9 +7224,9 @@ PRICE_ROWS_LIMIT = 300
 SCOPE_WHY = []
 
 
-def relevant_price_items(texts, limit=PRICE_ROWS_LIMIT):
-    """Confirmed Pricing Sheet items whose names share words with the job and the conversation, most shared first, in one
-    query (with their supplier part numbers), at most `limit`. Never the whole sheet."""
+def relevant_price_items(texts, limit=PRICE_ROWS_LIMIT, include_unconfirmed=False, words_max=40):
+    """Pricing Sheet items (confirmed; Unconfirmed too when asked) whose names share words with the job and the conversation,
+    most shared first, in one query (with their supplier part numbers), at most `limit`. Never the whole sheet."""
     stop = SCOPE_FILLER | MATCH_WORD_FILLER | {"add", "please", "need", "needs", "want", "wants", "with", "from", "this", "that", "they",
                                                 "quote", "job", "client", "customer", "home", "house", "would", "like", "also", "some", "all"}
     words = []
@@ -7214,14 +7234,24 @@ def relevant_price_items(texts, limit=PRICE_ROWS_LIMIT):
         word = word[:-1] if len(word) > 4 and word.endswith("s") and not word.endswith("ss") else word
         if word not in stop and word not in words:
             words.append(word)
-    words = words[:40]
+    words = words[:words_max]
     if not words:
         return []
     hits = sum(db.case((PriceItem.name.ilike(f"%{w}%"), 1), else_=0) for w in words)
-    return (PriceItem.query.options(db.selectinload(PriceItem.supplier_parts))
-            .filter(PriceItem.active.is_(True), PriceItem.price > 0, PriceItem.category != UNCONFIRMED,
-                    db.or_(*[PriceItem.name.ilike(f"%{w}%") for w in words]))
-            .order_by(hits.desc(), PriceItem.name).limit(limit).all())
+    query = PriceItem.query.options(db.selectinload(PriceItem.supplier_parts)).filter(
+        PriceItem.active.is_(True), PriceItem.price > 0, db.or_(*[PriceItem.name.ilike(f"%{w}%") for w in words]))
+    if not include_unconfirmed:
+        query = query.filter(PriceItem.category != UNCONFIRMED)
+    return query.order_by(PriceItem.category == UNCONFIRMED, hits.desc(), PriceItem.name).limit(limit).all()
+
+
+def cap_instructions(text):
+    """Any AI request's instructions, cut to fit OpenAI's limit (a last guard; callers send only what matters)."""
+    text = str(text or "")
+    if len(text) > QUOTE_INSTRUCTIONS_MAX:
+        app.logger.warning("AI instructions cut from %d to %d characters", len(text), QUOTE_INSTRUCTIONS_MAX)
+        return text[:QUOTE_INSTRUCTIONS_MAX]
+    return text
 
 
 def fit_instructions(instructions, price_rows, services):
@@ -7474,6 +7504,7 @@ def build_ai_quote_response(job, quote):
     def _price_row(item):
         return {"price_item_id": item.id, "name": item.name, "unit": item.unit, "material_unit_price": round(item.price, 2), "labor_hours_per_unit": round(item.labor_hours_per_unit, 4), "category": item.category, "supplier_parts": [{"supplier": row.supplier, "part_number": row.part_number} for row in item.supplier_parts]}
     QUOTE_STEPS.clear()
+    BUILD_STARTED[0] = time.monotonic()
     # Never the whole Pricing Sheet (it can hold Cooper's catalog: tens of megabytes, far over what a request may carry):
     # the items that match the job's words, and those already on this quote. The scope step narrows it further below.
     texts = [job.title or "", job.description or ""] + [getattr(message, "content", "") for message in quote.messages[-8:] if getattr(message, "role", "") == "user"]
@@ -7496,7 +7527,7 @@ def build_ai_quote_response(job, quote):
         "client_priorities_observed_onsite": latest_inspection.client_priorities,
         "inspection_photos": [photo.original_name for photo in latest_inspection.photos],
     } if latest_inspection else {"status": "No onsite checklist has been saved for this job."}
-    client = OpenAI()
+    client = OpenAI(max_retries=0)       # a slow answer is not asked again behind our back: each step has its own limit
     conversation = [{"role": message.role, "content": message.content} for message in quote.messages[-14:]]
     context_text = f"""JOB:
 {json.dumps({'title': job.title, 'client_request': job.description, 'address': job.job_address})}
@@ -7665,8 +7696,16 @@ An item that is not in either library goes in missing_services, and the office m
         response = create(input=proceed, **response_args)
         result = json.loads(response.output_text)
     mike_question = str(result.get("mike_question", "")).strip()
+    mike_answer = None
     if mike_question and mike:
-        mike_answer = ask_mike_labor_question(mike, mike_question)
+        try:
+            mike_answer = ask_mike_labor_question(mike, mike_question)
+        except Exception as error:  # noqa: BLE001 — his answer is advice; the quote is built without it
+            app.logger.exception("Mike's labor consultation failed")
+            QUOTE_STEPS.append({"step": "Mike's labor question", "model": os.environ.get("OPENAI_MODEL", "gpt-5-mini"), "seconds": 0, "ok": False,
+                                "said": f"{error.__class__.__name__}: {_refusal_words(error)[:200]}"})
+    if mike_question and mike:
+        mike_answer = mike_answer if mike_answer is not None else "Mike could not be asked right now: use the stored labor and say in your message which labor is missing."
         consultation = conversation + [{"role":"user","content":f"MIKE LABOR CONSULTATION\nQuestion: {mike_question}\nMike's advisory answer: {mike_answer}\n\nNow finish the selected quote options. Keep stored Service and Pricing Sheet labor authoritative. If Mike identified labor that is not approved centrally, disclose the gap rather than silently changing deterministic quote math. Set mike_question to an empty string."}]
         response = create(input=consultation, **response_args)
         result = json.loads(response.output_text)
@@ -7680,8 +7719,10 @@ An item that is not in either library goes in missing_services, and the office m
             if retry.get("ready"):
                 result = retry                 # still imperfect? the draft is built anyway and the problem is noted on it
     if result.get("ready") and isinstance(result.get("options"), list):
-        # peer review: Caleb reads the draft first; Caden fixes what he finds (once), and Caleb reads it again
-        review = caleb_peer_review(client, context_text, scope, result["options"])
+        # peer review: Caleb reads the draft once; Caden fixes what he finds (when there is time), then the app's own checks run
+        review = caleb_peer_review(client, context_text, scope, result["options"]) if quote_seconds() < QUOTE_BUDGET_SECONDS - 60 else None
+        if review is None and quote_seconds() >= QUOTE_BUDGET_SECONDS - 60:
+            QUOTE_STEPS.append({"step": "Caleb's peer review", "model": "", "seconds": 0, "ok": False, "said": "skipped to keep the quote under 3 minutes"})
         order = tier_order_findings(result["options"])
         if order:                                   # the app's own check: never left to the review alone
             review = review or {"approved": False, "summary": "", "findings": []}
@@ -7690,20 +7731,23 @@ An item that is not in either library goes in missing_services, and the office m
         if review is not None:
             fixes = [f for f in review["findings"] if f.get("severity") == "fix"]
             first = review
+            if fixes and quote_seconds() >= QUOTE_BUDGET_SECONDS - 45:
+                review["fixed"] = []                      # no time left to rebuild: Caleb's points are listed on the draft to check
+                fixes = []
             if fixes:
                 notes_for_caden = "\n".join(f"- {f.get('tier')}: {f.get('problem')} Fix: {f.get('fix')}" for f in fixes)
                 revise = conversation + [{"role": "assistant", "content": json.dumps(result)}, {"role": "user", "content":
                     "PEER REVIEW FROM CALEB (the senior electrician) before the office sees this quote. Fix every point, keep everything "
                     f"else, and rebuild all {len(tiers)} options:\n{notes_for_caden}"}]
                 try:
-                    revised = json.loads(create(input=revise, **response_args).output_text)
+                    revised = json.loads(create(input=revise, timeout=max(30, QUOTE_BUDGET_SECONDS - quote_seconds()), **response_args).output_text)
                 except Exception:  # noqa: BLE001
                     app.logger.exception("Caden's revision after the peer review failed")
                     revised = None
                 if isinstance(revised, dict) and revised.get("ready") and isinstance(revised.get("options"), list) \
                         and [o.get("tier") for o in revised["options"]] == tiers:
                     result = dict(revised, message=revised.get("message") or result.get("message"))
-                    review = caleb_peer_review(client, context_text, scope, result["options"]) or dict(review, findings=[])
+                    review = dict(review, approved=True, summary="Caden fixed what Caleb found.", findings=[f for f in review["findings"] if f.get("severity") != "fix"])
                     still = tier_order_findings(result["options"])
                     if still:
                         review["approved"] = False
@@ -7719,7 +7763,8 @@ An item that is not in either library goes in missing_services, and the office m
                 said = f"Caleb reviewed the draft and Caden fixed {len(review['fixed'])} point(s) before you saw it. " + said
             if said:
                 result["message"] = (str(result.get("message") or "") + "\n\nPeer review (Caleb): " + said).strip()
-        result["options"] = review_client_wording(client, result["options"])
+        if quote_seconds() < QUOTE_BUDGET_SECONDS:
+            result["options"] = review_client_wording(client, result["options"])
     if scope and result.get("ready"):
         result["scope"] = scope
     if not scope and scope_why and result.get("ready"):
@@ -7878,7 +7923,8 @@ def apply_ai_quote_options(quote, option_data):
     Returns (notes, suggestions): sentences for the office, and {name: Caden's suggested price} for unpriced lines."""
     option_data, notes = normalize_ai_options(option_data, quote_tiers(quote.option_count))
     service_lookup = {service.id: service for service in Service.query.all()}
-    item_lookup = {item.id: item for item in PriceItem.query.filter_by(active=True).all()}
+    named = {row.get("price_item_id") for data in option_data for row in data.get("items", []) if isinstance(row, dict)}
+    item_lookup = {item.id: item for item in PriceItem.query.filter(PriceItem.active.is_(True), PriceItem.id.in_([i for i in named if isinstance(i, int)] or [0])).all()}
     caden = AiAgent.query.filter(db.func.lower(AiAgent.name) == "caden").first()
     created_catalog_items = {}
     suggestions = {}

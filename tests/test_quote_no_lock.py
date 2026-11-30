@@ -68,6 +68,7 @@ owner.get(url)
 with app.app_context():
     q = m.Quote.query.filter_by(job_id=job_id).first(); q.option_count = 3; db.session.commit(); quote_id = q.id
 owner.post(url, data=dict(CSRF, message="Add 6 recessed lights."))
+owner.post("/quotes/%d/labor-suggestions" % quote_id, data=CSRF, headers={"Accept": "application/json"})      # the draft asks Mike
 check({"powerhouse_job_scope", "powerhouse_quote_plan", "powerhouse_peer_review", "labor_suggestions"} <= set(CALLS),
       "the build ran every step (%s)" % CALLS)
 check(not LOCKED, "while every AI call was thinking, another page could still save" + ("" if not LOCKED else ": " + "; ".join(LOCKED)))
