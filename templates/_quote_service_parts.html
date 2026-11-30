@@ -1,0 +1,24 @@
+{% set rows = line.part_rows %}<details class="svc-parts" id="svc-parts-{{ line.id }}"><summary>{{ rows|length }} part{{ '' if rows|length == 1 else 's' }} in this service{% if line.parts %} <em class="svc-parts-changed">changed for this quote</em>{% endif %}</summary>
+<form method="POST" action="{{ url_for('save_line_parts', line_id=line.id) }}" class="svc-parts-form" data-svc-parts data-keep-scroll data-busy="Saving the parts…">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p class="muted">Per {{ line.service.example_quantity }}. Swap a part by typing over its name and picking another Pricing Sheet item, change a quantity, remove one, or add a part. Only this quote changes; the service stays as it is.</p>
+  <div class="svc-parts-rows">
+  {% for p in rows %}<div class="svc-part" data-part-row>
+    <span class="svc-part-pic" data-part-pic>{% if p.image %}<img class="line-thumb" src="{{ url_for('static', filename=p.image) }}" alt="" loading="lazy">{% else %}<span class="line-thumb line-thumb-none" {% if p.item_id %}data-pic-for="{{ p.item_id }}"{% endif %}>▢</span>{% endif %}</span>
+    <label class="svc-part-name">Part<input type="hidden" name="part_item[]" value="{{ p.item_id or '' }}" data-part-item><input type="hidden" name="part_base[]" value="{{ '%g'|format(p.base) }}"><input name="part_name[]" value="{{ p.name }}" autocomplete="off" data-part-name><div class="price-suggestions" data-part-menu></div></label>
+    <label class="svc-part-qty">Qty<input type="number" min="0" step="0.01" name="part_qty[]" value="{{ '%g'|format(p.qty) }}"></label>
+    <label class="svc-part-unit">Unit<input name="part_unit[]" value="{{ p.unit }}" data-part-unit {{ 'readonly' if p.item_id }}></label>
+    <label class="svc-part-price">Price<input type="number" min="0" step="0.01" name="part_price[]" value="{{ '%.2f'|format(p.price) }}" data-part-price {{ 'readonly title="From the Pricing Sheet"' if p.item_id }}></label>
+    <label class="svc-part-remove"><input type="checkbox" name="part_remove[]" value="{{ loop.index0 }}"> Remove</label>
+  </div>{% endfor %}
+  <div class="svc-part svc-part-new" data-part-row>
+    <span class="svc-part-pic" data-part-pic><span class="line-thumb line-thumb-none">＋</span></span>
+    <label class="svc-part-name">Add a part<input type="hidden" name="new_item" value="" data-part-item><input name="new_name" value="" placeholder="Search the Pricing Sheet, or type a name" autocomplete="off" data-part-name><div class="price-suggestions" data-part-menu></div></label>
+    <label class="svc-part-qty">Qty<input type="number" min="0" step="0.01" name="new_qty" placeholder="1"></label>
+    <label class="svc-part-unit">Unit<input name="new_unit" value="ea" data-part-unit></label>
+    <label class="svc-part-price">Price<input type="number" min="0" step="0.01" name="new_price" placeholder="0.00" data-part-price></label>
+    <span></span>
+  </div>
+  </div>
+  <div class="button-row"><button class="btn btn-small btn-primary">Save parts for this quote</button>{% if line.parts %}<button class="btn btn-small btn-ghost" name="reset" value="1" formnovalidate>Back to the service's parts</button>{% endif %}</div>
+</form></details>
