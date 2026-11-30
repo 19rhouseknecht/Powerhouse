@@ -1368,6 +1368,21 @@ class QuoteOptionService(db.Model):
     position = db.Column(db.Integer, nullable=False, default=0)
     service = db.relationship("Service")
     price_item = db.relationship("PriceItem", back_populates="quote_lines")
+    parts = db.relationship("QuoteLinePart", cascade="all, delete-orphan", order_by="QuoteLinePart.position", lazy="selectin")
+
+    @property
+    def part_rows(self):
+        """A Service line's parts as the draft shows them: this quote's own (when changed), else the Service's."""
+        if self.parts:
+            return [{"item_id": p.price_item_id, "name": p.name, "qty": p.quantity, "unit": p.unit, "price": p.unit_price, "base": p.base_quantity,
+                     "image": p.price_item.image_path if p.price_item and p.price_item.image_path else "", "part": p.price_item.cooper_part_number if p.price_item else ""}
+                    for p in self.parts]
+        if not (self.service_id and self.service):
+            return []
+        return [{"item_id": i.catalog_item.id if i.catalog_item else None, "name": i.current_name, "qty": i.quantity or 0, "unit": i.current_unit,
+                 "price": i.current_unit_price, "base": i.quantity or 0,
+                 "image": i.catalog_item.image_path if i.catalog_item and i.catalog_item.image_path else "",
+                 "part": i.catalog_item.cooper_part_number if i.catalog_item else ""} for i in self.service.items]
 
     @property
     def is_missing(self):
@@ -1390,8 +1405,9 @@ class QuoteOptionService(db.Model):
         if self.price_item_id and self.price_item and self.price_item.image_path:
             return [(self.price_item.name, self.price_item.image_path)]
         if self.service_id and self.service:
-            return [(item.catalog_item.name, item.catalog_item.image_path) for item in self.service.items
-                    if item.catalog_item and item.catalog_item.image_path][:4]
+            if self.service.drawing_is_picture:                 # a Service shows its own drawing first
+                return [(self.service.name, "uploads/services/" + self.service.drawing_filename)]
+            return [(row["name"], row["image"]) for row in self.part_rows if row["image"]][:4]
         return []
 
     @property
@@ -1449,6 +1465,23 @@ class JobMaterialOrder(db.Model):
     @property
     def material_total(self):
         return sum(item.total for item in self.items)
+
+
+class QuoteLinePart(db.Model):
+    """One part of a Service on one quote line, once the parts were changed for this quote (swapped, more or fewer, added).
+    The Service itself never changes. quantity is per one of the line (the Service's example quantity); base_quantity is what
+    the Service has (0 for a part added here), so the labor follows only what changed."""
+    id = db.Column(db.Integer, primary_key=True)
+    line_id = db.Column(db.Integer, db.ForeignKey("quote_option_service.id"), nullable=False, index=True)
+    position = db.Column(db.Integer, nullable=False, default=0)
+    price_item_id = db.Column(db.Integer, db.ForeignKey("price_item.id", ondelete="SET NULL"), nullable=True, index=True)
+    name = db.Column(db.String(180), nullable=False)
+    unit = db.Column(db.String(40), nullable=False, default="ea")
+    quantity = db.Column(db.Float, nullable=False, default=1)
+    base_quantity = db.Column(db.Float, nullable=False, default=0)
+    unit_price = db.Column(db.Float, nullable=False, default=0)
+    labor_hours = db.Column(db.Float, nullable=False, default=0)      # per unit of the part
+    price_item = db.relationship("PriceItem")
 
 
 class JobMaterialOrderItem(db.Model):
@@ -1775,7 +1808,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
-        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -4039,7 +4072,11 @@ def build_material_order_from_option(order, option):
 
     for quote_line in option.lines:
         multiplier = max(quote_line.multiplier or 0, 0)
-        if quote_line.service:
+        if quote_line.service and quote_line.parts:
+            for part in quote_line.parts:
+                supplier, part_number = preferred_supplier_snapshot(part.price_item)
+                add_item(part.price_item, part.name, (part.quantity or 0) * multiplier, part.unit, part.unit_price, supplier, part_number, quote_line.service_name)
+        elif quote_line.service:
             for service_item in quote_line.service.items:
                 catalog = service_item.catalog_item
                 supplier, part_number = preferred_supplier_snapshot(catalog)
@@ -8586,6 +8623,144 @@ def suggest_quote_labor(quote_id):
                             "suggestions": saved}), 503
         quote.labor_suggest_json = json.dumps(saved); db.session.commit()
     return jsonify({"suggestions": saved})
+
+
+def reprice_service_line(line):
+    """A Service line's price from its parts: this quote's own parts when changed (materials, the Service's rentals, and the
+    Service's labor plus the labor of what changed), else the Service as it is."""
+    service = line.service
+    rate = line.labor_rate_snapshot or get_labor_rate()
+    if line.parts:
+        material = sum((p.quantity or 0) * (p.unit_price or 0) for p in line.parts) + service.rental_total
+        labor = max((service.estimated_labor_hours or 0) + sum(((p.quantity or 0) - (p.base_quantity or 0)) * (p.labor_hours or 0) for p in line.parts), 0)
+    else:
+        material, labor = service.material_total, service.estimated_labor_hours or 0
+    line.material_unit_price = round(material, 4)
+    line.labor_hours_per_unit = round(labor, 4)
+    line.labor_rate_snapshot = rate
+    line.unit_price = round(material + labor * rate, 4)
+
+
+def _num(value, default=None):
+    try:
+        number = float(str(value).replace("$", "").replace(",", "").strip())
+        return number if number >= 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
+@app.route("/quotes/lines/<int:line_id>/parts", methods=["POST"])
+@login_required
+def save_line_parts(line_id):
+    """A Service's parts on this quote line: swapped for other Pricing Sheet items, more or fewer, removed or added. Only
+    this quote changes; the Service stays as it is. "Back to the service's parts" undoes it."""
+    check_csrf()
+    line = db.get_or_404(QuoteOptionService, line_id)
+    quote = line.option.quote
+    back = url_for("quote_assistant", job_id=quote.job_id) + f"#svc-parts-{line.id}"
+    if quote.status != "draft" or not line.service:
+        flash("Only a Service on a draft quote has parts to change.", "error")
+        return redirect(back)
+    if request.form.get("reset"):
+        line.parts.clear()
+        reprice_service_line(line)
+        db.session.flush()
+        for said in put_options_in_price_order(quote):
+            quote.messages.append(QuoteMessage(role="assistant", content=said))
+        db.session.commit()
+        flash(f"{line.service_name} is back to the Service's own parts.", "success")
+        return redirect(back)
+    names, items, bases = request.form.getlist("part_name[]"), request.form.getlist("part_item[]"), request.form.getlist("part_base[]")
+    qtys, units, prices = request.form.getlist("part_qty[]"), request.form.getlist("part_unit[]"), request.form.getlist("part_price[]")
+    removed = set(request.form.getlist("part_remove[]"))
+    rows = []
+
+    def take(name, item_id, qty, unit, price, base):
+        item = db.session.get(PriceItem, int(item_id)) if str(item_id or "").isdigit() else None
+        item = item if item is not None and item.active else None
+        name = (item.name if item else str(name or "").strip())[:180]
+        if not name or qty is None or qty <= 0:
+            return
+        rows.append(QuoteLinePart(price_item=item, name=name, unit=(item.unit if item else (str(unit or "").strip() or "ea"))[:40], quantity=qty,
+                                  base_quantity=base or 0, unit_price=item.price if item else (_num(price, 0) or 0),
+                                  labor_hours=item.labor_hours_per_unit if item else 0, position=len(rows)))
+    for i, name in enumerate(names):
+        if str(i) in removed:
+            continue
+        take(name, items[i] if i < len(items) else "", _num(qtys[i] if i < len(qtys) else None), units[i] if i < len(units) else "",
+             prices[i] if i < len(prices) else "", _num(bases[i] if i < len(bases) else 0, 0))
+    take(request.form.get("new_name"), request.form.get("new_item"), _num(request.form.get("new_qty")), request.form.get("new_unit"), request.form.get("new_price"), 0)
+    line.parts.clear()
+    db.session.flush()
+    for row in rows:
+        line.parts.append(row)
+    reprice_service_line(line)
+    line.manually_edited = True
+    db.session.flush()
+    for said in put_options_in_price_order(quote):
+        quote.messages.append(QuoteMessage(role="assistant", content=said))
+    db.session.commit()
+    flash(f"Saved {line.service_name}'s parts for this quote: {len(rows)} part(s), ${line.total:,.2f} for this line.", "success")
+    return redirect(back)
+
+
+@app.route("/quotes/<int:quote_id>/type-missing", methods=["POST"])
+@login_required
+def type_missing_item(quote_id):
+    """Needs a price -> "Type it in": a name, a quantity (blank keeps each option's), and a price if you have one. With a
+    price it is priced at once (and, ticked, added to the Pricing Sheet for next time); without one the item keeps its new
+    name and quantity and still needs a price."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    back = url_for("quote_assistant", job_id=quote.job_id) + "#needs-price"
+    if quote.status != "draft":
+        flash("Only a draft quote can be priced here.", "error")
+        return redirect(back)
+    index = request.form.get("typed", "")
+    key = request.form.get(f"key_{index}", "").strip()
+    lines = [line for option in quote.options for line in option.lines if line.is_missing and
+             ((normalize_item_name(line.service_name) or f"line-{line.id}") == key or
+              (not key.startswith("line-") and SequenceMatcher(None, normalize_item_name(line.service_name), key).ratio() >= .88))]
+    name = request.form.get(f"typed_name_{index}", "").strip()[:180] or (lines[0].service_name if lines else "")
+    qty = _num(request.form.get(f"typed_qty_{index}"))
+    unit = (request.form.get(f"typed_unit_{index}", "").strip() or "ea")[:40]
+    price = _num(request.form.get(f"typed_price_{index}"))
+    if not lines or not name:
+        flash("That item is no longer waiting for a price.", "error")
+        return redirect(back)
+    asked = lines[0].service_name
+    item = None
+    if price is not None and request.form.get(f"typed_save_{index}"):
+        lookup = normalize_item_name(name)
+        item = PriceItem.query.filter_by(lookup_key=lookup).first()
+        if item is None:
+            item = PriceItem(name=name, lookup_key=lookup, category="Added on quotes", unit=unit, price=price, labor_hours_per_unit=0,
+                             notes=f"Typed in on the quote for job #{quote.job.job_number}")
+            db.session.add(item); db.session.flush()
+    for line in lines:
+        if qty:
+            line.multiplier = qty
+        if item is not None:
+            price_line_from_item(line, item)
+        elif price is not None:
+            rate = get_labor_rate()
+            line.service = None; line.price_item = None; line.manual_priced = True; line.service_name = name
+            line.example_quantity = f"1 {unit}"; line.material_unit_price = price; line.labor_hours_per_unit = 0
+            line.labor_rate_snapshot = rate; line.unit_price = price
+        else:
+            line.service_name = name
+    db.session.flush()
+    for said in put_options_in_price_order(quote):
+        quote.messages.append(QuoteMessage(role="assistant", content=said))
+    if price is None:
+        said = f"{asked} is now \"{name}\"{f' × {qty:g}' if qty else ''}: it still needs a price (search for it, or type a price)."
+    else:
+        said = (f"Typed in: {asked} → {name} at ${price:,.2f}/{unit}" + (" (added to the Pricing Sheet)" if item is not None else " (on this quote only)")
+                + (f", quantity {qty:g}" if qty else "") + ". Its labor time can be set under No labor time yet.")
+    quote.messages.append(QuoteMessage(role="assistant", content=said))
+    db.session.commit()
+    flash(said, "success")
+    return redirect(back)
 
 
 @app.route("/quotes/<int:quote_id>/price-order", methods=["POST"])

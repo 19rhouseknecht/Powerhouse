@@ -1928,3 +1928,46 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .ai-steps th, .ai-steps td { text-align:left; padding:4px 8px; border-bottom:1px solid var(--border); vertical-align:top; }
 .ai-steps th { color:var(--muted); font-weight:600; font-size:11px; }
 .ai-steps tr.is-bad td { color:#fca5a5; }
+
+/* Generate quote: a service's parts on this quote, and "Type it in" under Needs a price */
+.svc-parts { margin:6px 0 2px; font-size:12px; }
+.svc-parts > summary { cursor:pointer; color:var(--accent-hover); font-weight:600; }
+.svc-parts-changed { font-style:normal; color:#f59e0b; font-weight:600; margin-left:4px; }
+.svc-parts-form { margin-top:8px; }
+.svc-parts-form p { margin:0 0 8px; }
+.svc-parts-rows { display:grid; gap:6px; }
+.svc-part { display:grid; grid-template-columns:44px minmax(0,1fr) 80px 70px 96px 84px; gap:8px; align-items:end; padding:6px; border:1px solid var(--border); border-radius:9px; background:var(--panel-2); }
+.svc-part label { display:grid; gap:2px; font-size:11px; color:var(--muted); }
+.svc-part input { font-size:12px; padding:6px 8px; }
+.svc-part input[readonly] { opacity:.75; }
+.svc-part-name { position:relative; }
+.svc-part-remove { display:flex !important; align-items:center; gap:4px; padding-bottom:6px; }
+.svc-part-new { border-style:dashed; }
+.svc-part .line-thumb { width:40px; height:40px; }
+.svc-parts-form .button-row { margin-top:8px; gap:8px; }
+@media (max-width:760px) { .svc-part { grid-template-columns:44px 1fr 1fr; } .svc-part-name { grid-column:2 / -1; } }
+.type-it-in { margin-top:8px; font-size:12px; }
+.type-it-in > summary { cursor:pointer; color:var(--accent-hover); font-weight:600; }
+.type-it-in-grid { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; margin-top:8px; align-items:end; }
+.type-it-in-grid label { display:grid; gap:3px; font-size:11px; color:var(--muted); }
+.type-it-in-grid label small { font-size:10px; }
+.type-it-in-grid .wide { grid-column:1 / -1; }
+.type-it-in-save { grid-column:1 / 3; display:flex !important; align-items:center; gap:6px; }
+@media (max-width:640px) { .type-it-in-grid { grid-template-columns:1fr 1fr; } }
+/* inside an option card: the parts panel spans the line, keeps its own layout, and its menus stay closed until searched */
+.draft-option details > div > .svc-parts { grid-column:1 / -1; border-top:0; padding-top:4px; }
+.draft-option .svc-parts div { padding-top:0; }
+.draft-option .svc-parts .svc-parts-rows { display:grid; grid-template-columns:1fr; gap:6px; }
+.draft-option .svc-parts .svc-part { display:grid; grid-template-columns:44px repeat(3, minmax(0,1fr)) auto; grid-template-rows:auto auto; gap:6px 8px; padding:7px; }
+.draft-option .svc-parts .svc-part-pic { grid-row:1 / span 2; align-self:center; }
+.draft-option .svc-parts .svc-part-name { grid-column:2 / -1; }
+.draft-option .svc-parts .svc-part-remove { grid-column:5; }
+.draft-option .svc-parts .price-suggestions { display:none; }
+.draft-option .svc-parts .price-suggestions.open { display:block; }
+.draft-option .svc-parts .price-suggestion.has-pic { display:grid; }
+.draft-option .svc-parts .button-row { display:flex; }
+.draft-option .svc-parts p { color:var(--muted); font-size:11px; line-height:1.45; }
+.draft-option .svc-parts .svc-part input { width:100%; min-width:0; box-sizing:border-box; }
+.draft-option .svc-parts .svc-part label { min-width:0; }
+.draft-option .svc-parts .svc-part-remove { white-space:nowrap; align-self:end; padding-bottom:8px; }
+.draft-option .svc-parts .svc-part input[type="checkbox"] { width:auto; }
