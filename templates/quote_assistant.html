@@ -139,6 +139,12 @@
               row.append(pic);
               var words = document.createElement('span');
               var name = document.createElement('b'); name.textContent = r.name;
+              if (r.no_price) {                      /* on the Pricing Sheet without a price: say so, and where to set it */
+                words.append(name, document.createTextNode(' · No price yet · ' + r.kind + (r.part ? ' · ' + r.part : '')));
+                var set = document.createElement('a'); set.className = 'btn btn-small btn-ghost'; set.href = r.profile; set.target = '_blank'; set.rel = 'noopener';
+                set.textContent = 'Set its price ↗'; set.title = 'Give it a price on the Pricing Sheet, then search again and Use this';
+                row.classList.add('is-unpriced'); row.append(words, set); out.append(row); return;
+              }
               words.append(name, document.createTextNode(' · $' + Number(r.price).toFixed(2) + (r.unit ? ' / ' + r.unit : '') + ' · ' + r.kind + (r.part ? ' · ' + r.part : '')));
               var use = document.createElement('button'); use.className = 'btn btn-small btn-secondary'; use.textContent = 'Use this';
               use.name = 'pick'; use.value = index + ':' + r.id; use.formAction = useUrl; use.setAttribute('data-busy', 'Pricing it from the Pricing Sheet…'); use.formNoValidate = true;
