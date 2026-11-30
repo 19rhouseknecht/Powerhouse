@@ -24,6 +24,8 @@ HEX = re.compile(r"#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b")
 RGB = re.compile(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)")
 NAMED = re.compile(r"(?<![\w-])(white|black)(?![\w-])")
 ACCENT_HUE = 258 / 360          # violet
+# Pages that are light in both looks (the client presentation, a printed proposal): their colors are never flipped
+ALREADY_LIGHT = re.compile(r"(?<![\w-])(client-presentation|proposal-(header|intro|options|option|price|pictures|footer)|presentation-(controls|tabs))(?![\w-])")
 NEUTRAL_HUE = 250 / 360         # a cool, faintly violet grey
 
 
@@ -156,6 +158,8 @@ def convert(css, indent=""):
             if inner:
                 out.append(f"{indent}{prelude} {{\n{inner}\n{indent}}}")
             continue
+        if ALREADY_LIGHT.search(prelude):
+            continue                                   # already light in the Dark look: Modern keeps its colors as they are
         kept = [f"{prop}: {'light' if prop.lower() == 'color-scheme' else map_value(value)}" for prop, value in declarations(body)
                 if COLOR_PROPS.match(prop.lower()) and (has_color(value) or prop.lower() == "color-scheme")]
         if kept and not prelude.startswith("@"):

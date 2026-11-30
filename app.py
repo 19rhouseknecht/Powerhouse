@@ -1322,6 +1322,19 @@ class QuoteOption(db.Model):
         return found[:12]
 
     @property
+    def client_pictures(self):
+        """The pictures a client sees on the proposal: the Pricing Sheet items' own pictures, never a Service's (its drawing
+        or its parts are for the office)."""
+        seen, found = set(), []
+        for line in self.lines:
+            if line.service_id:
+                continue
+            for name, path in line.pictures:
+                if path not in seen:
+                    seen.add(path); found.append((name, path))
+        return found[:12]
+
+    @property
     def bullets(self):
         try:
             return json.loads(self.bullets_json)

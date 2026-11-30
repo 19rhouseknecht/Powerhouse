@@ -1993,3 +1993,12 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 
 .sheet-pick.is-unpriced b { opacity:.85; }
 .sheet-pick.is-unpriced { border-style:dashed; }
+
+/* The client presentation: black text, the same in both looks (tools/build_modern_css.py leaves it alone) */
+.client-presentation { color:#111111; }
+.client-presentation .proposal-intro h1, .client-presentation .proposal-option h2, .client-presentation .proposal-header strong, .client-presentation .proposal-price { color:#111111; }
+.client-presentation .proposal-intro p { color:#222222; }
+.client-presentation .proposal-option li { color:#1a1a1a; }
+.client-presentation .proposal-header small, .client-presentation .proposal-header span, .client-presentation .eyebrow { color:#444444; }
+.client-presentation .proposal-pictures figcaption, .client-presentation .proposal-footer, .client-presentation .proposal-footer strong { color:#333333; }
+.client-presentation .proposal-price-label { font-size:13px; font-weight:600; color:#444444; margin-right:4px; }

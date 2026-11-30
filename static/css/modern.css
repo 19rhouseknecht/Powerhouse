@@ -140,8 +140,8 @@ html[data-theme="modern"] .api-notice { background: #fff8eb; color: #92400e; bor
 html[data-theme="modern"] .api-notice span { color: #a16207; }
 html[data-theme="modern"] .api-notice strong { color: #7c2d12; }
 
-/* the wordmark is white artwork: it sits on a navy chip in Modern (sign-in, the client proposal, reviews) */
-html[data-theme="modern"] :is(.auth-logo, .review-wordmark, .proposal-header > img) { background: var(--navy); padding: 12px 16px; border-radius: 14px; box-sizing: content-box; }
+/* the wordmark is white artwork: it sits on a navy chip in Modern (sign-in, reviews); the client proposal shows it black (inverted) on white, as in Dark */
+html[data-theme="modern"] :is(.auth-logo, .review-wordmark) { background: var(--navy); padding: 12px 16px; border-radius: 14px; box-sizing: content-box; }
 
 /* the menu's two previews show the looks themselves, whatever look is on */
 html[data-theme="modern"] .theme-choice { background: #fff; }
