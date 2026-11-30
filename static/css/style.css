@@ -1971,3 +1971,22 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .draft-option .svc-parts .svc-part label { min-width:0; }
 .draft-option .svc-parts .svc-part-remove { white-space:nowrap; align-self:end; padding-bottom:8px; }
 .draft-option .svc-parts .svc-part input[type="checkbox"] { width:auto; }
+
+/* Generate quote: a line's quantity, changed on the draft */
+.line-name { display:inline-flex; align-items:center; gap:4px; flex-wrap:wrap; }
+.line-qty-form { display:inline-flex; align-items:center; gap:4px; margin:0; }
+.line-qty-form input[type="number"] { width:64px; padding:3px 6px; font-size:12px; text-align:right; }
+.line-qty-go { padding:2px 8px; font-size:11px; }
+.draft-option details > div > .line-name { min-width:0; }
+
+/* Generate quote: + Add a service to an option */
+.draft-option .add-service { margin-top:8px; }
+.draft-option .add-service > summary { color:var(--accent-hover); font-weight:600; }
+.draft-option .add-service-form { display:grid; grid-template-columns:minmax(0,1fr) 90px auto; gap:8px; align-items:end; padding-top:8px; }
+.draft-option .add-service-form label { display:grid; gap:3px; font-size:11px; color:var(--muted); min-width:0; }
+.draft-option .add-service-form input { width:100%; box-sizing:border-box; }
+.draft-option .add-service-find { position:relative; }
+.draft-option .add-service-form small { grid-column:1 / -1; }
+.draft-option .add-service-form .price-suggestions { display:none; }
+.draft-option .add-service-form .price-suggestions.open { display:block; }
+.draft-option .add-service-form .price-suggestion.has-pic { display:grid; }

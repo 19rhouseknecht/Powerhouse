@@ -1808,7 +1808,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
-        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -3463,8 +3463,12 @@ def find_pricing_items():
         like = f"%{word}%"
         items = items.filter(db.or_(PriceItem.name.ilike(like), PriceItem.cooper_part_number.ilike(like), PriceItem.category.ilike(like)))
         services = services.filter(db.or_(Service.name.ilike(like), Service.category.ilike(like)))
-    found = [] if only_items else [{"id": f"s{s.id}", "name": s.name, "kind": "Service", "price": round(s.example_total, 2), "unit": s.example_quantity}
-                                   for s in services.order_by(Service.name).limit(5).all()]
+    only_services = request.args.get("services") == "1" and current_user.can("view_quoting")
+    found = [] if only_items else [{"id": f"s{s.id}", "name": s.name, "kind": "Service", "price": round(s.example_total, 2), "unit": s.example_quantity,
+                                    "image": url_for("static", filename="uploads/services/" + s.drawing_filename) if s.drawing_is_picture else ""}
+                                   for s in services.order_by(Service.name).limit(15 if only_services else 5).all()]
+    if only_services:
+        return jsonify({"results": found})
     rows = items.order_by(PriceItem.category == UNCONFIRMED, PriceItem.name).limit(20).all()
     found += [{"id": str(i.id), "name": i.name, "kind": "Pricing Sheet" + (" (Unconfirmed)" if i.category == UNCONFIRMED else ""),
                "price": round(i.price, 2), "unit": i.unit, "part": i.cooper_part_number,
@@ -8647,6 +8651,66 @@ def _num(value, default=None):
         return number if number >= 0 else default
     except (TypeError, ValueError):
         return default
+
+
+@app.route("/quotes/options/<int:option_id>/add-service", methods=["POST"])
+@login_required
+def add_service_to_option(option_id):
+    """+ Add a service to one option of a draft quote, how many of it, priced from the Service like any Caden picks."""
+    check_csrf()
+    option = db.get_or_404(QuoteOption, option_id)
+    quote = option.quote
+    back = url_for("quote_assistant", job_id=quote.job_id) + f"#option-{option.id}"
+    raw = str(request.form.get("service_id", "")).lstrip("s")
+    service = db.session.get(Service, int(raw)) if raw.isdigit() else None
+    quantity = _num(request.form.get("quantity"), 1) or 1
+    if quote.status != "draft":
+        flash("Only a draft quote can be changed here.", "error")
+        return redirect(back)
+    if service is None:
+        flash("Pick a service from the list first.", "error")
+        return redirect(back)
+    rate = get_labor_rate()
+    line = QuoteOptionService(service=service, service_name=service.name, example_quantity=service.example_quantity, multiplier=round(quantity, 4),
+                              unit_price=service.example_total, material_unit_price=service.material_total, labor_hours_per_unit=service.estimated_labor_hours,
+                              labor_rate_snapshot=rate, manually_edited=True, position=len(option.lines))
+    option.lines.append(line)
+    db.session.flush()
+    quote.messages.append(QuoteMessage(role="assistant", content=f"Added {quantity:g} × {service.name} to {option.tier}."))
+    for said in put_options_in_price_order(quote):
+        quote.messages.append(QuoteMessage(role="assistant", content=said))
+    db.session.commit()
+    flash(f"Added {quantity:g} × {service.name} to {option.tier} (now ${option.total:,.2f}).", "success")
+    return redirect(back)
+
+
+@app.route("/quotes/lines/<int:line_id>/quantity", methods=["POST"])
+@login_required
+def save_line_quantity(line_id):
+    """How many of a line on a draft quote (a Panel upgrade x1 -> x2): the line is charged for it, and the options are kept
+    in price order."""
+    check_csrf()
+    line = db.get_or_404(QuoteOptionService, line_id)
+    quote = line.option.quote
+    back = url_for("quote_assistant", job_id=quote.job_id) + f"#line-{line.id}"
+    quantity = _num(request.form.get("quantity"))
+    if quote.status != "draft":
+        flash("Only a draft quote can be changed here.", "error")
+        return redirect(back)
+    if not quantity or quantity <= 0 or quantity > 100000:
+        flash("Type a quantity above 0 (use Edit this option manually to remove a line).", "error")
+        return redirect(back)
+    before = line.multiplier or 0
+    line.multiplier = round(quantity, 4)
+    line.manually_edited = True
+    db.session.flush()
+    for said in put_options_in_price_order(quote):
+        quote.messages.append(QuoteMessage(role="assistant", content=said))
+    db.session.commit()
+    if request.accept_mimetypes.best == "application/json":
+        return jsonify({"ok": True, "quantity": line.multiplier, "total": round(line.total, 2), "option_total": round(line.option.total, 2)})
+    flash(f"{line.service_name}: {before:g} → {line.multiplier:g} ({line.option.tier} is now ${line.option.total:,.2f}).", "success")
+    return redirect(back)
 
 
 @app.route("/quotes/lines/<int:line_id>/parts", methods=["POST"])
