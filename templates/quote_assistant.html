@@ -174,7 +174,7 @@
   </section>{% endif %}
   {% if quote.options and quote.scope %}<details class="panel scope-site"><summary>What Caden assumed about the site</summary><p>{{ quote.scope.site }}</p>{% if quote.scope.assumptions %}<ul>{% for a in quote.scope.assumptions %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}</details>{% endif %}
   {% if quote.options %}<div class="draft-option-list">{% for option in quote.options %}
-  <article class="draft-option tier-{{ option.tier|lower }}">
+  <article class="draft-option tier-{{ option.tier|lower }}" id="option-{{ option.id }}">
     <header><span>{{ option.tier }}</span><strong>{{ option.title }}</strong><b>{{ 'Pricing pending' if option.has_missing_price else '$' + '{:,.2f}'.format(option.total) }}</b></header>
     <div class="option-cost-strip"><span><small>Materials</small><strong>{{ 'Pending' if option.has_missing_price else '$' + '{:,.2f}'.format(option.material_total) }}</strong></span><span><small>Labor time</small><strong>{{ '%g'|format(option.labor_hours) }} hr</strong></span><span><small>Labor cost</small><strong>${{ '{:,.2f}'.format(option.labor_total) }}</strong></span></div>
     {% if option.lighting %}<figure class="light-3d"><canvas data-light-layout="{{ option.lighting|tojson|forceescape }}" role="img" aria-label="3D lighting layout: {{ option.lighting.count }} lights"></canvas><figcaption>{{ option.lighting.count }} × {{ option.lighting.fixture }} ({{ '{:,.0f}'.format(option.lighting.lumens) }} lm) · {{ option.lighting.footcandles }} fc for a {{ option.lighting.target|round|int }} fc target{% if option.lighting.wire_feet %} · {{ option.lighting.wire_feet }} ft of wire{% endif %} · drag to turn</figcaption></figure>{% endif %}
@@ -184,7 +184,15 @@
       <ul>{% for part in worked.components %}<li><b>{{ '%g'|format(part.quantity) }} {{ part.unit }}</b> {{ part.name }}{% if part.spec and part.spec != part.name %} <small class="muted">· {{ part.spec }}</small>{% endif %}{% if part.why %}<br><small class="muted">{{ part.why }}</small>{% endif %}</li>{% endfor %}</ul>
     </details>{% endif %}
     <p>{{ option.description }}</p><ul>{% for bullet in option.bullets %}<li>{{ bullet }}</li>{% endfor %}</ul>
-    <details open><summary>Parts, services &amp; labor</summary>{% for line in option.lines %}<div class="{{ 'pending-line' if line.is_missing else '' }} {{ 'has-thumb' if line.pictures or line.price_item_id }}">{% if line.pictures %}<img src="{{ url_for('static', filename=line.pictures[0][1]) }}" alt="{{ line.pictures[0][0] }}" class="line-thumb" loading="lazy" title="{{ line.pictures[0][0] }}">{% elif line.price_item_id %}<span class="line-thumb line-thumb-none" data-pic-for="{{ line.price_item_id }}" title="No picture on the Pricing Sheet yet">▢</span>{% endif %}<span>{{ '%g'|format(line.multiplier) }} × {{ line.service_name }}</span><strong>{{ 'Pending' if line.is_missing else '$' + '{:,.2f}'.format(line.total) }}</strong><small><span class="price-source {{ 'src-unconfirmed' if line.unconfirmed_item else 'src-missing' if line.is_missing else '' }}">{{ line.source_label }}</span> · {% if line.is_missing %}{{ line.example_quantity }}{% else %}<span class="line-math">{{ '%g'|format(line.multiplier) }} × ${{ '{:,.2f}'.format(line.unit_price) }}{{ ' / ' + line.price_item.unit if line.price_item_id and line.price_item else (' (' + line.example_quantity + ')' if line.service_id else '') }}</span>{% endif %}{% if not line.is_missing %} · materials ${{ '{:,.2f}'.format(line.material_total) }} · {{ '%g'|format(line.labor_hours) }} labor hr (${{ '{:,.2f}'.format(line.labor_total) }}){% endif %}</small>{% if line.unconfirmed_item and can('view_pricing') %}<form method="POST" action="{{ url_for('confirm_unconfirmed_item', item_id=line.price_item_id) }}" class="confirm-item-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ request.path }}"><select name="category" aria-label="Category for {{ line.service_name }}">{% for category in sheet_categories %}<option {{ 'selected' if category == 'General' }}>{{ category }}</option>{% else %}<option>General</option>{% endfor %}</select><button class="btn btn-small btn-secondary">Confirm it</button></form>{% endif %}{% if line.service_id and line.service and quote.status == 'draft' %}{% include '_quote_service_parts.html' %}{% endif %}</div>{% endfor %}{% if quote.travel_cost_snapshot %}<div class="travel-quote-line"><span>Extended one-way travel · {{ '%.0f'|format(quote.travel_minutes_snapshot) }} minutes</span><strong>${{ '{:,.2f}'.format(quote.travel_cost_snapshot) }}</strong><small>{{ 'Manual job time' if quote.travel_method_snapshot == 'manual' else 'Free distance-based estimate' }} × locked company labor rate · included once in this option</small></div>{% endif %}</details>
+    <details open><summary>Parts, services &amp; labor</summary>{% for line in option.lines %}<div class="{{ 'pending-line' if line.is_missing else '' }} {{ 'has-thumb' if line.pictures or line.price_item_id }}">{% if line.pictures %}<img src="{{ url_for('static', filename=line.pictures[0][1]) }}" alt="{{ line.pictures[0][0] }}" class="line-thumb" loading="lazy" title="{{ line.pictures[0][0] }}">{% elif line.price_item_id %}<span class="line-thumb line-thumb-none" data-pic-for="{{ line.price_item_id }}" title="No picture on the Pricing Sheet yet">▢</span>{% endif %}<span class="line-name" id="line-{{ line.id }}">{% if quote.status == 'draft' %}<form method="POST" action="{{ url_for('save_line_quantity', line_id=line.id) }}" class="line-qty-form" data-keep-scroll data-busy="Updating the quantity…"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="number" name="quantity" min="0.01" step="any" value="{{ '%g'|format(line.multiplier) }}" aria-label="How many of {{ line.service_name }}" data-line-qty><button class="btn btn-ghost btn-small line-qty-go" data-line-qty-go hidden>Update</button></form> × {{ line.service_name }}{% else %}{{ '%g'|format(line.multiplier) }} × {{ line.service_name }}{% endif %}</span><strong>{{ 'Pending' if line.is_missing else '$' + '{:,.2f}'.format(line.total) }}</strong><small><span class="price-source {{ 'src-unconfirmed' if line.unconfirmed_item else 'src-missing' if line.is_missing else '' }}">{{ line.source_label }}</span> · {% if line.is_missing %}{{ line.example_quantity }}{% else %}<span class="line-math">{{ '%g'|format(line.multiplier) }} × ${{ '{:,.2f}'.format(line.unit_price) }}{{ ' / ' + line.price_item.unit if line.price_item_id and line.price_item else (' (' + line.example_quantity + ')' if line.service_id else '') }}</span>{% endif %}{% if not line.is_missing %} · materials ${{ '{:,.2f}'.format(line.material_total) }} · {{ '%g'|format(line.labor_hours) }} labor hr (${{ '{:,.2f}'.format(line.labor_total) }}){% endif %}</small>{% if line.unconfirmed_item and can('view_pricing') %}<form method="POST" action="{{ url_for('confirm_unconfirmed_item', item_id=line.price_item_id) }}" class="confirm-item-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ request.path }}"><select name="category" aria-label="Category for {{ line.service_name }}">{% for category in sheet_categories %}<option {{ 'selected' if category == 'General' }}>{{ category }}</option>{% else %}<option>General</option>{% endfor %}</select><button class="btn btn-small btn-secondary">Confirm it</button></form>{% endif %}{% if line.service_id and line.service and quote.status == 'draft' %}{% include '_quote_service_parts.html' %}{% endif %}</div>{% endfor %}{% if quote.travel_cost_snapshot %}<div class="travel-quote-line"><span>Extended one-way travel · {{ '%.0f'|format(quote.travel_minutes_snapshot) }} minutes</span><strong>${{ '{:,.2f}'.format(quote.travel_cost_snapshot) }}</strong><small>{{ 'Manual job time' if quote.travel_method_snapshot == 'manual' else 'Free distance-based estimate' }} × locked company labor rate · included once in this option</small></div>{% endif %}</details>
+    {% if quote.status == 'draft' %}<details class="add-service"><summary>＋ Add a service</summary>
+      <form method="POST" action="{{ url_for('add_service_to_option', option_id=option.id) }}" class="add-service-form" data-add-service data-keep-scroll data-busy="Adding the service…">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="service_id" value="" data-service-id>
+        <label class="add-service-find">Service<input type="search" placeholder="Search your services (panel upgrade, EV charger…)" autocomplete="off" data-service-find data-find="{{ url_for('find_pricing_items', services=1) }}"><div class="price-suggestions" data-service-menu></div></label>
+        <label class="add-service-qty">How many<input type="number" name="quantity" min="0.01" step="any" value="1"></label>
+        <button class="btn btn-small btn-primary" data-service-add disabled>Add to {{ option.tier }}</button>
+        <small class="muted" data-service-picked>Pick a service from the list.</small>
+      </form></details>{% endif %}
     <details class="manual-option-editor"><summary>✎ Edit this option manually</summary>
       <form method="POST" action="{{ url_for('edit_quote_option', option_id=option.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label>Option title<input name="title" value="{{ option.title }}" required></label>
@@ -327,6 +335,51 @@
       }, 200);
     });
     name.addEventListener('blur', function () { setTimeout(function () { menu.classList.remove('open'); }, 150); });
+  });
+})();
+</script>
+<script>
+(function () {   /* a line's quantity on the draft: change the number, then Enter or Update (it shows once the number changes) */
+  document.querySelectorAll('.line-qty-form').forEach(function (form) {
+    var box = form.querySelector('[data-line-qty]'), go = form.querySelector('[data-line-qty-go]'), was = box.value;
+    box.addEventListener('input', function () { go.hidden = box.value === was || !(Number(box.value) > 0); });
+  });
+})();
+</script>
+<script>
+(function () {   /* + Add a service: search your services (with their drawing), pick one, how many, Add */
+  document.querySelectorAll('[data-add-service]').forEach(function (form) {
+    var find = form.querySelector('[data-service-find]'), menu = form.querySelector('[data-service-menu]'), id = form.querySelector('[data-service-id]');
+    var add = form.querySelector('[data-service-add]'), said = form.querySelector('[data-service-picked]'), timer = null;
+    find.addEventListener('input', function () {
+      id.value = ''; add.disabled = true; said.textContent = 'Pick a service from the list.';
+      clearTimeout(timer);
+      var q = find.value.trim();
+      if (q.length < 2) { menu.classList.remove('open'); return; }
+      timer = setTimeout(function () {
+        fetch(find.getAttribute('data-find') + '&q=' + encodeURIComponent(q), {headers: {'Accept': 'application/json'}}).then(function (r) { return r.json(); }).then(function (d) {
+          if (find.value.trim() !== q) return;
+          menu.replaceChildren();
+          (d.results || []).forEach(function (r) {
+            var b = document.createElement('button'); b.type = 'button'; b.className = 'price-suggestion has-pic';
+            var pic = document.createElement(r.image ? 'img' : 'span'); pic.className = 'pick-thumb' + (r.image ? '' : ' pick-thumb-none');
+            if (r.image) { pic.src = r.image; pic.alt = ''; } else { pic.textContent = '⚡'; }
+            var words = document.createElement('span'); words.className = 'price-suggestion-words';
+            var t = document.createElement('strong'); t.textContent = r.name;
+            var meta = document.createElement('span'); meta.textContent = '$' + Number(r.price).toFixed(2) + ' per ' + r.unit;
+            words.append(t, meta); b.append(pic, words);
+            b.addEventListener('mousedown', function (e) {
+              e.preventDefault(); id.value = r.id; find.value = r.name; menu.classList.remove('open');
+              add.disabled = false; said.textContent = '$' + Number(r.price).toFixed(2) + ' per ' + r.unit;
+            });
+            menu.append(b);
+          });
+          if (!menu.children.length) { var none = document.createElement('small'); none.className = 'muted'; none.textContent = 'No service matches. Build one under Services.'; menu.append(none); }
+          menu.classList.add('open');
+        }).catch(function () {});
+      }, 200);
+    });
+    find.addEventListener('blur', function () { setTimeout(function () { menu.classList.remove('open'); }, 150); });
   });
 })();
 </script>
