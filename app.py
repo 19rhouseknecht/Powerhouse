@@ -1009,8 +1009,37 @@ QUOTE_TIERS = ["Economy", "Basic", "Bronze", "Silver", "Gold", "Platinum"]
 THREE_OPTION_TIERS = ["Economy", "Gold", "Platinum"]
 
 
+MIN_OPTIONS, MAX_OPTIONS = 1, 10
+# The tier names for any number of options, lowest to highest (3 and 6 are the ones quotes always had)
+TIERS_FOR = {
+    1: ["Recommended"],
+    2: ["Economy", "Platinum"],
+    3: THREE_OPTION_TIERS,
+    4: ["Economy", "Silver", "Gold", "Platinum"],
+    5: ["Economy", "Bronze", "Silver", "Gold", "Platinum"],
+    6: QUOTE_TIERS,
+    7: ["Economy", "Basic", "Bronze", "Silver", "Gold", "Diamond", "Platinum"],
+    8: ["Economy", "Basic", "Standard", "Bronze", "Silver", "Gold", "Diamond", "Platinum"],
+    9: ["Economy", "Basic", "Standard", "Bronze", "Silver", "Gold", "Premium", "Diamond", "Platinum"],
+    10: ["Economy", "Basic", "Standard", "Bronze", "Silver", "Gold", "Premium", "Diamond", "Platinum", "Ultimate"],
+}
+
+
+def clean_option_count(value, default=6):
+    """A number of options someone typed, kept between MIN_OPTIONS and MAX_OPTIONS (None when it is not a number)."""
+    try:
+        number = int(float(str(value).strip()))
+    except (TypeError, ValueError):
+        return default
+    return max(MIN_OPTIONS, min(MAX_OPTIONS, number))
+
+
 def quote_tiers(option_count):
-    return THREE_OPTION_TIERS if int(option_count or 6) == 3 else QUOTE_TIERS
+    """The tiers, lowest to highest, for a quote of this many options (1 to 10)."""
+    return list(TIERS_FOR[clean_option_count(option_count or 6)])
+
+
+app.jinja_env.globals["quote_tiers"] = quote_tiers
 
 
 def describe_ai_error(error):
@@ -1077,7 +1106,7 @@ CADEN_MANUAL_EDIT_ADDENDUM = """MANUAL QUOTE EDITS:
 The administrator may directly edit option titles, descriptions, bullet points, quantities, material prices, and labor hours in the live draft. Treat those edits as authoritative. If asked to rework the quote afterward, preserve the stated scope, quantities, pricing mappings, and labor decisions unless the administrator explicitly asks to replace them. Improve organization and homeowner-facing wording without silently undoing manual corrections."""
 
 CADEN_OPTION_STRATEGY_ADDENDUM = """OPTION STRATEGY, INCLUDED LABOR, AND SALES OPPORTUNITIES:
-Create exactly the number of options selected in the quote—either three or six—and use only the tier names supplied by the application. The homeowner's original request is not automatically Basic. It may belong in the middle or top option. When safe and sensible, create a less-expensive lower alternative that still solves a real need—for example, replacing sound light bulbs instead of replacing complete fixtures. Never make a lower option unsafe, deceptive, or incomplete for its stated scope.
+Create exactly the number of options selected in the quote (the office picks 1 to 10) and use only the tier names supplied by the application. The homeowner's original request is not automatically Basic. It may belong in the middle or top option. When safe and sensible, create a less-expensive lower alternative that still solves a real need—for example, replacing sound light bulbs instead of replacing complete fixtures. Never make a lower option unsafe, deceptive, or incomplete for its stated scope.
 
 Normal installation labor, setup, cleanup, and disposal of replaced material are already included in Power House labor pricing. Do not create separate priced lines or client-facing bullets for “labor to perform work,” routine cleanup, ordinary setup, travel, or disposal unless the administrator explicitly identifies an unusual standalone charge. Price work as material quantity plus saved labor hours multiplied by the company labor rate.
 
@@ -2755,8 +2784,7 @@ def create_quick_quote():
     check_csrf(); description = request.form.get("description", "").strip()
     if not description:
         flash("Describe the work before saving the quick quote.", "error"); return redirect(url_for("generate_quote"))
-    option_count = request.form.get("option_count", type=int)
-    option_count = option_count if option_count in {3, 6} else 6
+    option_count = clean_option_count(request.form.get("option_count"), 6)
     lead = QuickQuote(client_name=request.form.get("client_name", "").strip(), phone=request.form.get("phone", "").strip(), email=request.form.get("email", "").strip(), address=request.form.get("address", "").strip(), description=description, created_by=current_user, option_count=option_count)
     db.session.add(lead)
     if os.environ.get("OPENAI_API_KEY"):
@@ -3005,9 +3033,10 @@ def set_quote_option_count(quote_id):
     if quote.status != "draft":
         flash("Confirmed quotes keep their original option count.", "error")
         return redirect(url_for("quote_presentation", quote_id=quote.id))
-    option_count = request.form.get("option_count", type=int)
-    if option_count not in {3, 6}:
-        abort(400)
+    option_count = clean_option_count(request.form.get("option_count"), None)
+    if option_count is None:
+        flash(f"Type how many options you want, from {MIN_OPTIONS} to {MAX_OPTIONS}.", "error")
+        return redirect(url_for("quote_assistant", job_id=quote.job_id))
     if quote.option_count != option_count:
         quote.option_count = option_count
         quote.options.clear()
@@ -7674,6 +7703,8 @@ If one missing labor duration materially affects the proposal and the stored lib
 
 OPTION_COUNT: {len(tiers)}
 REQUIRED_TIERS_IN_ORDER: {json.dumps(tiers)}
+Build EXACTLY {len(tiers)} option{'' if len(tiers) == 1 else 's'}: one for each tier above, in that order, each costing more than the one
+before it. The office chose this number; it overrides anything elsewhere about three or six options.
 
 ALWAYS BUILD THE QUOTE:
 Never answer that a quote cannot be made. Either ask one short question (ready=false, one question) when a single missing fact changes the whole scope, or build every option now (ready=true) with clearly stated assumptions.
@@ -10364,8 +10395,8 @@ def caleb_company_facts(user):
     """What Caleb knows about this company without looking anything up."""
     lines = [
         "HOW QUOTES WORK HERE",
-        "A quote offers the client options in tiers, lowest to highest: " + ", ".join(QUOTE_TIERS) + ". A three-option quote uses "
-        + ", ".join(THREE_OPTION_TIERS) + ". Each higher tier adds scope or uses a better product than the one below. Caden (the quoting AI) "
+        "A quote offers the client options in tiers, lowest to highest; the office picks how many (1 to 10). Six options are "
+        + ", ".join(QUOTE_TIERS) + "; three are " + ", ".join(THREE_OPTION_TIERS) + "; four are " + ", ".join(TIERS_FOR[4]) + ". Each higher tier adds scope or uses a better product than the one below. Caden (the quoting AI) "
         "builds the options from the Services library and the Pricing Sheet; a person confirms the quote and presents it.",
         "Words on a quote: \"Premium installation of ...\" (or \"Premium replacement of ...\") means the upgraded product or higher-quality "
         "version, offered in the higher tiers. \"Turnkey installation of ...\" means a complete new install we supply, wire and finish. "
