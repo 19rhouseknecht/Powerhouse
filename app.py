@@ -1237,6 +1237,7 @@ class Quote(db.Model):
     review_json = db.Column(db.Text, nullable=False, default="")            # Caleb's peer review of the draft: {approved, summary, findings, rounds, fixed}
     lighting_json = db.Column(db.Text, nullable=False, default="")          # the room for a lighting layout (lighting.read_room)
     ai_working_since = db.Column(db.DateTime, nullable=True)                # Caden is building in the background since then
+    ai_heartbeat = db.Column(db.DateTime, nullable=True)                    # the last time Caden said he is still working (before each AI step)
 
     @property
     def lighting_room(self):
@@ -1850,7 +1851,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
-        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -2875,11 +2876,30 @@ def send_quote_message(job, quote, message):
 CADEN_STALE_MINUTES = 20
 
 
+CADEN_QUIET_MINUTES = 4          # Caden reports in before every AI step (each at most 2 minutes): this long silent, he has stopped
+CADEN_BEAT = threading.local()
+
+
+def caden_beat():
+    """Caden is still working: a quick write of the time on his quote, on its own connection (nothing of his is held)."""
+    quote_id = getattr(CADEN_BEAT, "quote_id", None)
+    if not quote_id:
+        return
+    try:
+        with db.engine.begin() as conn:
+            conn.execute(text("UPDATE quote SET ai_heartbeat = :t WHERE id = :i AND ai_working_since IS NOT NULL"), {"t": datetime.utcnow(), "i": quote_id})
+    except Exception:  # noqa: BLE001 — a missed beat never stops a quote
+        app.logger.warning("Caden's heartbeat could not be written")
+
+
 def caden_busy(quote):
-    """True while Caden is building this quote. A run that went quiet (the web app restarted under it) is ended and said."""
+    """True while Caden is building this quote. A run that went quiet (the web app restarted under it, for example while an
+    update was deployed) is ended and said: after CADEN_QUIET_MINUTES without a heartbeat, or CADEN_STALE_MINUTES in all."""
     if not quote.ai_working_since:
         return False
-    if datetime.utcnow() - quote.ai_working_since > timedelta(minutes=CADEN_STALE_MINUTES):
+    last = max(quote.ai_working_since, quote.ai_heartbeat or quote.ai_working_since)
+    now = datetime.utcnow()
+    if now - last > timedelta(minutes=CADEN_QUIET_MINUTES) or now - quote.ai_working_since > timedelta(minutes=CADEN_STALE_MINUTES):
         quote.ai_working_since = None
         quote.messages.append(QuoteMessage(role="assistant", content="I stopped before finishing (the web app restarted while I was working), so nothing "
                                            "changed. Send your message again; your conversation and draft are saved."))
@@ -2891,6 +2911,7 @@ def caden_busy(quote):
 def start_caden(quote, work):
     """Run work(job, quote) in the background for this quote (or right away when QUOTE_SYNC is set, as in tests)."""
     quote.ai_working_since = datetime.utcnow()
+    quote.ai_heartbeat = quote.ai_working_since
     db.session.commit()
     if app.config.get("QUOTE_SYNC"):
         _caden_worker(quote.id, work)
@@ -2899,6 +2920,7 @@ def start_caden(quote, work):
 
 
 def _caden_worker(quote_id, work):
+    CADEN_BEAT.quote_id = quote_id
     with app.app_context():
         try:
             quote = db.session.get(Quote, quote_id)
@@ -2913,8 +2935,10 @@ def _caden_worker(quote_id, work):
             quote = db.session.get(Quote, quote_id)
             if quote is not None:
                 quote.ai_working_since = None
+                quote.ai_heartbeat = None
                 db.session.commit()
             db.session.remove()
+            CADEN_BEAT.quote_id = None
 
 
 def answer_quote_message(job, quote):
@@ -3013,6 +3037,22 @@ def quote_assistant(job_id):
                            lighting_room=quote.lighting_room, lighting_types=lighting.ROOM_TYPES, lighting_fields=lighting.FIELDS, lighting_shapes=lighting.SHAPES,
                            lighting_plans=lighting_plans_for(quote)[1], lights_missing=lights_without_lumens() if quote.lighting_room or request.args.get("lighting") else [],
                            sheet_categories=[row[0] for row in db.session.query(PriceItem.category).filter(PriceItem.category != UNCONFIRMED).distinct().order_by(PriceItem.category)])
+
+
+@app.route("/quotes/<int:quote_id>/caden-stop", methods=["POST"])
+@login_required
+def caden_stop(quote_id):
+    """Stop waiting: the page stops showing Caden at work (if he is still running he finishes in the background, and his
+    options appear when he does); the message can be sent again."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    if quote.ai_working_since:
+        quote.ai_working_since = None
+        quote.ai_heartbeat = None
+        quote.messages.append(QuoteMessage(role="assistant", content="You stopped waiting for this build. Send your message again when you're ready; "
+                                           "your conversation and draft are saved."))
+        db.session.commit()
+    return redirect(url_for("quote_assistant", job_id=quote.job_id) + "#caden")
 
 
 @app.route("/quotes/<int:quote_id>/caden-status")
@@ -7054,7 +7094,8 @@ Answer the electrician's labor question using the uploaded references, then exis
 PRICING SHEET LABOR (the items related to the question, and others with a labor time): {json.dumps(catalog)}
 SERVICE LABOR: {json.dumps(services)}
 """
-    response = OpenAI().responses.create(model=os.environ.get("OPENAI_MODEL", "gpt-5-mini"), instructions=cap_instructions(instructions), input=question)
+    caden_beat()
+    response = OpenAI(max_retries=0).responses.create(model=os.environ.get("OPENAI_MODEL", "gpt-5-mini"), instructions=cap_instructions(instructions), input=question, timeout=90)
     return response.output_text.strip()
 
 
@@ -7354,6 +7395,7 @@ def ask_quote_model(client, **args):
     step = STEP_NAMES.get(((args.get("text") or {}).get("format") or {}).get("name"), "Other")
     for attempt in tries:
         started = time.monotonic()
+        caden_beat()
         try:
             response = client.responses.create(**attempt)
             QUOTE_STEPS.append({"step": step, "model": attempt["model"], "seconds": round(time.monotonic() - started), "ok": True, "said": ""})
@@ -11277,7 +11319,7 @@ with app.app_context():
         ("price_item", "picture_asked_at", "DATETIME"),
         ("price_item", "lumens", "FLOAT"), ("price_item", "lumens_source", "VARCHAR(20) NOT NULL DEFAULT ''"),
         ("price_item", "specs_json", "TEXT NOT NULL DEFAULT ''"), ("price_item", "product_url", "VARCHAR(400) NOT NULL DEFAULT ''"),
-        ("price_item", "specs_at", "DATETIME"), ("quote", "lighting_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "ai_working_since", "DATETIME"), ("quote_option", "lighting_json", "TEXT NOT NULL DEFAULT ''"),
+        ("price_item", "specs_at", "DATETIME"), ("quote", "lighting_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "ai_working_since", "DATETIME"), ("quote", "ai_heartbeat", "DATETIME"), ("quote_option", "lighting_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_item", "image_path", "VARCHAR(255) NOT NULL DEFAULT ''"), ("price_item", "image_source", "VARCHAR(20) NOT NULL DEFAULT ''"),
         ("price_sync_run", "item_ids_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_sync_run", "mode", "VARCHAR(20) NOT NULL DEFAULT ''"),
