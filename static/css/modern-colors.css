@@ -468,3 +468,4 @@
 :where(html[data-theme="modern"]) .fn-stage.is-match { box-shadow: 0 0 0 2px var(--accent), 0 6px 20px rgba(30, 22, 70, 0.063); }
 :where(html[data-theme="modern"]) .ai-steps tr.is-bad td { color: #830101; }
 :where(html[data-theme="modern"]) .svc-parts-changed { color: #7238fa; }
+:where(html[data-theme="modern"]) .saved-line-row input.just-beautified { box-shadow: 0 0 0 2px rgba(108, 78, 255, .18); }

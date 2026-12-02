@@ -1850,7 +1850,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
-        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -3899,6 +3899,56 @@ def edit_saved_quote(quote_id):
         flash(f"Saved manual wording and pricing for quote version {quote.revision}.", "success")
         return redirect(url_for("quote_presentation", quote_id=quote.id))
     return render_template("quote_manual_edit.html", quote=quote)
+
+
+BEAUTIFY_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["lines"],
+                   "properties": {"lines": {"type": "array", "items": {"type": "string"}}}}
+BEAUTIFY_RULES = """Rewrite each line item of a homeowner's electrical proposal so it reads professional, simple and never confusing:
+- Start each line with the scope phrase that fits what it is: "Turnkey installation of …" (a complete new install we supply, wire and
+  finish), "Premium installation of …" (an upgraded product), "Professional replacement of …" (old swapped for new), "Detailed
+  upgrade of …" (improving what is there), "Complete inspection and testing of …" (checking). Something that is not an action
+  (a permit, a protection, a warranty, an add-on) is named plainly: "Electrical permit and township inspection".
+- Plain words a homeowner understands: no trade names or acronyms (GFCI = water-protection receptacle, AFCI = fire-protection breaker,
+  SPD = whole-home surge protector, Romex/NM = new wiring, load center = electrical panel), no part numbers, no prices, no wire sizes.
+- One thing per line, 3 to 12 words, no period at the end, no doubled words, never "installation of and install".
+- Keep exactly the same items, in the same order, with the same quantities and rooms; never add, drop or merge a line.
+Return exactly as many lines as you were given."""
+
+
+def beautify_lines(lines, context=""):
+    """Line items rewritten in the proposal's professional wording (same count and order). Falls back to the rule-based
+    clean-up (professionalize_scope_bullet) when the assistant is not connected or answers with a different number."""
+    lines = [str(line or "").strip() for line in lines][:40]
+    tidy = [professionalize_scope_bullet(line) or line for line in lines]
+    if not lines or OpenAI is None or not os.environ.get("OPENAI_API_KEY"):
+        return tidy, "rules"
+    try:
+        response = ask_quote_model(OpenAI(max_retries=0), instructions=BEAUTIFY_RULES + ("\n\nAbout this option: " + context[:600] if context else ""),
+                                   input=json.dumps({"lines": lines}), timeout=45,
+                                   text={"format": {"type": "json_schema", "name": "powerhouse_beautify", "schema": BEAUTIFY_SCHEMA, "strict": True}})
+        found = (_json_or_none(response) or {}).get("lines")
+    except Exception:  # noqa: BLE001
+        app.logger.exception("Beautify failed; using the rule-based wording")
+        return tidy, "rules"
+    if not isinstance(found, list) or len(found) != len(lines) or not all(isinstance(x, str) and x.strip() for x in found):
+        return tidy, "rules"
+    cleaned = []
+    for original, line in zip(lines, found):
+        line = plain_terms(re.sub(r"\s+", " ", line).strip(" .;"))
+        cleaned.append(line if line and not wording_problem(line) else (professionalize_scope_bullet(original) or original))
+    return cleaned, "ai"
+
+
+@app.route("/quotes/<int:quote_id>/beautify", methods=["POST"])
+@login_required
+def beautify_quote_lines(quote_id):
+    """Manual edit -> Beautify: the line items as typed on the page, rewritten (nothing is saved until Save is pressed)."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    lines = request.form.getlist("lines[]")
+    context = " · ".join(request.form.get(k, "")[:200] for k in ("tier", "title", "description") if request.form.get(k))
+    rewritten, how = beautify_lines([str(x) for x in lines if str(x).strip()], context)
+    return jsonify({"lines": rewritten, "how": how})
 
 
 # ---------------- Sales ----------------
