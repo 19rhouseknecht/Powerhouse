@@ -14,6 +14,11 @@
     {% if local_cooper_token_active %}<form method="POST" action="{{ url_for('revoke_local_cooper_token') }}" onsubmit="return confirm('Disconnect every Local Cooper Updater using the current token?');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-danger">Revoke updater access</button></form>{% endif %}
   </div>
 </section>
+<section class="panel section-panel quote-pricing-panel" id="quote-pricing"><div class="section-title"><div><span class="eyebrow">Quoting</span><h2>Quote pricing</h2>
+  <p class="muted">Every price a client sees on a quote (Total investment) has this tax folded in. The proposal never mentions tax. A quote keeps the rate it was confirmed with.</p></div></div>
+  <form method="POST" action="{{ url_for('update_quote_tax') }}" class="ai-model-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Tax folded into client prices (%)<input type="number" name="quote_tax_rate" min="0" max="20" step="0.001" value="{{ '%g'|format(quote_tax) }}" required></label>
+    <button class="btn btn-primary">Save</button></form></section>
 <section class="panel section-panel ai-models-panel" id="ai-models"><div class="section-title"><div><span class="eyebrow">AI</span><h2>AI models</h2>
   <p class="muted">Caden (quotes), Caleb's peer review, the wording pass and Mike's labor times use the quote model, with reasoning. If your OpenAI account can't use it, they fall back to {{ fallback_model }} by themselves.</p></div>
   <span class="status-pill {{ 'status-active' if ai_connected else 'status-completed' }}">{{ 'Connected' if ai_connected else 'Not connected' }}</span></div>

@@ -27,7 +27,8 @@ with app.app_context():
     person = m.Client(first_name="Kim", last_name="Doe"); db.session.add(person); db.session.flush()
     job = m.Job(client=person, title="Panel", job_number=996, address_line1="9 Oak Ln", city="Lititz", state="PA", postal_code="17543")
     db.session.add(job); db.session.flush()
-    q = m.Quote(job=job, status="confirmed", title="Panel options", option_count=3, introduction="A few ways to do it."); db.session.add(q); db.session.flush()
+    q = m.Quote(job=job, status="confirmed", title="Panel options", option_count=3, introduction="A few ways to do it.",
+                observations_json='{"found": ["The panel is full"], "plan": ["We will put in a bigger panel"]}'); db.session.add(q); db.session.flush()
     for t, tier in enumerate(m.quote_tiers(3)):
         option = m.QuoteOption(tier=tier, title="Option %d" % t, description="", bullets_json='["New panel"]', position=t); q.options.append(option)
         option.lines.append(m.QuoteOptionService(service=service, service_name=service.name, example_quantity="1 panel", multiplier=1, unit_price=1000,
@@ -68,7 +69,7 @@ with sync_playwright() as pw:
         page.goto(base + "/quotes/%d?view=with-pricing" % quote_id)
         name = look or "modern"
         check(page.evaluate("document.documentElement.dataset.theme || ''") in (name, "" if name == "modern" else name, name), "the page is in the %s look" % name)
-        levels = [page.locator(sel).first.evaluate(DARKNESS) for sel in (".proposal-intro h1", ".proposal-option li", ".proposal-price", ".proposal-intro p")]
+        levels = [page.locator(sel).first.evaluate(DARKNESS) for sel in (".proposal-intro h1", ".proposal-option li", ".proposal-price", ".proposal-intro p", ".proposal-observations li")]
         check(max(levels) < 70, "%s look: the title, bullets, price and intro are black-ish text (%s)" % (name, [round(v) for v in levels]))
         if os.environ.get("PRES_SHOT"):
             page.screenshot(path=os.environ["PRES_SHOT"].replace(".png", "-%s.png" % name), full_page=True)
