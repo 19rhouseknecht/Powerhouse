@@ -14,6 +14,7 @@ import shutil
 import zipfile
 import lighting
 import scheduling
+import billing
 from difflib import SequenceMatcher
 from functools import wraps
 from urllib.parse import quote_plus
@@ -775,6 +776,11 @@ class Client(db.Model):
     properties = db.relationship("ClientProperty", backref="client", cascade="all, delete-orphan", order_by="ClientProperty.id")
 
     @property
+    def balance_due(self):
+        """What this client owes now across their jobs (invoices sent and not paid)."""
+        return round(sum(job.balance_due for job in self.jobs), 2)
+
+    @property
     def full_name(self):
         name = f"{self.first_name} {self.last_name}".strip()
         if self.company_name and self.company_name != name:
@@ -918,6 +924,16 @@ class Job(db.Model):
     def total_material_cost(self):
         receipt_cost = sum(expense.total for expense in self.expenses if expense.category == "Materials direct job")
         return (self.material_cost or 0) + receipt_cost
+
+    @property
+    def balance_due(self):
+        """What the client owes now: invoices sent and not paid."""
+        return round(sum(i.amount for i in self.invoices if i.status == "due"), 2)
+
+    @property
+    def balance_left(self):
+        """Everything still to be paid under the agreed terms (sent or not yet due)."""
+        return round(sum(i.amount for i in self.invoices if i.status in ("due", "pending")), 2)
 
 
 class OnsiteInspection(db.Model):
@@ -1250,6 +1266,7 @@ class Quote(db.Model):
     ai_working_since = db.Column(db.DateTime, nullable=True)                # Caden is building in the background since then
     ai_heartbeat = db.Column(db.DateTime, nullable=True)                    # the last time Caden said he is still working (before each AI step)
     ai_run = db.Column(db.String(20), nullable=False, default="")
+    kind = db.Column(db.String(20), nullable=False, default="residential")   # residential · commercial (1 option, no fluff)
     ai_stage = db.Column(db.String(200), nullable=False, default="")        # what Caden is doing now (the live view)           # the build allowed to write its options; a newer build or a change retires it
 
     @property
@@ -1519,6 +1536,81 @@ class QuoteOptionService(db.Model):
             return ""
         said = self.option.quote.labor_suggestions.get(str(item.id)) or {}
         return (said.get("reason") or "Mike's estimate") if said.get("hours") == self.labor_hours_per_unit else ""
+
+
+class JobAgreement(db.Model):
+    """What the client agreed to for a job: the option they chose, extra line items, payment terms and how they approved
+    (verbal, or their own consent on the client link). One per job; the link's token is how the client reaches it."""
+    id = db.Column(db.Integer, primary_key=True)
+    job_id = db.Column(db.Integer, db.ForeignKey("job.id"), nullable=False, unique=True, index=True)
+    quote_option_id = db.Column(db.Integer, db.ForeignKey("quote_option.id", ondelete="SET NULL"), nullable=True)
+    terms_key = db.Column(db.String(30), nullable=False, default="50_50")
+    milestone = db.Column(db.String(200), nullable=False, default="")          # 33/33/33: "rough-in inspection", …
+    approval = db.Column(db.String(20), nullable=False, default="consent")     # verbal · consent
+    token = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    extras_json = db.Column(db.Text, nullable=False, default="[]")           # [{text, amount}] added to the approval quote
+    notes = db.Column(db.Text, nullable=False, default="")                   # shown to the client
+    option_total = db.Column(db.Float, nullable=False, default=0)            # the chosen option's client price when saved
+    total = db.Column(db.Float, nullable=False, default=0)
+    approved_at = db.Column(db.DateTime, nullable=True)
+    approved_name = db.Column(db.String(160), nullable=False, default="")
+    approved_ip = db.Column(db.String(64), nullable=False, default="")
+    link_sent_at = db.Column(db.DateTime, nullable=True)
+    link_note = db.Column(db.String(300), nullable=False, default="")         # why the link was not emailed, if it was not
+    created_by_user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    job = db.relationship("Job", backref=db.backref("agreement", uselist=False))
+    quote_option = db.relationship("QuoteOption")
+    invoices = db.relationship("JobInvoice", backref="agreement", order_by="JobInvoice.position")
+
+    @property
+    def extras(self):
+        try:
+            rows = json.loads(self.extras_json or "[]")
+        except ValueError:
+            return []
+        return [r for r in rows if isinstance(r, dict) and str(r.get("text") or "").strip()]
+
+    @property
+    def is_approved(self):
+        return self.approval == "verbal" or self.approved_at is not None
+
+    @property
+    def terms_words(self):
+        return billing.terms_label(self.terms_key, self.milestone)
+
+    @property
+    def live_invoices(self):
+        return [i for i in self.invoices if i.status != "void"]
+
+
+class JobInvoice(db.Model):
+    """One installment of a job's payment terms. pending (not due yet) · due (sent to the client) · paid · void."""
+    id = db.Column(db.Integer, primary_key=True)
+    job_id = db.Column(db.Integer, db.ForeignKey("job.id"), nullable=False, index=True)
+    agreement_id = db.Column(db.Integer, db.ForeignKey("job_agreement.id"), nullable=False, index=True)
+    number = db.Column(db.String(40), nullable=False, default="")
+    label = db.Column(db.String(200), nullable=False, default="")
+    when = db.Column(db.String(20), nullable=False, default="approval")      # approval · milestone · completion
+    when_words = db.Column(db.String(200), nullable=False, default="")
+    amount = db.Column(db.Float, nullable=False, default=0)
+    position = db.Column(db.Integer, nullable=False, default=0)
+    status = db.Column(db.String(20), nullable=False, default="pending", index=True)
+    sent_at = db.Column(db.DateTime, nullable=True)
+    sent_to = db.Column(db.String(180), nullable=False, default="")
+    send_note = db.Column(db.String(300), nullable=False, default="")         # why it was not emailed, if it was not
+    check_promised_at = db.Column(db.DateTime, nullable=True)
+    stripe_session_id = db.Column(db.String(120), nullable=False, default="")
+    paid_at = db.Column(db.DateTime, nullable=True)
+    paid_method = db.Column(db.String(20), nullable=False, default="")       # card · check · cash · financing · other
+    paid_note = db.Column(db.String(300), nullable=False, default="")
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    job = db.relationship("Job", backref=db.backref("invoices", order_by="JobInvoice.position"))
+
+    @property
+    def is_financing(self):
+        return self.agreement is not None and self.agreement.terms_key == "finance_6"
 
 
 class JobMaterialOrder(db.Model):
@@ -1886,7 +1978,8 @@ def require_setup_if_no_users():
 def enforce_role_permissions():
     if not current_user.is_authenticated or request.endpoint in {"static", "logout", "dashboard"}:
         return
-    admin_endpoints = {"settings", "update_routing_settings", "update_quote_model", "update_quote_tax", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "flow_page", "flow_save", "flow_network", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import",
+    admin_endpoints = {"settings", "billing_google_keys", "billing_google_callback", "billing_google_disconnect", "billing_test_email",
+                       "billing_stripe_keys", "billing_stripe_remove", "billing_details", "update_routing_settings", "update_quote_model", "update_quote_tax", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "flow_page", "flow_save", "flow_network", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import",
                        "job_analytics", "cooper_account", "test_cooper_account", "check_cooper_prices", "cancel_cooper_price_sync", "cooper_sync_preview",
                        "apply_cooper_prices", "start_cooper_catalog", "unconfirmed_switch", "update_job_materials_from_cooper",
                        "labor_calculator", "upload_labor_reference", "apply_labor_proposals", "ask_mike", "update_labor_rate", "download_cooper_listener"}
@@ -1895,9 +1988,9 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
-        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
-        "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
+        "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
         "finance_dashboard":"view_finance", "expenses":"view_expenses", "create_expense":"view_expenses", "expense_receipt":"view_expenses",
         "onsite_checklist":"view_sales", "onsite_checklist_job":"view_sales", "save_onsite_checklist":"view_sales", "refresh_inspection_tip":"view_sales", "inspection_photo":"view_sales", "delete_inspection_photo":"view_sales", "sales_reviews":"view_sales",
@@ -3191,6 +3284,32 @@ def set_quote_option_count(quote_id):
     return redirect(url_for("quote_assistant", job_id=quote.job_id))
 
 
+@app.route("/quotes/<int:quote_id>/kind", methods=["POST"])
+@login_required
+def set_quote_kind(quote_id):
+    """Residential (everything as it was) or Commercial (1 option by default, plain scope wording, no fluff)."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    kind = request.form.get("kind", "")
+    if quote.status != "draft" or kind not in ("residential", "commercial"):
+        return redirect(url_for("quote_assistant", job_id=quote.job_id))
+    if quote.kind != kind:
+        quote.kind = kind
+        wanted = 1 if kind == "commercial" else (6 if quote.option_count == 1 else quote.option_count)
+        if quote.option_count != wanted:
+            if quote.ai_working_since:
+                retire_caden_run(quote)
+            quote.option_count = wanted
+            quote.options.clear()
+            quote.ai_snapshot_json = ""
+        quote.messages.append(QuoteMessage(role="user", content=f"This is a {kind} quote. Build exactly {quote.option_count} option"
+                                           f"{'' if quote.option_count == 1 else 's'} from now on." + (" Plain scope wording, no fluff." if kind == "commercial" else "")))
+        db.session.commit()
+        flash(f"{kind.title()} quote: {quote.option_count} option{'' if quote.option_count == 1 else 's'}" +
+              (", plain scope wording." if kind == "commercial" else "."), "success")
+    return redirect(url_for("quote_assistant", job_id=quote.job_id))
+
+
 @app.route("/quotes/<int:quote_id>/manual-outcome", methods=["POST"])
 @login_required
 def upload_manual_quote_outcome(quote_id):
@@ -4107,6 +4226,485 @@ def beautify_quote_lines(quote_id):
     return jsonify({"lines": rewritten, "how": how})
 
 
+# ---------------- Payment terms, invoices and the client's link (1.57.0) ----------------
+BUSINESS_NAME = "Power House Electrical Solutions"
+
+
+def billing_setting(key, default=""):
+    row = db.session.get(CompanySetting, "billing_" + key)
+    return row.value if row and row.value is not None else default
+
+
+def put_billing_setting(key, value, commit=True):
+    row = db.session.get(CompanySetting, "billing_" + key) or CompanySetting(key="billing_" + key)
+    row.value = value if isinstance(value, str) else json.dumps(value, default=str)
+    db.session.add(row)
+    if commit:
+        db.session.commit()
+
+
+def billing_secret(key):
+    stored = billing_setting(key)
+    if not stored:
+        return ""
+    try:
+        return supplier_cipher().decrypt(stored.encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError):
+        return ""
+
+
+def put_billing_secret(key, value, commit=True):
+    put_billing_setting(key, supplier_cipher().encrypt(value.encode("utf-8")).decode("ascii") if value else "", commit)
+
+
+def gmail_ready():
+    return bool(billing_setting("google_client_id") and billing_secret("google_tokens") and billing_setting("gmail_address"))
+
+
+def stripe_ready():
+    return bool(billing_secret("stripe_secret"))
+
+
+def check_instructions():
+    return billing_setting("check_instructions") or (
+        f"Make your check payable to {BUSINESS_NAME}. Hand it to your electrician, or mail it to {get_dispatch_address()}. "
+        "Please write your job number on the check.")
+
+
+def send_client_email(to, subject, text):
+    """One email to a client from the connected Gmail mailbox. Returns (sent, why_not). Never raises."""
+    to = (to or "").strip()
+    if not to or "@" not in to:
+        return False, "The client has no email address: copy the link and send it to them yourself."
+    if not gmail_ready():
+        return False, "Gmail is not connected (Settings → Invoices & payments): copy the link and send it yourself."
+    try:
+        tokens = json.loads(billing_secret("google_tokens") or "{}")
+        access, fresh = billing.google_access(billing_setting("google_client_id"), billing_secret("google_client_secret"), tokens)
+        if fresh != tokens:
+            put_billing_secret("google_tokens", json.dumps(fresh), commit=False)
+        billing.gmail_send(access, billing_setting("gmail_address"), billing_setting("business_name") or BUSINESS_NAME, to, subject, text)
+        return True, ""
+    except billing.BillingError as exc:
+        return False, str(exc)[:290]
+    except Exception:  # noqa: BLE001
+        app.logger.exception("Sending a client email failed")
+        return False, "The email could not be sent; copy the link and send it yourself."
+
+
+def public_url(endpoint, **values):
+    """A full address for a client or Stripe: https on the live site (PythonAnywhere serves it behind https)."""
+    local = has_request_context() and request.host.split(":")[0] in ("127.0.0.1", "localhost")
+    return url_for(endpoint, _external=True, **({} if local else {"_scheme": "https"}), **values)
+
+
+app.jinja_env.globals["public_url"] = lambda endpoint, **values: public_url(endpoint, **values)
+
+
+def agreement_link(agreement):
+    return public_url("client_agreement", token=agreement.token)
+
+
+def email_invoice(invoice):
+    """Email one due invoice (with its pay link) to the client; keeps when and to whom, or why not."""
+    job = invoice.job
+    ag = invoice.agreement
+    who = job.client.first_name or job.client.full_name
+    if invoice.is_financing:
+        body = (f"Hi {who},\n\nThank you for choosing {BUSINESS_NAME}. Your job \"{job.title}\" (${ag.total:,.2f}) is on "
+                f"6 months interest-free financing. We will contact you to set up the financing. You can see your quote and "
+                f"terms here:\n\n{agreement_link(ag)}\n\nThank you,\n{BUSINESS_NAME}")
+    else:
+        body = (f"Hi {who},\n\nHere is invoice {invoice.number} for \"{job.title}\": {invoice.label}, ${invoice.amount:,.2f}.\n\n"
+                f"See your quote, your payment terms and pay (check or credit card) here:\n\n{agreement_link(ag)}\n\n"
+                f"Thank you,\n{BUSINESS_NAME}")
+    sent, why = send_client_email(job.client.email, f"Invoice {invoice.number} — {job.title}", body)
+    invoice.sent_to = job.client.email if sent else ""
+    invoice.sent_at = datetime.utcnow() if sent else invoice.sent_at
+    invoice.send_note = "" if sent else why
+    return sent, why
+
+
+def email_approval_request(ag):
+    job = ag.job
+    body = (f"Hi {job.client.first_name or job.client.full_name},\n\nYour quote for \"{job.title}\" is ready. Please look it over "
+            f"and approve it here:\n\n{agreement_link(ag)}\n\nTotal: ${ag.total:,.2f} · Payment terms: {ag.terms_words}\n\n"
+            f"Thank you,\n{BUSINESS_NAME}")
+    sent, why = send_client_email(job.client.email, f"Please approve your quote — {job.title}", body)
+    ag.link_sent_at = datetime.utcnow() if sent else ag.link_sent_at
+    ag.link_note = "" if sent else why
+    return sent, why
+
+
+def make_invoices(ag):
+    """The terms' installments as invoices (once per agreement version): those due on approval become due and are emailed;
+    the rest wait (milestone: the office sends it; completion: when the job is marked Completed). Returns the notes."""
+    notes = []
+    if ag.live_invoices:
+        return notes
+    rows = billing.schedule(ag.terms_key, ag.total, ag.milestone)
+    used = len(ag.job.invoices)
+    for index, row in enumerate(rows):
+        invoice = JobInvoice(job=ag.job, agreement=ag, number=f"{ag.job.job_number or ag.job.id}-{used + index + 1}", label=row["label"],
+                             when=row["when"], when_words=row["when_words"], amount=row["amount"], position=used + index,
+                             status="due" if row["when"] == "approval" else "pending")
+        db.session.add(invoice)
+    db.session.flush()
+    for invoice in ag.live_invoices:
+        if invoice.status == "due":
+            sent, why = email_invoice(invoice)
+            notes.append(f"Invoice {invoice.number} emailed to {invoice.sent_to}." if sent else f"Invoice {invoice.number} is due but not emailed: {why}")
+    return notes
+
+
+def invoices_on_completion(job):
+    """The job is done: its on-completion invoices become due and are emailed. Returns the notes."""
+    notes = []
+    for invoice in job.invoices:
+        if invoice.status == "pending" and invoice.when == "completion" and invoice.agreement.is_approved:
+            invoice.status = "due"
+            sent, why = email_invoice(invoice)
+            notes.append(f"Invoice {invoice.number} emailed to {invoice.sent_to}." if sent else f"Invoice {invoice.number} is due but not emailed: {why}")
+    return notes
+
+
+def mark_invoice_paid(invoice, method, note=""):
+    if invoice.status == "paid":
+        return
+    invoice.status = "paid"
+    invoice.paid_at = datetime.utcnow()
+    invoice.paid_method = method
+    invoice.paid_note = note[:300]
+
+
+@app.route("/jobs/<int:job_id>/terms", methods=["POST"])
+@login_required
+def save_job_terms(job_id):
+    """The accepted option's payment terms, extra line items and how the client approved. Verbal: approved now (the deposit
+    invoice is made and emailed). Client consent: the approval link is emailed. Either way the link can be copied."""
+    check_csrf()
+    job = db.get_or_404(Job, job_id)
+    option = job.material_order.quote_option if job.material_order else None
+    if option is None:
+        flash("Select the option the customer chose first.", "error")
+        return redirect(url_for("job_detail", job_id=job.id))
+    key = request.form.get("terms_key", "")
+    approval = request.form.get("approval", "")
+    milestone = request.form.get("milestone", "").strip()[:200]
+    if key not in billing.TERMS or approval not in ("verbal", "consent"):
+        flash("Pick the payment terms and how the client approved.", "error")
+        return redirect(url_for("job_detail", job_id=job.id) + "#terms")
+    if key == "33_33_33" and not milestone:
+        flash("Type when the middle 33% is due (for example: after the rough-in inspection).", "error")
+        return redirect(url_for("job_detail", job_id=job.id) + "#terms")
+    extras = []
+    for text, amount in zip(request.form.getlist("extra_text[]"), request.form.getlist("extra_amount[]")):
+        text = text.strip()[:300]
+        if text:
+            value = _num(amount, 0) or 0
+            extras.append({"text": text, "amount": round(value, 2)})
+    ag = job.agreement
+    if ag is not None and any(i.status == "paid" for i in ag.invoices):
+        flash("A payment is already in on these terms, so they can no longer change. Mark the rest paid or talk to the office.", "error")
+        return redirect(url_for("job_detail", job_id=job.id) + "#terms")
+    if ag is None:
+        ag = JobAgreement(job=job, token=secrets.token_urlsafe(24), created_by_user_id=current_user.id)
+        db.session.add(ag)
+    changed = (ag.quote_option_id != option.id or ag.terms_key != key or ag.milestone != milestone or ag.approval != approval
+               or ag.extras != extras)
+    ag.quote_option = option
+    ag.terms_key, ag.milestone, ag.approval = key, milestone, approval
+    ag.extras_json = json.dumps(extras)
+    ag.notes = request.form.get("notes", "").strip()[:3000]
+    ag.option_total = round(option.client_total, 2)
+    ag.total = round(ag.option_total + sum(e["amount"] for e in extras), 2)
+    notes = []
+    if changed:
+        for invoice in ag.invoices:
+            if invoice.status in ("pending", "due"):
+                invoice.status = "void"          # the terms changed: their old invoices are void, never deleted
+        if approval == "consent":
+            ag.approved_at = None; ag.approved_name = ""; ag.approved_ip = ""
+    db.session.flush()
+    if ag.is_approved:
+        if approval == "verbal" and not ag.approved_at:
+            ag.approved_at = datetime.utcnow(); ag.approved_name = f"Verbal approval, taken by {current_user.username}"
+        notes += make_invoices(ag)
+    elif changed or not ag.link_sent_at:
+        sent, why = email_approval_request(ag)
+        notes.append(f"The approval link was emailed to {job.client.email}." if sent else f"The approval link was not emailed: {why}")
+    db.session.commit()
+    flash(" ".join(["Saved the payment terms."] + notes), "success")
+    return redirect(url_for("job_detail", job_id=job.id) + "#terms")
+
+
+@app.route("/jobs/<int:job_id>/invoices/<int:invoice_id>/send", methods=["POST"])
+@login_required
+def send_job_invoice(job_id, invoice_id):
+    """Send (or send again) one invoice: a milestone invoice becomes due here."""
+    check_csrf()
+    invoice = db.get_or_404(JobInvoice, invoice_id)
+    if invoice.job_id != job_id or invoice.status in ("paid", "void") or not invoice.agreement.is_approved:
+        flash("That invoice cannot be sent.", "error")
+        return redirect(url_for("job_detail", job_id=job_id) + "#terms")
+    invoice.status = "due"
+    sent, why = email_invoice(invoice)
+    db.session.commit()
+    flash(f"Invoice {invoice.number} emailed to {invoice.sent_to}." if sent else f"Invoice {invoice.number} is due, but it was not emailed: {why}",
+          "success" if sent else "error")
+    return redirect(url_for("job_detail", job_id=job_id) + "#terms")
+
+
+@app.route("/jobs/<int:job_id>/invoices/<int:invoice_id>/paid", methods=["POST"])
+@login_required
+def record_invoice_paid(job_id, invoice_id):
+    """The office records a payment (a check, cash, the financing)."""
+    check_csrf()
+    invoice = db.get_or_404(JobInvoice, invoice_id)
+    method = request.form.get("method", "check")
+    if invoice.job_id != job_id or invoice.status == "void" or method not in ("check", "cash", "card", "financing", "other"):
+        flash("That payment could not be recorded.", "error")
+        return redirect(url_for("job_detail", job_id=job_id) + "#terms")
+    mark_invoice_paid(invoice, method, request.form.get("note", "").strip())
+    db.session.commit()
+    flash(f"Invoice {invoice.number} is paid ({method}).", "success")
+    return redirect(url_for("job_detail", job_id=job_id) + "#terms")
+
+
+def _agreement_or_404(token):
+    ag = JobAgreement.query.filter_by(token=token).first()
+    if ag is None or ag.job is None:
+        abort(404)
+    return ag
+
+
+@app.route("/c/<token>")
+def client_agreement(token):
+    """The client's link (no sign-in): the option they chose, the extra line items, the terms, Approve (when their consent is
+    needed) and their invoice with Pay by check / credit card."""
+    ag = _agreement_or_404(token)
+    current = next((i for i in ag.live_invoices if i.status == "due"), None)
+    return render_template("client_agreement.html", ag=ag, job=ag.job, option=ag.quote_option, current=current,
+                           stripe_on=stripe_ready(), check_words=check_instructions(), said=request.args.get("said", "")[:300],
+                           business=BUSINESS_NAME, schedule=billing.schedule(ag.terms_key, ag.total, ag.milestone))
+
+
+@app.route("/c/<token>/approve", methods=["POST"])
+def client_approve(token):
+    check_csrf()
+    ag = _agreement_or_404(token)
+    name = request.form.get("name", "").strip()[:160]
+    if ag.is_approved:
+        return redirect(url_for("client_agreement", token=token))
+    if not name or request.form.get("agree") != "1":
+        return redirect(url_for("client_agreement", token=token, said="Type your name and tick the box to approve."))
+    ag.approved_at = datetime.utcnow()
+    ag.approved_name = name
+    ag.approved_ip = (request.headers.get("X-Forwarded-For") or request.remote_addr or "").split(",")[0].strip()[:64]
+    if ag.job.status not in {"approved", "scheduled", "active", "completed"}:
+        ag.job.status = "approved"
+    make_invoices(ag)
+    db.session.commit()
+    return redirect(url_for("client_agreement", token=token, said="Thank you! Your quote is approved.") + "#pay")
+
+
+def _client_invoice(ag, invoice_id):
+    invoice = db.session.get(JobInvoice, invoice_id)
+    if invoice is None or invoice.agreement_id != ag.id or invoice.status != "due" or not ag.is_approved:
+        abort(404)
+    return invoice
+
+
+@app.route("/c/<token>/invoices/<int:invoice_id>/check", methods=["POST"])
+def client_pay_check(token, invoice_id):
+    check_csrf()
+    ag = _agreement_or_404(token)
+    invoice = _client_invoice(ag, invoice_id)
+    invoice.check_promised_at = invoice.check_promised_at or datetime.utcnow()
+    db.session.commit()
+    return redirect(url_for("client_agreement", token=token, said="Thank you. " + check_instructions()) + "#pay")
+
+
+@app.route("/c/<token>/invoices/<int:invoice_id>/card", methods=["POST"])
+def client_pay_card(token, invoice_id):
+    check_csrf()
+    ag = _agreement_or_404(token)
+    invoice = _client_invoice(ag, invoice_id)
+    if not stripe_ready() or invoice.is_financing:
+        return redirect(url_for("client_agreement", token=token, said="Card payments are not set up yet: please pay by check.") + "#pay")
+    try:
+        found = billing.stripe_checkout(
+            billing_secret("stripe_secret"), invoice.amount, f"Invoice {invoice.number} — {ag.job.title}", invoice.label,
+            public_url("client_card_done", token=token, invoice_id=invoice.id) + "?session_id={CHECKOUT_SESSION_ID}",
+            public_url("client_agreement", token=token) + "#pay", invoice.id, ag.job.client.email)
+    except billing.BillingError as exc:
+        app.logger.warning("Stripe checkout failed: %s", exc)
+        return redirect(url_for("client_agreement", token=token, said="The card payment page could not open. Please try again, or pay by check.") + "#pay")
+    invoice.stripe_session_id = found["id"]
+    db.session.commit()
+    return redirect(found["url"])
+
+
+@app.route("/c/<token>/invoices/<int:invoice_id>/card-done")
+def client_card_done(token, invoice_id):
+    """Back from Stripe: Stripe is asked whether it was really paid (never trusts the address alone)."""
+    ag = _agreement_or_404(token)
+    invoice = db.session.get(JobInvoice, invoice_id)
+    if invoice is None or invoice.agreement_id != ag.id:
+        abort(404)
+    session_id = request.args.get("session_id", "")
+    if invoice.status != "paid" and session_id and session_id == invoice.stripe_session_id and stripe_ready():
+        try:
+            found = billing.stripe_session(billing_secret("stripe_secret"), session_id)
+            if found.get("payment_status") == "paid" and str((found.get("metadata") or {}).get("invoice_id")) == str(invoice.id):
+                mark_invoice_paid(invoice, "card", "Stripe " + session_id)
+                db.session.commit()
+        except billing.BillingError as exc:
+            app.logger.warning("Stripe session check failed: %s", exc)
+    said = "Thank you! Your payment is in." if invoice.status == "paid" else "We have not seen the payment yet; it shows here once Stripe confirms it."
+    return redirect(url_for("client_agreement", token=token, said=said) + "#pay")
+
+
+@app.route("/stripe/webhook", methods=["POST"])
+def stripe_webhook():
+    """Stripe tells us a card payment finished (checkout.session.completed). Signed with the webhook secret."""
+    payload = request.get_data()
+    if not billing.stripe_signed(payload, request.headers.get("Stripe-Signature", ""), billing_secret("stripe_webhook")):
+        return jsonify({"ok": False}), 400
+    try:
+        event = json.loads(payload)
+    except ValueError:
+        return jsonify({"ok": False}), 400
+    obj = (event.get("data") or {}).get("object") or {}
+    if event.get("type") in ("checkout.session.completed", "checkout.session.async_payment_succeeded") and obj.get("payment_status") == "paid":
+        invoice = db.session.get(JobInvoice, int((obj.get("metadata") or {}).get("invoice_id") or 0))
+        if invoice is not None and invoice.stripe_session_id == obj.get("id"):
+            mark_invoice_paid(invoice, "card", "Stripe " + obj.get("id", ""))
+            db.session.commit()
+    return jsonify({"ok": True})
+
+
+# Settings -> Invoices & payments
+def google_callback_url():
+    return url_for("billing_google_callback", _external=True, _scheme="https")
+
+
+@app.route("/settings/billing/google", methods=["POST"])
+@login_required
+def billing_google_keys():
+    check_csrf()
+    client_id = "".join(request.form.get("client_id", "").split())
+    secret = "".join(request.form.get("client_secret", "").split())
+    if not client_id or not (secret or billing_secret("google_client_secret")):
+        flash("Paste the Client ID and Client secret from your Google Cloud console (APIs & Services → Credentials).", "error")
+        return redirect(url_for("settings") + "#billing")
+    if client_id != billing_setting("google_client_id"):
+        put_billing_secret("google_tokens", "", commit=False); put_billing_setting("gmail_address", "", commit=False)
+    put_billing_setting("google_client_id", client_id, commit=False)
+    if secret:
+        put_billing_secret("google_client_secret", secret, commit=False)
+    db.session.commit()
+    session["google_state"] = secrets.token_urlsafe(24)
+    return redirect(billing.google_authorize_url(client_id, google_callback_url(), session["google_state"]))
+
+
+@app.route("/settings/billing/google/callback")
+@login_required
+def billing_google_callback():
+    expected = session.pop("google_state", "")
+    if request.args.get("error"):
+        flash("Gmail did not connect: " + request.args.get("error", ""), "error")
+    elif not expected or not secrets.compare_digest(expected, request.args.get("state", "")):
+        flash("That sign-in link was stale. Press Connect Gmail again.", "error")
+    else:
+        try:
+            tokens = billing.google_exchange(billing_setting("google_client_id"), billing_secret("google_client_secret"),
+                                             request.args.get("code", ""), google_callback_url())
+            address = billing.gmail_address(tokens["access_token"])
+            put_billing_secret("google_tokens", json.dumps(tokens), commit=False)
+            put_billing_setting("gmail_address", address, commit=False)
+            db.session.commit()
+            flash(f"Gmail is connected: invoices go out from {address}.", "success")
+        except billing.BillingError as exc:
+            flash(str(exc), "error")
+    return redirect(url_for("settings") + "#billing")
+
+
+@app.route("/settings/billing/google/disconnect", methods=["POST"])
+@login_required
+def billing_google_disconnect():
+    check_csrf()
+    put_billing_secret("google_tokens", "", commit=False); put_billing_setting("gmail_address", "", commit=False)
+    db.session.commit()
+    flash("Gmail is disconnected. Invoices are no longer emailed until it is connected again.", "success")
+    return redirect(url_for("settings") + "#billing")
+
+
+@app.route("/settings/billing/test-email", methods=["POST"])
+@login_required
+def billing_test_email():
+    check_csrf()
+    to = request.form.get("to", "").strip()
+    sent, why = send_client_email(to, f"Test email from {BUSINESS_NAME}", "This is a test: invoices will go out from this mailbox.")
+    db.session.commit()
+    flash(f"Test email sent to {to}." if sent else why, "success" if sent else "error")
+    return redirect(url_for("settings") + "#billing")
+
+
+@app.route("/settings/billing/stripe", methods=["POST"])
+@login_required
+def billing_stripe_keys():
+    check_csrf()
+    key = "".join(request.form.get("secret_key", "").split())
+    hook = "".join(request.form.get("webhook_secret", "").split())
+    if key:
+        if not key.startswith(("sk_", "rk_")):
+            flash("That is not a Stripe secret key (it starts with sk_live_ or sk_test_).", "error")
+            return redirect(url_for("settings") + "#billing")
+        try:
+            name = billing.stripe_check(key)
+        except billing.BillingError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("settings") + "#billing")
+        put_billing_secret("stripe_secret", key, commit=False)
+        put_billing_setting("stripe_account", name or "Stripe account", commit=False)
+        put_billing_setting("stripe_mode", "test" if "_test_" in key else "live", commit=False)
+    if hook:
+        put_billing_secret("stripe_webhook", hook, commit=False)
+    db.session.commit()
+    flash("Stripe is set up: clients can pay invoices by credit card." if stripe_ready() else "Saved.", "success")
+    return redirect(url_for("settings") + "#billing")
+
+
+@app.route("/settings/billing/stripe/remove", methods=["POST"])
+@login_required
+def billing_stripe_remove():
+    check_csrf()
+    put_billing_secret("stripe_secret", "", commit=False); put_billing_secret("stripe_webhook", "", commit=False)
+    put_billing_setting("stripe_account", "", commit=False)
+    db.session.commit()
+    flash("Stripe is removed: clients can no longer pay by card.", "success")
+    return redirect(url_for("settings") + "#billing")
+
+
+@app.route("/settings/billing/details", methods=["POST"])
+@login_required
+def billing_details():
+    check_csrf()
+    put_billing_setting("check_instructions", request.form.get("check_instructions", "").strip()[:600], commit=False)
+    db.session.commit()
+    flash("Saved how clients pay by check.", "success")
+    return redirect(url_for("settings") + "#billing")
+
+
+def billing_settings_view():
+    return {"google_client_id": billing_setting("google_client_id"), "gmail_address": billing_setting("gmail_address"),
+            "gmail_ready": gmail_ready(), "callback": google_callback_url(), "stripe_ready": stripe_ready(),
+            "stripe_account": billing_setting("stripe_account"), "stripe_mode": billing_setting("stripe_mode"),
+            "stripe_hook": bool(billing_secret("stripe_webhook")), "webhook_url": url_for("stripe_webhook", _external=True, _scheme="https"),
+            "check_instructions": billing_setting("check_instructions"), "check_default": check_instructions()}
+
+
 # ---------------- Sales ----------------
 
 @app.route("/sales/onsite-checklist")
@@ -4285,7 +4883,7 @@ def jobs():
     if tab not in {"in_works", "quoted", "active", "completed", "archived", "all"}:
         tab = "active"
     search = request.args.get("q", "").strip()
-    query = Job.query.join(Client).options(db.selectinload(Job.quotes), db.selectinload(Job.material_order))
+    query = Job.query.join(Client).options(db.selectinload(Job.quotes), db.selectinload(Job.material_order), db.selectinload(Job.invoices))
     if search:
         query = query.filter(db.or_(Job.title.ilike(f"%{search}%"), Job.description.ilike(f"%{search}%"), Client.first_name.ilike(f"%{search}%"), Client.last_name.ilike(f"%{search}%"), Job.address_line1.ilike(f"%{search}%")))
     all_jobs = query.order_by(Job.updated_at.desc()).all()
@@ -4367,7 +4965,8 @@ def create_job():
 @app.route("/jobs/<int:job_id>")
 @login_required
 def job_detail(job_id):
-    return render_template("job_detail.html", job=db.get_or_404(Job, job_id), archive_reasons=JOB_ARCHIVE_REASONS)
+    return render_template("job_detail.html", job=db.get_or_404(Job, job_id), archive_reasons=JOB_ARCHIVE_REASONS,
+                           terms_choices=list(billing.TERMS.items()))
 
 
 def preferred_supplier_snapshot(price_item):
@@ -5104,12 +5703,16 @@ def edit_job(job_id):
     client_list = Client.query.order_by(Client.last_name, Client.first_name).all()
     if request.method == "POST":
         check_csrf()
+        was = job.status
         error = populate_job_from_form(job)
         if error:
             flash(error, "error")
             return render_template("job_form.html", job=job, form=request.form, clients=client_list, users=User.query.order_by(User.username).all(), statuses=JOB_STATUSES), 400
         db.session.commit()
-        flash(f'Updated job "{job.title}".', "success")
+        notes = invoices_on_completion(job) if job.status == "completed" and was != "completed" else []
+        if notes:
+            db.session.commit()
+        flash(" ".join([f'Updated job "{job.title}".'] + notes), "success")
         return redirect(url_for("job_detail", job_id=job.id))
     return render_template("job_form.html", job=job, form={}, clients=client_list, users=User.query.order_by(User.username).all(), statuses=JOB_STATUSES)
 
@@ -5868,6 +6471,7 @@ def render_settings_page(new_local_cooper_token=None):
         quote_model=quote_model_choice(), quote_model_used=json.loads((db.session.get(CompanySetting, "quote_model_used") or CompanySetting(value="{}")).value or "{}"),
         fallback_model=os.environ.get("OPENAI_MODEL", "gpt-5-mini"), ai_connected=bool(OpenAI is not None and os.environ.get("OPENAI_API_KEY")),
         account_models=account_models() if request.args.get("models") or request.args.get("ai") else [],
+        billing_view=billing_settings_view(),
     )
 
 
@@ -7962,6 +8566,12 @@ def draft_quote_observations(quote_id):
     return jsonify(write_observations(db.get_or_404(Quote, quote_id)))
 
 
+COMMERCIAL_RULES = """THIS IS A COMMERCIAL QUOTE. It overrides any wording or style rule above: no fluff, no marketing, no homeowner
+language, no adjectives like premium, beautiful or peace of mind. Title: the scope in a few words. Description: one or two plain
+sentences of what is installed and where. Bullets: the scope items only, each a short line (what, how many, where; trade terms and
+sizes are fine), no prices. No observations of the home, no upsell."""
+
+
 QUOTE_PLAN_SCHEMA_PARTS = {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["name", "quantity", "unit"],
                            "properties": {"name": {"type": "string"}, "quantity": {"type": "number"},
                                           "unit": {"type": "string", "enum": ["ea", "ft", "roll", "box", "lb", "job"]}}}}
@@ -7999,7 +8609,7 @@ better) than the one below it. Always use a premade Service from SERVICE_LIBRARY
 Service covers 1 light and the job needs 4, multiplier 4). For anything a Service does not cover, list the parts in "parts": a plain
 name with its size and type ("100A #2 SER aluminum cable", "3/4 in PVC conduit", "50A 2-pole QO breaker"), the quantity and the unit.
 Never give a price and never pick a catalog item: the office picks each part's Pricing Sheet item itself. Use the quantities the
-office typed. Write titles, descriptions and bullets for a homeowner (plain words, no trade jargon, no prices).
+office typed. {COMMERCIAL_RULES if getattr(quote, "kind", "") == "commercial" else "Write titles, descriptions and bullets for a homeowner (plain words, no trade jargon, no prices)."}
 {lighting_note}
 JOB: {json.dumps({'title': job.title, 'request': job.description, 'address': job.job_address})}
 SITE VISIT: {json.dumps(site)}
@@ -11415,7 +12025,8 @@ with app.app_context():
         ("price_item", "picture_asked_at", "DATETIME"),
         ("price_item", "lumens", "FLOAT"), ("price_item", "lumens_source", "VARCHAR(20) NOT NULL DEFAULT ''"),
         ("price_item", "specs_json", "TEXT NOT NULL DEFAULT ''"), ("price_item", "product_url", "VARCHAR(400) NOT NULL DEFAULT ''"),
-        ("price_item", "specs_at", "DATETIME"), ("quote", "lighting_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "ai_working_since", "DATETIME"), ("quote", "ai_heartbeat", "DATETIME"), ("quote", "ai_run", "VARCHAR(20) NOT NULL DEFAULT ''"), ("quote", "ai_stage", "VARCHAR(200) NOT NULL DEFAULT ''"), ("quote_option", "lighting_json", "TEXT NOT NULL DEFAULT ''"),
+        ("price_item", "specs_at", "DATETIME"), ("quote", "lighting_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "ai_working_since", "DATETIME"), ("quote", "ai_heartbeat", "DATETIME"), ("quote", "ai_run", "VARCHAR(20) NOT NULL DEFAULT ''"), ("quote", "ai_stage", "VARCHAR(200) NOT NULL DEFAULT ''"), ("quote", "kind", "VARCHAR(20) NOT NULL DEFAULT 'residential'"),
+        ("job_agreement", "link_note", "VARCHAR(300) NOT NULL DEFAULT ''"), ("quote_option", "lighting_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_item", "image_path", "VARCHAR(255) NOT NULL DEFAULT ''"), ("price_item", "image_source", "VARCHAR(20) NOT NULL DEFAULT ''"),
         ("price_sync_run", "item_ids_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_sync_run", "mode", "VARCHAR(20) NOT NULL DEFAULT ''"),

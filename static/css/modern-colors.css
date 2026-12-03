@@ -483,3 +483,16 @@
 :where(html[data-theme="modern"]) .archive-job label { color: #524d6b; }
 :where(html[data-theme="modern"]) .status-mark.status-archived, :where(html[data-theme="modern"]) .job-status-mark.status-archived { background: #8b85a7; }
 :where(html[data-theme="modern"]) .status-pill.status-archived { background: rgba(139, 133, 167, .18); color: #444059; }
+:where(html[data-theme="modern"]) .owes-pill { background: rgba(108, 78, 255, .16); color: #dfa100; }
+:where(html[data-theme="modern"]) .owes-line { color: #dfa100; }
+:where(html[data-theme="modern"]) .job-terms .terms-link small { color: #524d6b; }
+:where(html[data-theme="modern"]) .terms-warn { color: #dfa100; }
+:where(html[data-theme="modern"]) .invoice-row { border: 1px solid #eae8f3; }
+:where(html[data-theme="modern"]) .invoice-row small { color: #524d6b; }
+:where(html[data-theme="modern"]) .invoice-row .inv-status { color: #524d6b; }
+:where(html[data-theme="modern"]) .invoice-row.inv-due .inv-status { color: #dfa100; }
+:where(html[data-theme="modern"]) .invoice-row.inv-paid .inv-status { color: #28cf92; }
+:where(html[data-theme="modern"]) .terms-form fieldset { border: 1px solid #eae8f3; }
+:where(html[data-theme="modern"]) .billing-card { border: 1px solid #eae8f3; }
+:where(html[data-theme="modern"]) .quote-kind-switch { border: 1px solid #e3e1ef; }
+:where(html[data-theme="modern"]) .quote-kind-switch button.active { color: #16141f; }

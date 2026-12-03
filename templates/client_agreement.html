@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>{{ job.title }} — {{ business }}</title>
+<link rel="icon" href="{{ url_for('static', filename='img/favicon.png') }}">
+<style>
+  :root { --ink:#111827; --muted:#4b5563; --line:#e5e7eb; --bg:#f6f5fb; --card:#fff; --brand:#5b3fd6; --ok:#047857; --warn:#b45309; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:24px 16px 60px; }
+  header.top { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:18px; }
+  header.top img { height:46px; background:#141416; padding:8px 12px; border-radius:10px; }
+  header.top div { text-align:right; color:var(--muted); font-size:14px; }
+  header.top strong { display:block; color:var(--ink); font-size:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; margin-bottom:16px; }
+  h1 { font-size:24px; margin:0 0 4px; } h2 { font-size:18px; margin:0 0 10px; }
+  .eyebrow { text-transform:uppercase; letter-spacing:.08em; font-size:12px; font-weight:700; color:var(--brand); }
+  ul { margin:8px 0 0; padding-left:20px; } li { margin:3px 0; } li.warranty { font-weight:700; }
+  .rows { display:grid; gap:6px; margin-top:10px; }
+  .row { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--line); }
+  .row:last-child { border-bottom:0; } .row.total { font-weight:800; font-size:18px; }
+  .row > span:last-child { white-space:nowrap; text-align:right; }
+  .row small { display:block; color:var(--muted); font-size:13px; }
+  .tag { display:inline-block; padding:2px 8px; border-radius:99px; font-size:12px; font-weight:700; background:#eef2ff; color:#3730a3; }
+  .tag.paid { background:#ecfdf5; color:var(--ok); } .tag.due { background:#fef3c7; color:var(--warn); }
+  .said { background:#ecfdf5; color:var(--ok); border:1px solid #a7f3d0; padding:12px 14px; border-radius:10px; margin-bottom:16px; font-weight:600; }
+  .approved { color:var(--ok); font-weight:700; }
+  form.approve { display:grid; gap:10px; margin-top:10px; }
+  input[type=text] { width:100%; padding:11px 12px; border:1px solid #cbd5e1; border-radius:8px; font:inherit; }
+  label.agree { display:flex; gap:8px; align-items:flex-start; font-size:15px; }
+  button, .btn { display:inline-flex; justify-content:center; align-items:center; gap:6px; padding:12px 18px; border-radius:9px; border:0; font:inherit;
+                 font-weight:700; cursor:pointer; background:var(--brand); color:#fff; text-decoration:none; }
+  button.alt { background:#fff; color:var(--ink); border:1px solid #cbd5e1; }
+  .pay { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; } .pay form { margin:0; }
+  .notes { white-space:pre-line; color:var(--muted); }
+  footer { text-align:center; color:var(--muted); font-size:13px; margin-top:20px; }
+  @media print { .pay, form.approve { display:none; } body { background:#fff; } }
+</style>
+</head>
+<body><main>
+<header class="top"><img src="{{ url_for('static', filename='img/logo-wordmark.png') }}" alt="{{ business }}"><div><span>Prepared for</span><strong>{{ job.client.full_name }}</strong>{{ job.job_address or job.client.primary_address }}</div></header>
+{% if said %}<div class="said" role="status">{{ said }}</div>{% endif %}
+
+<section class="card">
+  <span class="eyebrow">Your quote · Job #{{ job.job_number }}</span>
+  <h1>{{ job.title }}</h1>
+  {% if option %}<h2>{{ option.tier }}{% if option.title %}: {{ option.title }}{% endif %}</h2>
+  {% if option.description %}<p>{{ option.description }}</p>{% endif %}
+  <ul>{% for bullet in option.bullets if 'craftsmanship warrant' not in bullet|lower %}<li>{{ bullet|presentation_scope }}</li>{% endfor %}<li class="warranty">{{ WARRANTY_LINE }}</li></ul>{% endif %}
+  <div class="rows">
+    <div class="row"><span>{{ option.tier if option else 'Your option' }}</span><strong>${{ '{:,.2f}'.format(ag.option_total) }}</strong></div>
+    {% for e in ag.extras %}<div class="row"><span>{{ e.text }}</span><strong>{{ 'Included' if not e.amount else '$' + '{:,.2f}'.format(e.amount) }}</strong></div>{% endfor %}
+    <div class="row total"><span>Total investment</span><span>${{ '{:,.2f}'.format(ag.total) }}</span></div>
+  </div>
+  {% if ag.notes %}<p class="notes">{{ ag.notes }}</p>{% endif %}
+</section>
+
+<section class="card">
+  <span class="eyebrow">Payment terms</span>
+  <h2>{{ ag.terms_words }}</h2>
+  <div class="rows">{% if ag.live_invoices %}{% for inv in ag.live_invoices %}<div class="row"><span>{{ inv.label }}<small>{{ inv.when_words }} · invoice {{ inv.number }}</small></span><span><strong>${{ '{:,.2f}'.format(inv.amount) }}</strong> {% if inv.status == 'paid' %}<span class="tag paid">Paid</span>{% elif inv.status == 'due' %}<span class="tag due">Due now</span>{% endif %}</span></div>{% endfor %}
+  {% else %}{% for row in schedule %}<div class="row"><span>{{ row.label }}<small>{{ row.when_words }}</small></span><strong>${{ '{:,.2f}'.format(row.amount) }}</strong></div>{% endfor %}{% endif %}</div>
+</section>
+
+<section class="card" id="approve">
+  {% if ag.approval == 'verbal' %}<p class="approved">✓ You approved this{% if ag.approved_at %} on {{ ag.approved_at.strftime('%B %-d, %Y') }}{% endif %}. Nothing more to approve.</p>
+  {% elif ag.approved_at %}<p class="approved">✓ Approved by {{ ag.approved_name }} on {{ ag.approved_at.strftime('%B %-d, %Y') }}.</p>
+  {% else %}<h2>Approve your quote</h2><p>By approving, you agree to the work above for ${{ '{:,.2f}'.format(ag.total) }} on these payment terms.</p>
+  <form method="POST" action="{{ url_for('client_approve', token=ag.token) }}" class="approve"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Your full name<input type="text" name="name" autocomplete="name" required></label>
+    <label class="agree"><input type="checkbox" name="agree" value="1" required> I approve this quote and its payment terms.</label>
+    <button>Approve</button></form>{% endif %}
+</section>
+
+{% if ag.is_approved %}<section class="card" id="pay">
+  {% if current %}<span class="eyebrow">Your invoice</span><h2>Invoice {{ current.number }}: ${{ '{:,.2f}'.format(current.amount) }}</h2><p>{{ current.label }} · {{ current.when_words }}</p>
+    {% if current.is_financing %}<p>This job is on 6 months interest-free financing. We will contact you to set it up.</p>
+    {% else %}<div class="pay">
+      {% if stripe_on %}<form method="POST" action="{{ url_for('client_pay_card', token=ag.token, invoice_id=current.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>Pay by credit card</button></form>{% endif %}
+      <form method="POST" action="{{ url_for('client_pay_check', token=ag.token, invoice_id=current.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="{{ 'alt' if stripe_on }}">Pay by check</button></form>
+    </div>{% if current.check_promised_at %}<p class="notes">{{ check_words }}</p>{% endif %}{% endif %}
+  {% elif ag.live_invoices and not job.balance_left %}<p class="approved">✓ Paid in full. Thank you!</p>
+  {% else %}<p>Nothing is due right now. We will send the next invoice when it is due.</p>{% endif %}
+</section>{% endif %}
+<footer>{{ business }} · Questions? Reply to our email or call us.</footer>
+</main></body>
+</html>
