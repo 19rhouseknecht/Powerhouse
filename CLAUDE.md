@@ -74,3 +74,9 @@ A draft's options are always in edit mode (no "Edit this option manually"; `edit
 stored line. The presentation shows NO pictures of materials. Labor: no Accept; Mike's time goes straight onto the quote's lines
 (`apply_labor_suggestions`, shown in place from `suggest_quote_labor`'s `filled`, `QuoteOptionService.mike_labor`) and onto the
 Pricing Sheet item while it has none, so that part is never asked about again.
+
+## Archived jobs (1.56.0)
+A job is archived with a reason (`archive_job`, `JOB_ARCHIVE_REASONS` + optional words; `Job.archived_at`, `archive_reason`,
+`archived_by_user_id`), never deleted and its `status` never changed; `Job.bucket` is 'archived' first. Every open-jobs list
+filters `Job.archived_at.is_(None)` beside the completed/declined filter: keep both together in any new one. Bring it back
+(`unarchive_job`) clears it and keeps the reason in the job's notes.

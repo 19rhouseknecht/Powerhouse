@@ -476,3 +476,10 @@
 :where(html[data-theme="modern"]) .warranty-quote-line { border: 1px dashed #e3e1ef; }
 :where(html[data-theme="modern"]) .warranty-quote-line small { color: #524d6b; }
 :where(html[data-theme="modern"]) .manual-line-editor section.warranty-quote-line > small { color: #524d6b; }
+:where(html[data-theme="modern"]) .archived-banner { border-left: 3px solid #524d6b; }
+:where(html[data-theme="modern"]) .archived-banner p { color: #444059; }
+:where(html[data-theme="modern"]) .archive-job { border-top: 1px solid #eae8f3; }
+:where(html[data-theme="modern"]) .archive-job > summary { color: #524d6b; }
+:where(html[data-theme="modern"]) .archive-job label { color: #524d6b; }
+:where(html[data-theme="modern"]) .status-mark.status-archived, :where(html[data-theme="modern"]) .job-status-mark.status-archived { background: #8b85a7; }
+:where(html[data-theme="modern"]) .status-pill.status-archived { background: rgba(139, 133, 167, .18); color: #444059; }
