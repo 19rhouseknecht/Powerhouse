@@ -49,7 +49,7 @@ with app.app_context():
     q = m.Quote.query.filter_by(job_id=job_id).first(); q.option_count = 3; db.session.commit(); quote_id = q.id
 owner.post(url, data=dict(CSRF, message="Add 6 recessed LED wafer lights."))
 plan = [size for name, size in SENT if name == "powerhouse_quote_plan"]
-check(plan and max(size for _n, size in SENT) < m.QUOTE_INSTRUCTIONS_MAX, "with 8,000 items on the sheet every request stays under OpenAI's limit (biggest %d characters)" % max(s for _n, s in SENT))
+check(plan and max(size for _n, size in SENT) < 60000, "with 8,000 items on the sheet the request stays small: no Pricing Sheet items are sent (%d characters)" % max(s for _n, s in SENT))
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
     check(len(q.options) == 3, "and the quote is built")
@@ -59,8 +59,8 @@ fitted = m.fit_instructions(big, rows, [])
 check(len(big) > m.QUOTE_INSTRUCTIONS_MAX and len(fitted) <= m.QUOTE_INSTRUCTIONS_MAX and fitted.startswith("start [") and fitted.endswith(" end"),
       "an oversized request is trimmed to fit, best matches kept")
 page = owner.get("/settings").get_data(as_text=True)
-check("data-ai-steps" in page and "Parts list (scope)" in page and "Pricing the options" in page and "timed out" in page,
-      "Settings lists the last quote's steps, their time, and why one failed")
+check("data-ai-steps" in page and "Pricing the options" in page and "Parts list (scope)" not in page,
+      "Settings lists the last quote's steps and their time (one AI step now: no parts list, no review)")
 
 # Mike's labor question during a quote: never the whole sheet (Cooper's Unconfirmed catalog included)
 with app.app_context():

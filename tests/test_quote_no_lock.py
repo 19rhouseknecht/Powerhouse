@@ -51,7 +51,7 @@ class FakeOpenAI:
             tiers = json.loads(kwargs["instructions"].split("REQUIRED_TIERS_IN_ORDER: ")[1].split("\n")[0])
             out = {"ready": True, "message": "Built.", "questions": [], "quote_title": "Lights", "introduction": "Hi.", "mike_question": "", "pricing_needed": [],
                    "options": [{"tier": t, "title": "Lights %d" % n, "description": "x", "bullets": ["Lights", "More %d" % n], "services": [],
-                                "items": [{"price_item_id": wafer_id, "quantity": 6 + 2 * n}], "direct_priced_items": [], "missing_services": []} for n, t in enumerate(tiers)]}
+                                "parts": [{"name": "6in LED wafer light", "quantity": 6 + 2 * n, "unit": "ea"}]} for n, t in enumerate(tiers)]}
         elif name == "powerhouse_peer_review":
             out = {"approved": True, "summary": "Fine.", "findings": []}
         elif name == "labor_suggestions":
@@ -68,8 +68,13 @@ owner.get(url)
 with app.app_context():
     q = m.Quote.query.filter_by(job_id=job_id).first(); q.option_count = 3; db.session.commit(); quote_id = q.id
 owner.post(url, data=dict(CSRF, message="Add 6 recessed lights."))
+with app.app_context():                     # the office picked the wafer light for each option's first part (0 hr of labor)
+    for o in db.session.get(m.Quote, quote_id).options:
+        line = o.lines[0]
+        line.price_item_id = wafer_id; line.unit_price = 24; line.material_unit_price = 24; line.labor_hours_per_unit = 0; line.labor_rate_snapshot = 90
+    db.session.commit()
 owner.post("/quotes/%d/labor-suggestions" % quote_id, data=CSRF, headers={"Accept": "application/json"})      # the draft asks Mike
-check({"powerhouse_job_scope", "powerhouse_quote_plan", "powerhouse_peer_review", "labor_suggestions"} <= set(CALLS),
+check({"powerhouse_quote_plan", "labor_suggestions"} <= set(CALLS),
       "the build ran every step (%s)" % CALLS)
 check(not LOCKED, "while every AI call was thinking, another page could still save" + ("" if not LOCKED else ": " + "; ".join(LOCKED)))
 with app.app_context():

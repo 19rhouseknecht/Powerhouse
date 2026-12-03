@@ -1,7 +1,6 @@
-"""Every quote price comes from the Pricing Sheet (Unconfirmed items included) or a Service: an item Caden names without
-linking is found on the sheet and priced from it when the match is clear, offered with "Use this" when close, and Caden's
-own figure is only a hint that is never used unless typed. Each line says where its price comes from, and an Unconfirmed
-item used on a quote can be confirmed from the line. Nothing calls OpenAI."""
+"""Every quote price comes from the Pricing Sheet or a Service, picked by the office: the parts Caden lists are never priced
+for him (not even a clear match), likely matches are offered with "Use this" from confirmed items only (never an Unconfirmed
+Cooper catalog item), and Use this prices exactly the part picked. Each line says where its price comes from. Nothing calls OpenAI."""
 import json
 import os
 import sys
@@ -63,54 +62,48 @@ def lines():
 
 
 first = lines()
-by_item = {row[1]: row for row in first if row[1]}
-check(gfci20_id in by_item and by_item[gfci20_id][3] == 21.0 and by_item[gfci20_id][2] == 4, "a clear match is priced from the Pricing Sheet (20A GFCI at $21, qty 4), not Caden's $99 guess")
-check(by_item[gfci20_id][4] == "Pricing Sheet", "and the line says Pricing Sheet")
-check(tr15_id in by_item and by_item[tr15_id][4] == "Pricing Sheet (Unconfirmed)", "an Unconfirmed item is used too (found by its Cooper part number TR15W), and says so")
-pending = [row[0] for row in first if row[5]]
-check("15A GFCI outlet" in pending and "Whole-home surge protector" in pending and len(pending) == 2, "a close-but-not-certain match and something not on the sheet stay to price")
-with app.app_context():
-    msgs = [msg.content for msg in db.session.get(m.Quote, quote_id).messages if msg.role == "assistant"]
-check(any("Found on the Pricing Sheet and priced from it" in msg and "Unconfirmed" in msg for msg in msgs), "Caden's message says what came from the Pricing Sheet and which are Unconfirmed")
-check(any("not priced from the Pricing Sheet yet" in msg and "only my guess" in msg for msg in msgs), "and that his own figures are only guesses")
+check(all(row[5] for row in first) and len(first) == 4 and not any(row[1] for row in first),
+      "nothing is priced for Caden, not even a clear match: all 4 parts wait for the office to pick")
+check(dict((row[0], row[2]) for row in first)["20A GFCI receptacle"] == 4, "with the quantities he listed")
 
 page = owner.get("/quoting/generate/%d" % job_id).get_data(as_text=True)
-check("2 items need a price from the Pricing Sheet" in page, "the panel counts only what is not priced from the sheet")
-check("GFCI receptacle 15A white weather resistant" in page and "Use this" in page, "the close match is offered with Use this")
-check("Caden's guess: $250.00" in page and 'value="250' not in page, "Caden's guess is a hint, never filled in")
-check("20A GFCI receptacle, white" not in page.split("needs-price-list")[1].split("</form>")[0], "the item already priced from the sheet is not in the panel")
-check(page.count('class="price-source src-unconfirmed"') >= 3 and "Confirm it" in page, "each line shows its source; Unconfirmed lines have Confirm it")
+panel = page.split("needs-price-list")[1].split("</form>")[0]
+check("4 items need a price from the Pricing Sheet" in page, "the panel lists all 4")
+check("20A GFCI receptacle, white" in panel and "Use this" in panel, "a likely match is offered with Use this")
+check("GFCI receptacle 15A white weather resistant" not in panel and "TR15W tamper-resistant" in panel and "Leviton 15A tamper-resistant" not in panel,
+      "Unconfirmed (Cooper catalog) items are never offered")
+found = owner.get("/quoting/pricing/find.json?q=TR15W").get_json()["results"]
+check(not any(r["id"] == str(tr15_id) for r in found), "and the search never shows them either")
 
-# Use this: only that item is priced, and only from the sheet
-form = dict(CSRF, count="2")
-rows = page.split('name="key_')
-for index in range(2):
-    key = page.split(f'name="key_{index}" value="')[1].split('"')[0].replace("&#39;", "'").replace("&amp;", "&")
-    form[f"key_{index}"] = key
-    form[f"price_{index}"] = ""
-pick_index = [i for i in range(2) if "15a gfci" in form[f"key_{i}"]][0]
-form["pick"] = f"{pick_index}:{gfci15_id}"
+# Use this: only that part is priced, from the Pricing Sheet item picked
+form = dict(CSRF, count="4")
+for index in range(4):
+    form[f"key_{index}"] = page.split(f'name="key_{index}" value="')[1].split('"')[0].replace("&#39;", "'").replace("&amp;", "&")
+pick_index = [i for i in range(4) if form[f"key_{i}"].startswith("20a gfci")][0]
+form["pick"] = f"{pick_index}:{gfci20_id}"
 r = owner.post("/quotes/%d/use-sheet-item" % quote_id, data=form)
-check(r.status_code == 302, "Use this saves")
 after = lines()
-check(any(row[1] == gfci15_id and row[3] == 18.0 for row in after), "the 15A GFCI is priced from the Pricing Sheet item ($18)")
-check([row[0] for row in after if row[5]] == ["Whole-home surge protector"], "nothing else changed: the surge protector still needs a price (Caden's $250 was not used)")
+check(r.status_code == 302 and any(row[1] == gfci20_id and row[3] == 21.0 and row[2] == 4 and row[4] == "Pricing Sheet" for row in after),
+      "Use this prices the 20A GFCI from the Pricing Sheet ($21, qty 4), and the line says Pricing Sheet")
+check(sorted(row[0] for row in after if row[5]) == ["15A GFCI outlet", "TR15W tamper-resistant receptacle", "Whole-home surge protector"],
+      "nothing else changed: the other parts still wait to be picked")
 
-# Confirm an Unconfirmed item from the quote
+# confirming an Unconfirmed item (on the Pricing Sheet) still works, and then it can be picked
 r = owner.post("/quoting/pricing/items/%d/confirm" % tr15_id, data=dict(CSRF, category="Devices", next="/quoting/generate/%d" % job_id))
-check(r.status_code == 302 and r.headers["Location"].endswith("/quoting/generate/%d" % job_id), "Confirm it returns to the quote")
+check(r.status_code == 302 and r.headers["Location"].endswith("/quoting/generate/%d" % job_id), "Confirm it returns to the page it came from")
 with app.app_context():
     item = db.session.get(m.PriceItem, tr15_id)
     check(item.category == "Devices" and "Confirmed by owner" in item.notes and item.price == 1.85, "the item is now a normal Pricing Sheet item in Devices, price unchanged")
-check(any(row[1] == tr15_id and row[4] == "Pricing Sheet" for row in lines()), "and its quote line now says Pricing Sheet")
+found = owner.get("/quoting/pricing/find.json?q=TR15W").get_json()["results"]
+check(any(r["id"] == str(tr15_id) for r in found), "and once confirmed it can be found and picked")
 check(owner.post("/quoting/pricing/items/%d/confirm" % tr15_id, data=dict(CSRF, next="//evil.example")).headers["Location"].endswith("/quoting/pricing"), "a link off the site is never followed")
 
-# a size that differs is never auto-matched; part numbers always are
+# a size that differs is never a top match; a confirmed item's Cooper part number matches exactly
 with app.app_context():
     with app.test_request_context():
         best = m.sheet_matches("15A GFCI receptacle, white")
-        check(not best or best[0][1].id != gfci20_id or best[0][0] < m.SHEET_AUTO_SCORE, "a 15A item never takes the 20A item's price automatically")
-        check(m.sheet_matches("Cooper TR15W")[0] == (1.0, db.session.get(m.PriceItem, tr15_id)), "a Cooper part number matches its item exactly")
+        check(not best or best[0][1].id != gfci20_id or best[0][0] < m.SHEET_AUTO_SCORE, "a 15A item never takes the 20A item's place")
+        check(m.sheet_matches("Cooper TR15W")[0] == (1.0, db.session.get(m.PriceItem, tr15_id)), "a confirmed item's Cooper part number matches it exactly")
 
 crew = sign_in(m, "crew", admin=False)
 with app.app_context():
@@ -149,5 +142,6 @@ with sync_playwright() as pw:
     browser.close()
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
-    check(not q.has_missing_pricing, "and nothing is left to price")
+    left = sorted(l.service_name for l in q.options[0].lines if l.is_missing)
+    check("Whole-home surge protector" not in left and len(left) == 2, "the surge protector is priced; the other parts still wait for the office (%s)" % left)
 done()

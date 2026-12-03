@@ -469,3 +469,5 @@
 :where(html[data-theme="modern"]) .ai-steps tr.is-bad td { color: #830101; }
 :where(html[data-theme="modern"]) .svc-parts-changed { color: #7238fa; }
 :where(html[data-theme="modern"]) .saved-line-row input.just-beautified { box-shadow: 0 0 0 2px rgba(108, 78, 255, .18); }
+:where(html[data-theme="modern"]) .caden-live { box-shadow: 0 14px 40px rgba(30, 22, 70, 0.122); }
+:where(html[data-theme="modern"]) .caden-live.is-done strong::before { background: #36e175; }
