@@ -1,6 +1,6 @@
 """The client presentation reads the same in both looks: black text on a light page (Modern's generated colors leave it
-alone), each price says "Total investment:", and only Pricing Sheet items' pictures appear (never a Service's drawing or
-parts). Browser half: the text really is dark in Modern and in Dark."""
+alone), each price says "Total investment:", no pictures of materials appear (1.55.0) and every option lists the lifetime
+craftsmanship warranty. Browser half: the text really is dark in Modern and in Dark."""
 import os
 import sys
 
@@ -40,8 +40,10 @@ owner = sign_in(m)
 page = owner.get("/quotes/%d?view=with-pricing" % quote_id).get_data(as_text=True)
 check(page.count("Total investment:") == 3, "every option's price says Total investment:")
 options = page.split('class="proposal-options"')[1].split('class="proposal-footer"')[0]
-check("logo-wordmark.png" in options and "dddddddddddddddd-drawing" not in options and "badge-icon.png" not in options,
-      "only Pricing Sheet items' pictures show: never a Service's drawing or its parts")
+check("logo-wordmark.png" not in options and "dddddddddddddddd-drawing" not in options and "badge-icon.png" not in options and "<img" not in options,
+      "no pictures of materials at all (1.55.0): not a Pricing Sheet item's, not a Service's drawing or its parts")
+check(options.count("Lifetime craftsmanship warranty") == 3 and options.count('class="warranty-line"') == 3,
+      "every option lists Lifetime craftsmanship warranty, once")
 plain = owner.get("/quotes/%d?view=without-pricing" % quote_id).get_data(as_text=True)
 check("Total investment:" not in plain, "without pricing, no price at all")
 

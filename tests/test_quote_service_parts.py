@@ -118,6 +118,7 @@ with sync_playwright() as pw:
     page.goto(base + "/login"); page.fill("input[name=username]", "owner"); page.fill("input[name=password]", "a-long-password-1"); page.click("form button")
     page.goto(base + url)
     box = page.locator("#svc-parts-%d" % line_id)
+    box.locator("xpath=ancestor::details[contains(@class,'price-detail')]/summary").click()      # the folded price list
     box.locator("summary").click()
     first = box.locator("[data-part-row]").first
     first.locator("[data-part-name]").fill("320A")
@@ -131,7 +132,7 @@ with sync_playwright() as pw:
         line = db.session.get(m.QuoteOptionService, line_id)
         check([p.name for p in line.parts][:1] == ["320A meter base"], "and saving keeps it on this quote")
     if os.environ.get("PARTS_SHOT"):
-        page.goto(base + url); page.locator("#svc-parts-%d summary" % line_id).click()
+        page.goto(base + url); page.locator("#svc-parts-%d" % line_id).locator("xpath=ancestor::details[contains(@class,'price-detail')]/summary").click(); page.locator("#svc-parts-%d summary" % line_id).click()
         page.locator("#svc-parts-%d" % line_id).locator("xpath=..").screenshot(path=os.environ["PARTS_SHOT"])
     check(not errors, "no script errors" + ("" if not errors else ": " + "; ".join(errors)))
     browser.close()

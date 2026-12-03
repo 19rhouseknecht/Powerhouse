@@ -1041,6 +1041,8 @@ def quote_tiers(option_count):
 
 
 app.jinja_env.globals["quote_tiers"] = quote_tiers
+WARRANTY_LINE = "Lifetime craftsmanship warranty"     # listed under every option for the client; never a cost item
+app.jinja_env.globals["WARRANTY_LINE"] = WARRANTY_LINE
 
 
 def describe_ai_error(error):
@@ -1502,6 +1504,15 @@ class QuoteOptionService(db.Model):
     @property
     def labor_total(self):
         return self.labor_hours * (self.labor_rate_snapshot or 0)
+
+    @property
+    def mike_labor(self):
+        """Mike's reason when this line's labor time is the one he filled in on this quote, else ''."""
+        item = self.price_item if self.price_item_id else None
+        if item is None or not self.labor_hours_per_unit or self.option is None:
+            return ""
+        said = self.option.quote.labor_suggestions.get(str(item.id)) or {}
+        return (said.get("reason") or "Mike's estimate") if said.get("hours") == self.labor_hours_per_unit else ""
 
 
 class JobMaterialOrder(db.Model):
@@ -3447,8 +3458,8 @@ def edit_quote_option(option_id):
         return redirect(url_for("quote_assistant", job_id=quote.job_id))
     quote.messages.append(QuoteMessage(role="user", content=f'Manual option edit: {option.tier} is now titled "{option.title}" with updated wording, quantities, material pricing, and labor. Preserve these decisions if the quote is reworked.'))
     db.session.commit()
-    flash(f"Saved manual changes to the {option.tier} option.", "success")
-    return redirect(url_for("quote_assistant", job_id=quote.job_id))
+    flash(f"Saved the {option.tier} option.", "success")
+    return redirect(url_for("quote_assistant", job_id=quote.job_id) + f"#option-{option.id}")
 
 
 @app.route("/quotes/<int:quote_id>/repair-missing", methods=["POST"])
@@ -8723,10 +8734,42 @@ def fill_labor_suggestions(quote):
         for item_id, row in found.items():
             saved[str(item_id)] = row
         quote.labor_suggest_json = json.dumps(saved)
+        apply_labor_suggestions(quote)
         db.session.commit()
     except Exception:  # noqa: BLE001
         db.session.rollback()
         app.logger.exception("Mike's labor suggestions after a build failed")
+
+
+def apply_labor_suggestions(quote):
+    """Mike's time goes straight onto every line of this draft whose part has no labor time (on the line and on the Pricing
+    Sheet), and onto the Pricing Sheet item (only while it has none), so the next quote is never asked again: no Accept.
+    Returns the lines changed. Never commits."""
+    saved, changed = quote.labor_suggestions, []
+    if quote.status != "draft" or not saved:
+        return changed
+    for option in quote.options:
+        for line in option.lines:
+            item = line.price_item if line.price_item_id else None
+            said = saved.get(str(item.id)) if item is not None else None
+            if said and said.get("hours") and not line.labor_hours_per_unit and item.labor_hours_per_unit in (None, 0, float(said["hours"])):
+                line.labor_hours_per_unit = float(said["hours"])
+                item.labor_hours_per_unit = line.labor_hours_per_unit        # kept on the Pricing Sheet: never asked again
+                line.labor_rate_snapshot = line.labor_rate_snapshot or get_labor_rate()
+                line.unit_price = (line.material_unit_price if line.material_unit_price is not None else line.unit_price or 0) + line.labor_hours_per_unit * line.labor_rate_snapshot
+                if line.material_unit_price is None:
+                    line.material_unit_price = line.unit_price - line.labor_hours_per_unit * line.labor_rate_snapshot
+                changed.append(line)
+    return changed
+
+
+def labor_filled_payload(quote, lines):
+    """What the page needs to show Mike's filled-in times in place: each changed line and each option's new totals."""
+    money = lambda v: "${:,.2f}".format(v)  # noqa: E731
+    return {"lines": [{"id": l.id, "hours": "%g" % l.labor_hours_per_unit, "total": money(l.total), "labor": "%g" % l.labor_hours,
+                       "labor_total": money(l.labor_total), "why": l.mike_labor} for l in lines],
+            "options": [{"id": o.id, "total": money(o.total), "client_total": money(o.client_total), "labor_hours": "%g" % o.labor_hours,
+                         "labor_total": money(o.labor_total), "pending": bool(o.has_missing_price)} for o in quote.options]}
 
 
 def zero_labor_items(quote):
@@ -8779,12 +8822,17 @@ LABOR ALREADY ON THE PRICING SHEET: {json.dumps(known)}"""
 @app.route("/quotes/<int:quote_id>/labor-suggestions", methods=["POST"])
 @login_required
 def suggest_quote_labor(quote_id):
-    """No labor time yet: Mike suggests a time for each item on the draft that has none (asked once; kept on the quote)."""
+    """Parts with no labor time: Mike suggests a time for each (asked once; kept on the quote) and it goes straight onto the
+    quote's lines; the page shows it in place."""
     check_csrf()
     quote = db.get_or_404(Quote, quote_id)
     rows = zero_labor_items(quote)
     saved = quote.labor_suggestions
     ask = [row["item"] for row in rows if str(row["item"].id) not in saved]
+    if not ask and rows:
+        changed = apply_labor_suggestions(quote)
+        db.session.commit()
+        return jsonify({"suggestions": saved, "filled": labor_filled_payload(quote, changed)})
     if ask:
         try:
             for item_id, row in mike_labor_suggestions(ask).items():
@@ -8793,8 +8841,10 @@ def suggest_quote_labor(quote_id):
             app.logger.exception("Mike labor suggestions failed")
             return jsonify({"error": str(exc) if isinstance(exc, RuntimeError) else f"Mike could not suggest times. {describe_ai_error(exc)}",
                             "suggestions": saved}), 503
-        quote.labor_suggest_json = json.dumps(saved); db.session.commit()
-    return jsonify({"suggestions": saved})
+        quote.labor_suggest_json = json.dumps(saved)
+    changed = apply_labor_suggestions(quote)
+    db.session.commit()
+    return jsonify({"suggestions": saved, "filled": labor_filled_payload(quote, changed)})
 
 
 def reprice_service_line(line):

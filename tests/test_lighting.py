@@ -187,7 +187,7 @@ owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Back to the
 with app.app_context():
     q = db.session.get(m.Quote, quote_id); q.status = "confirmed"; db.session.commit()
 pres = owner.get("/quotes/%d" % quote_id).get_data(as_text=True)
-check(pres.count("data-light-layout=") == 3 and 'class="proposal-pictures"' in pres, "the presentation shows each option's layout and the pictures of what is used")
+check(pres.count("data-light-layout=") == 3 and 'class="proposal-pictures"' not in pres, "the presentation shows each option's layout and no pictures of materials")
 
 # 4b. a round room on the quote
 with app.app_context():

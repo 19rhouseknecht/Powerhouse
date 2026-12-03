@@ -2049,3 +2049,17 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 @keyframes caden-pulse { 50% { opacity:.3; } }
 @media (prefers-reduced-motion: reduce) { .caden-live strong::before { animation:none; } }
 @media (max-width:640px) { .caden-live { right:10px; bottom:84px; } }
+/* 1.55.0: drafts open in edit mode; the warranty every option lists; Mike's time on each line */
+.manual-option-editor.is-open { margin-top:10px; }
+.manual-line-info { grid-column:1 / -1; color:#a8a29e; font-size:11px; }
+.manual-line-info b { color:var(--text); }
+.mike-time { color:#fbbf24; }
+.warranty-quote-line { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; padding:8px 10px; border:1px dashed #4a4541; border-radius:7px; }
+.warranty-quote-line strong,.warranty-quote-line span { font-weight:700; }
+.warranty-quote-line small { color:#a8a29e; flex-basis:100%; }
+.price-detail { margin-top:10px; }
+.labor-check { padding:10px 14px; }
+.proposal-option li.warranty-line { font-weight:700; }
+.manual-line-editor section.warranty-quote-line { display:flex; padding:8px 10px; border-style:dashed; }
+.manual-line-editor section.warranty-quote-line > strong { font-size:13px; }
+.manual-line-editor section.warranty-quote-line > small { grid-column:auto; color:#a8a29e; flex-basis:auto; }

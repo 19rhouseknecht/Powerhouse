@@ -33,7 +33,7 @@ owner = sign_in(m)
 with app.app_context():
     db.session.get(m.Quote, quote_id).created_by_user_id = m.User.query.filter_by(username="owner").first().id; db.session.commit()
 page = owner.get("/quoting/generate/%d" % job_id).get_data(as_text=True)
-check("client sees $106.00" in page, "the draft shows the office what the client will see (tax folded in)")
+check("client sees $106.00" in re.sub(r"<[^>]+>", "", page), "the draft shows the office what the client will see (tax folded in)")
 r = owner.post("/quotes/%d/confirm" % quote_id, data=CSRF)
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)

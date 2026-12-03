@@ -95,6 +95,7 @@ with sync_playwright() as pw:
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(base + "/login"); page.fill("input[name=username]", "owner"); page.fill("input[name=password]", "a-long-password-1"); page.click("form button")
     page.goto(base + url)
+    page.locator("#line-%d" % line_id).locator("xpath=ancestor::details[contains(@class,'price-detail')]/summary").click()      # drafts open in edit mode; the price list is folded
     form = page.locator("#line-%d .line-qty-form" % line_id)
     check(form.locator("[data-line-qty-go]").is_hidden(), "the Update button waits until the number changes")
     form.locator("[data-line-qty]").fill("3")
@@ -104,6 +105,7 @@ with sync_playwright() as pw:
     page.locator("#line-%d" % line_id).wait_for(timeout=8000)
     with app.app_context():
         check(db.session.get(m.QuoteOptionService, line_id).multiplier == 3, "Enter saves it")
+    page.locator("#line-%d" % line_id).locator("xpath=ancestor::details[contains(@class,'price-detail')]/summary").click()
     check(page.locator("#line-%d [data-line-qty]" % line_id).input_value() == "3", "and the draft shows the new quantity")
     card = page.locator("#option-%d" % option_id)
     card.locator(".add-service > summary").click()
