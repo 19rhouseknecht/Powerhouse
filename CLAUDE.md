@@ -57,19 +57,13 @@ mapped to the light violet palette) + `modern.css` (hand-written: fonts, shapes,
 scoped to `html[data-theme="modern"]`. **After any change to style.css run `python tools/build_modern_css.py`**
 (`tests/test_theme.py` fails while it is stale), then check the page in both looks; fix a Modern-only problem in modern.css.
 
-## Caden, the quote builder (`build_ai_quote_response`, 1.43.0)
-A quote is built in steps, each degrading to the next when it fails: (1) `plan_job_scope`: the estimating electrician lists every
-part each tier needs with its spec and why (`ELECTRICAL_KNOWLEDGE`: wiring method from the location, wire size from the breaker,
-the connector/box/plate every device needs); (2) `scope_candidates`: each part looked up on the Pricing Sheet (`sheet_matches`)
-and in Services; (3) the quote plan, priced only from those matches (the whole sheet only when step 1 failed); (3b) `caleb_peer_review`:
-Caleb reads every priced line (`describe_draft`) before anyone sees it; his "fix" findings go back to Caden once, then Caleb
-reads it again (`Quote.review_json`, drawn on the draft); (4)
-`review_client_wording`: lines `wording_problem` flags are rewritten by the model; never add a regex that rewrites what Caden
-wrote; (5) `after_caden_build`: the scope is kept on the quote (`Quote.scope_json`) and Mike suggests labor for 0-hr items. Every
-call goes through `ask_quote_model` (OPENAI_QUOTE_MODEL, default gpt-5 with reasoning, falling back to OPENAI_MODEL). Test fakes
-answer by `text.format.name`. Lighting: `lighting_wiring(room)` picks NM / MC / UF; `wire_for_lighting` + `connectors_for_lighting`.
-Speed and size (1.47.x): a quote must take 3 minutes or less and no AI request may carry the whole Pricing Sheet (it holds
-Cooper's catalog: tens of MB, OpenAI's limit is 1 MB). Every step has `STEP_TIMEOUTS` and effort "low", the client has
-`max_retries=0`, optional steps (Caleb's single review, wording) skip past `QUOTE_BUDGET_SECONDS`, Mike's labor times fill in from
-the draft page. Items go to a prompt only through `relevant_price_items` / `scope_candidates`; any prompt that lists items goes
-through `fit_instructions` or `cap_instructions`.
+## Caden, the quote builder (`build_ai_quote_response`, 1.54.0: one call, about 30 seconds)
+The user's rules (Dec 3, 2026): Caden uses premade Services in the options; anything else he lists as parts (name, quantity,
+unit); the office picks every part's Pricing Sheet item itself (Needs a price: likely matches, search, Type it in). So: ONE AI call
+(`powerhouse_quote_plan`, `STEP_TIMEOUTS` 60 s, effort low, `max_retries=0`, a timeout goes straight to OPENAI_MODEL); the prompt
+carries the job, site visit, generator work and the Services library, NEVER the Pricing Sheet; any item/price Caden returns is
+dropped; parts are never matched automatically (no `price_missing_from_sheet` on a build); quoting never touches Unconfirmed
+items (`sheet_matches`, `find_pricing_items`). No parts-list step, no Caleb review, no wording pass (the old helpers remain,
+unused). Lighting: the app lays out the lights (`apply_lighting_plan`, `lighting_wiring`, wire and connectors). A build reports its
+stage for the live view (`caden_stage`, `Quote.ai_stage`, `caden_status`), beats (`caden_beat`), and only the newest build writes
+(`Quote.ai_run`, `check_caden_run`). Test fakes answer by `text.format.name` and read `REQUIRED_TIERS_IN_ORDER` from the prompt.

@@ -1240,7 +1240,8 @@ class Quote(db.Model):
     lighting_json = db.Column(db.Text, nullable=False, default="")          # the room for a lighting layout (lighting.read_room)
     ai_working_since = db.Column(db.DateTime, nullable=True)                # Caden is building in the background since then
     ai_heartbeat = db.Column(db.DateTime, nullable=True)                    # the last time Caden said he is still working (before each AI step)
-    ai_run = db.Column(db.String(20), nullable=False, default="")           # the build allowed to write its options; a newer build or a change retires it
+    ai_run = db.Column(db.String(20), nullable=False, default="")
+    ai_stage = db.Column(db.String(200), nullable=False, default="")        # what Caden is doing now (the live view)           # the build allowed to write its options; a newer build or a change retires it
 
     @property
     def lighting_room(self):
@@ -2922,6 +2923,19 @@ def caden_beat():
         app.logger.warning("Caden's heartbeat could not be written")
 
 
+def caden_stage(words):
+    """What Caden is doing now, for the live view (and a heartbeat). Never raises, never holds anything."""
+    quote_id = getattr(CADEN_BEAT, "quote_id", None)
+    if not quote_id:
+        return
+    try:
+        with db.engine.begin() as conn:
+            conn.execute(text("UPDATE quote SET ai_stage = :s, ai_heartbeat = :t WHERE id = :i AND ai_working_since IS NOT NULL"),
+                         {"s": str(words)[:200], "t": datetime.utcnow(), "i": quote_id})
+    except Exception:  # noqa: BLE001
+        app.logger.warning("Caden's stage could not be written")
+
+
 def caden_busy(quote):
     """True while Caden is building this quote. A run that went quiet (the web app restarted under it, for example while an
     update was deployed) is ended and said: after CADEN_QUIET_MINUTES without a heartbeat, or CADEN_STALE_MINUTES in all."""
@@ -2958,6 +2972,7 @@ def start_caden(quote, work):
     quote.ai_working_since = datetime.utcnow()
     quote.ai_heartbeat = quote.ai_working_since
     quote.ai_run = secrets.token_hex(8)
+    quote.ai_stage = "Starting"
     run = quote.ai_run
     db.session.commit()
     if app.config.get("QUOTE_SYNC"):
@@ -3131,7 +3146,7 @@ def caden_status(quote_id):
     quote = db.get_or_404(Quote, quote_id)
     working = caden_busy(quote)
     seconds = int((datetime.utcnow() - quote.ai_working_since).total_seconds()) if working else 0
-    return jsonify({"working": working, "seconds": seconds, "messages": len(quote.messages)})
+    return jsonify({"working": working, "seconds": seconds, "messages": len(quote.messages), "stage": quote.ai_stage if working else ""})
 
 
 @app.route("/quotes/<int:quote_id>/option-count", methods=["POST"])
@@ -3642,7 +3657,7 @@ def find_pricing_items():
         return jsonify({"results": []})
     only_items = request.args.get("items") == "1" or not current_user.can("view_quoting")      # a job's materials: Pricing Sheet items only
     typed = " ".join(words)
-    base = PriceItem.query.filter(PriceItem.active.is_(True))
+    base = PriceItem.query.filter(PriceItem.active.is_(True), PriceItem.category != UNCONFIRMED)    # confirmed items only
     items = base
     services = Service.query
     for word in words:
@@ -7475,7 +7490,8 @@ def _refusal_words(error):
 # (a step that runs over is dropped or answered by the next try, never retried silently by the SDK), and the optional
 # steps (Caleb's review, the wording check) are skipped when the build is already past its budget.
 QUOTE_BUDGET_SECONDS = 170
-STEP_TIMEOUTS = {"powerhouse_job_scope": 75, "powerhouse_quote_plan": 120, "powerhouse_peer_review": 50, "powerhouse_client_wording": 40}
+STEP_TIMEOUTS = {"powerhouse_job_scope": 75, "powerhouse_quote_plan": 60, "powerhouse_peer_review": 50, "powerhouse_client_wording": 40,
+                 "labor_suggestions": 45, "powerhouse_observations": 45, "powerhouse_beautify": 45}
 BUILD_STARTED = [0.0]
 
 
@@ -7499,7 +7515,10 @@ def ask_quote_model(client, **args):
         tries.append(dict(args, model=fallback))
     last, refused = None, ""
     step = STEP_NAMES.get(((args.get("text") or {}).get("format") or {}).get("name"), "Other")
+    skip_model = None
     for attempt in tries:
+        if skip_model and attempt["model"] == skip_model:
+            continue
         started = time.monotonic()
         caden_beat()
         try:
@@ -7512,8 +7531,11 @@ def ask_quote_model(client, **args):
                                 "said": f"{error.__class__.__name__}: {_refusal_words(error)[:200]}"})
             MODEL_USED["steps"] = list(QUOTE_STEPS)
             name = error.__class__.__name__
-            if _too_big(error) or name in ("AuthenticationError", "RateLimitError", "APIConnectionError", "APITimeoutError"):
+            if _too_big(error) or name in ("AuthenticationError", "RateLimitError", "APIConnectionError"):
                 raise                          # the same on every model: no point trying another
+            if name == "APITimeoutError":       # too slow: the faster model next, never the same one again
+                caden_stage(f"{attempt['model']} was too slow; trying {fallback}")
+                skip_model = attempt["model"]
             if not refused:
                 refused = f"{attempt['model']}{' (with reasoning)' if 'reasoning' in attempt else ''} refused: {_refusal_words(error)}"
             app.logger.warning("Quote model try failed (%s): %s", attempt["model"], _refusal_words(error))
@@ -7864,294 +7886,85 @@ def draft_quote_observations(quote_id):
     return jsonify(write_observations(db.get_or_404(Quote, quote_id)))
 
 
+QUOTE_PLAN_SCHEMA_PARTS = {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["name", "quantity", "unit"],
+                           "properties": {"name": {"type": "string"}, "quantity": {"type": "number"},
+                                          "unit": {"type": "string", "enum": ["ea", "ft", "roll", "box", "lb", "job"]}}}}
+
+
 def build_ai_quote_response(job, quote):
+    """Caden's options, in ONE call (about 30 seconds): he is given the job, the site visit, any lighting layout or generator
+    work, and the Services library (never the Pricing Sheet). Each option uses premade Services where one fits; anything else
+    is listed as parts by name, quantity and unit, and the office picks each part's Pricing Sheet item itself (Needs a price).
+    Caden never chooses a Pricing Sheet item. Returns the plan in the shape apply_ai_quote_options takes."""
     if db.session.new or db.session.dirty or db.session.deleted:
         db.session.commit()             # nothing may stay half-written while the AI thinks: SQLite lets one connection write at a time
     if OpenAI is None:
         raise RuntimeError("The OpenAI Python package is not installed.")
-    catalog = []
-    for service in Service.query.order_by(Service.name).all():
-        catalog.append({
-            "service_id": service.id,
-            "name": service.name,
-            "description": service.description,
-            "example_quantity": service.example_quantity,
-            "example_price": round(service.example_total, 2),
-            "material_price": round(service.material_total, 2),
-            "labor_hours": round(service.estimated_labor_hours, 4),
-            "materials": [{"name": item.current_name, "quantity": item.quantity, "unit": item.current_unit} for item in service.items],
-        })
-    def _price_row(item):
-        return {"price_item_id": item.id, "name": item.name, "unit": item.unit, "material_unit_price": round(item.price, 2), "labor_hours_per_unit": round(item.labor_hours_per_unit, 4), "category": item.category, "supplier_parts": [{"supplier": row.supplier, "part_number": row.part_number} for row in item.supplier_parts]}
     QUOTE_STEPS.clear()
     BUILD_STARTED[0] = time.monotonic()
-    # Never the whole Pricing Sheet (it can hold Cooper's catalog: tens of megabytes, far over what a request may carry):
-    # the items that match the job's words, and those already on this quote. The scope step narrows it further below.
-    texts = [job.title or "", job.description or ""] + [getattr(message, "content", "") for message in quote.messages[-8:] if getattr(message, "role", "") == "user"]
-    on_quote = [line.price_item for option in getattr(quote, "options", None) or [] for line in option.lines if line.price_item_id and line.price_item]
-    price_catalog = [_price_row(item) for item in dict.fromkeys(relevant_price_items(texts) + [i for i in on_quote if i.category != UNCONFIRMED])]
-    unconfirmed_rows = []
-    if caden_uses_unconfirmed():
-        unconfirmed_rows = [dict(_price_row(item), unconfirmed=True) for item in relevant_unconfirmed(texts)]
-    agent = AiAgent.query.filter(db.func.lower(AiAgent.name) == "caden", AiAgent.active.is_(True)).first()
-    agent_context = build_agent_context(agent)
-    mike = AiAgent.query.filter(db.func.lower(AiAgent.name) == "mike", AiAgent.active.is_(True)).first()
-    mike_context = build_agent_context(mike)[:50000] if mike else "Mike has no labor references yet."
+    caden_stage("Reading the request and your services")
+    services = [{"service_id": s.id, "name": s.name, "description": (s.description or "")[:240], "covers": s.example_quantity,
+                 "parts": [i.current_name for i in s.items][:12]} for s in Service.query.order_by(Service.name).all()]
     tiers = quote_tiers(getattr(quote, "option_count", 6))
-    latest_inspection = OnsiteInspection.query.filter_by(job_id=job.id).order_by(OnsiteInspection.updated_at.desc()).first() if getattr(job, "id", None) else None
-    inspection_context = {
-        "home_age": latest_inspection.home_age,
-        "top_seller_opportunities": latest_inspection.top_sellers,
-        "checked_findings": latest_inspection.findings,
-        "technician_observations": latest_inspection.observations,
-        "client_priorities_observed_onsite": latest_inspection.client_priorities,
-        "inspection_photos": [photo.original_name for photo in latest_inspection.photos],
-    } if latest_inspection else {"status": "No onsite checklist has been saved for this job."}
-    client = OpenAI(max_retries=0)       # a slow answer is not asked again behind our back: each step has its own limit
-    conversation = [{"role": message.role, "content": message.content} for message in quote.messages[-14:]]
-    context_text = f"""JOB:
-{json.dumps({'title': job.title, 'client_request': job.description, 'address': job.job_address})}
-
-ONSITE_INSPECTION:
-{json.dumps(inspection_context)}
-
-{lighting_scope_note(quote)}
-GENERATOR_WORK (saved on this job from Generators -> Sizing / Upgrading):
-{generator_context(job) or "Nothing saved for this job."}"""
-    scope = plan_job_scope(client, context_text, conversation, tiers)
-    scope_why = SCOPE_WHY[0] if SCOPE_WHY else ""
-    matches, matched_items = scope_candidates(scope) if scope else ({}, {})
-    if scope:
-        price_catalog = [_price_row(item) for item in dict.fromkeys(list(matched_items.values()) + on_quote)]
-        unconfirmed_rows = []
-    instructions = f"""You are Caden, the active quoting agent configured in Power House Flow.
-{agent_context}
-
-{('JOB_SCOPE (worked out by the estimating electrician before pricing: build every option from it; every component in it belongs in '
-  'that tier, priced from the matches below, or in missing_services named by its spec when nothing matches):' + chr(10) + json.dumps(scope) + chr(10) + chr(10) +
-  'CATALOG_MATCHES (for each component search, the Pricing Sheet items and Services that could be it; pick the one that IS it, '
-  'by spec and unit, or none):' + chr(10) + json.dumps(matches) + chr(10) + chr(10) + ELECTRICAL_KNOWLEDGE + chr(10)) if scope else ELECTRICAL_KNOWLEDGE + chr(10)}
-JOB:
-{json.dumps({'title': job.title, 'client_request': job.description, 'address': job.job_address})}
-
-ONSITE_INSPECTION:
-{json.dumps(inspection_context)}
-
-{lighting_prompt(quote)}
-GENERATOR_WORK (saved on this job from Generators -> Sizing / Upgrading):
-{generator_context(job) or "Nothing saved for this job."}
-When the client's request involves a generator, build the generator scope from GENERATOR_WORK: the recommended or new model,
-the transfer switch, the wire, ground, conduit and gas pipe sizes it lists, the pad, and the time to rip out an old unit. Use its
-numbers rather than re-deriving them, and say in your message that you used the saved sizing/upgrade. When the request has nothing
-to do with a generator, ignore GENERATOR_WORK.
-
-SERVICE_LIBRARY:
-{json.dumps(catalog)}
-
-PRICE_LIBRARY{' (the Pricing Sheet items that matched the scope)' if scope else ''}:
-{json.dumps(price_catalog + unconfirmed_rows)}
-Items marked "unconfirmed" come from Cooper's catalog: real Cooper prices that nobody here has reviewed yet. Prefer a confirmed item when one fits; use an unconfirmed one when it is the right part, and with no labor hours stored, give it a labor suggestion in pricing_needed.
-
-MIKE_LABOR_ADVISOR:
-{mike_context}
-
-Mike's references are fallback labor guidance only. Services and Pricing Sheet labor values remain authoritative for quote math. Use Mike's knowledge to recognize labor gaps, form a conservative question, or explain assumptions; never silently replace a stored Service or Pricing Sheet labor value inside a quote.
-If one missing labor duration materially affects the proposal and the stored libraries do not answer it, put one concise technical question in mike_question instead of asking the homeowner. The application will privately consult Mike once and return his answer to you. Otherwise set mike_question to an empty string. Mike's answer is advisory: it must not overwrite central labor or become deterministic quote math unless an administrator approves it into the Pricing Sheet or Service.
+    agent = AiAgent.query.filter(db.func.lower(AiAgent.name) == "caden", AiAgent.active.is_(True)).first()
+    inspection = OnsiteInspection.query.filter_by(job_id=job.id).order_by(OnsiteInspection.updated_at.desc()).first() if getattr(job, "id", None) else None
+    site = {"home_age": inspection.home_age, "checked": inspection.findings, "observed": inspection.observations,
+            "client_priorities": inspection.client_priorities, "top_sellers": inspection.top_sellers} if inspection else "No site visit saved."
+    lighting_note = ("LIGHTING: the app lays out this room's lights itself (the fixture, how many, and the wire and connectors). Do not list the "
+                     "light fixtures, wire or cable connectors; list the switches or dimmers and anything else the lights need. Never ask about the "
+                     "number of lights or which light to use.\n") if getattr(quote, "lighting_room", None) else ""
+    instructions = f"""You are Caden, the quoting assistant for Power House Electrical Solutions.
+{build_agent_context(agent)[:12000]}
 
 OPTION_COUNT: {len(tiers)}
 REQUIRED_TIERS_IN_ORDER: {json.dumps(tiers)}
-Build EXACTLY {len(tiers)} option{'' if len(tiers) == 1 else 's'}: one for each tier above, in that order, each costing more than the one
-before it. The office chose this number; it overrides anything elsewhere about three or six options.
-
-ALWAYS BUILD THE QUOTE:
-Never answer that a quote cannot be made. Either ask one short question (ready=false, one question) when a single missing fact changes the whole scope, or build every option now (ready=true) with clearly stated assumptions.
-missing_services is only for individual parts or services that truly need a price in that option. Never put a summary of the option's scope there (that is what bullets are for), never repeat something the option already prices with a service, item or direct price, and never list the same thing twice. Every missing_services entry must have a matching pricing_needed entry.
-Anything you cannot match to a Service or Pricing Sheet item still goes into the option: put it in that option's missing_services with its quantity and unit, and add one entry to pricing_needed with a realistic suggested material price per unit and labor hours per unit (typical Pennsylvania supply-house pricing) and a short reason. These are suggestions for the administrator to confirm; they are never added to the quote's totals by you.
-Every price comes from the Pricing Sheet or a Service: leave direct_priced_items empty, even when a price is typed in this conversation.
-An item that is not in either library goes in missing_services, and the office matches it to a Pricing Sheet item.
-"""
-    schema = {
-        "type": "object",
-        "properties": {
-            "ready": {"type": "boolean"},
-            "message": {"type": "string"},
-            "questions": {"type": "array", "maxItems": 1, "items": {"type": "string"}},
-            "quote_title": {"type": "string"},
-            "introduction": {"type": "string"},
-            "mike_question": {"type": "string"},
-            "options": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "tier": {"type": "string", "enum": tiers},
-                        "title": {"type": "string"},
-                        "description": {"type": "string"},
-                        "bullets": {"type": "array", "minItems": 2, "items": {"type": "string"}},
-                        "services": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {"service_id": {"type": "integer"}, "multiplier": {"type": "number", "exclusiveMinimum": 0}},
-                                "required": ["service_id", "multiplier"],
-                                "additionalProperties": False,
-                            },
-                        },
-                        "items": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {"price_item_id": {"type": "integer"}, "quantity": {"type": "number", "exclusiveMinimum": 0}},
-                                "required": ["price_item_id", "quantity"],
-                                "additionalProperties": False,
-                            },
-                        },
-                        "direct_priced_items": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "name": {"type": "string"},
-                                    "quantity": {"type": "number", "exclusiveMinimum": 0},
-                                    "unit": {"type": "string", "enum": ["ea", "ft", "roll", "box", "lb", "job"]},
-                                    "material_unit_price": {"type": "number", "minimum": 0},
-                                    "labor_hours_per_unit": {"type": "number", "minimum": 0},
-                                    "create_in_price_sheet": {"type": "boolean"},
-                                    "source_message": {"type": "string"},
-                                },
-                                "required": ["name", "quantity", "unit", "material_unit_price", "labor_hours_per_unit", "create_in_price_sheet", "source_message"],
-                                "additionalProperties": False,
-                            },
-                        },
-                        "missing_services": {"type": "array", "items": {
-                            "type": "object",
-                            "properties": {"name": {"type": "string"}, "quantity": {"type": "number", "exclusiveMinimum": 0},
-                                           "unit": {"type": "string", "enum": ["ea", "ft", "roll", "box", "lb", "job"]}},
-                            "required": ["name", "quantity", "unit"], "additionalProperties": False}},
-                    },
-                    "required": ["tier", "title", "description", "bullets", "services", "items", "direct_priced_items", "missing_services"],
-                    "additionalProperties": False,
-                },
-            },
-            "pricing_needed": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "name": {"type": "string"},
-                        "unit": {"type": "string", "enum": ["ea", "ft", "roll", "box", "lb", "job"]},
-                        "suggested_material_price": {"type": "number", "minimum": 0},
-                        "suggested_labor_hours": {"type": "number", "minimum": 0},
-                        "reason": {"type": "string"},
-                    },
-                    "required": ["name", "unit", "suggested_material_price", "suggested_labor_hours", "reason"],
-                    "additionalProperties": False,
-                },
-            },
-        },
-        "required": ["ready", "message", "questions", "quote_title", "introduction", "mike_question", "options", "pricing_needed"],
-        "additionalProperties": False,
-    }
-    instructions = fit_instructions(instructions, price_catalog + unconfirmed_rows, catalog)
-    response_args = {"instructions": instructions, "text": {"format": {"type": "json_schema", "name": "powerhouse_quote_plan", "schema": schema, "strict": True}}}
-    stopped_unconfirmed = False
-    create = lambda **args: ask_quote_model(client, **args)  # noqa: E731  (the quote model, with its fallback)
-    try:
-        response = create(input=conversation, **response_args)
-    except Exception as error:  # noqa: BLE001
-        too_big = any(word in str(error).lower() for word in ("context", "too long", "maximum", "tokens"))
-        if not (unconfirmed_rows and too_big):
-            raise
-        # the safety stop: quoting must keep working, so Unconfirmed items are switched off and the quote is built without them
-        row = db.session.get(CompanySetting, "caden_unconfirmed") or CompanySetting(key="caden_unconfirmed")
-        row.value = "0"; db.session.add(row); db.session.commit()
-        instructions = instructions.replace(json.dumps(price_catalog + unconfirmed_rows), json.dumps(price_catalog))
-        response_args["instructions"] = instructions
-        response = create(input=conversation, **response_args)
-        stopped_unconfirmed = True
-    result = json.loads(response.output_text)
-    if stopped_unconfirmed:
-        result["message"] = (str(result.get("message") or "") + "\n\nNote: the quote was too big with Cooper's Unconfirmed items, so I built it with confirmed items only and switched Unconfirmed items off for quoting. You can turn them back on from the Pricing Sheet.").strip()
+Build EXACTLY {len(tiers)} option{'' if len(tiers) == 1 else 's'}, one for each tier, in this order: {json.dumps(tiers)}. Each tier does more (or
+better) than the one below it. Always use a premade Service from SERVICE_LIBRARY when one covers the work (service_id and how many: if a
+Service covers 1 light and the job needs 4, multiplier 4). For anything a Service does not cover, list the parts in "parts": a plain
+name with its size and type ("100A #2 SER aluminum cable", "3/4 in PVC conduit", "50A 2-pole QO breaker"), the quantity and the unit.
+Never give a price and never pick a catalog item: the office picks each part's Pricing Sheet item itself. Use the quantities the
+office typed. Write titles, descriptions and bullets for a homeowner (plain words, no trade jargon, no prices).
+{lighting_note}
+JOB: {json.dumps({'title': job.title, 'request': job.description, 'address': job.job_address})}
+SITE VISIT: {json.dumps(site)}
+GENERATOR_WORK (saved on this job from Generators -> Sizing / Upgrading):
+{generator_context(job) or "Nothing saved for this job."}
+When the request involves a generator, build the generator scope from GENERATOR_WORK (the model, the transfer switch, the wire,
+ground, conduit and gas pipe sizes it lists, the pad, the rip-out of an old unit) and say you used it; otherwise ignore it.
+SERVICE_LIBRARY:
+{json.dumps(services)}"""
+    option = {"type": "object", "additionalProperties": False, "required": ["tier", "title", "description", "bullets", "services", "parts"], "properties": {
+        "tier": {"type": "string", "enum": tiers}, "title": {"type": "string"}, "description": {"type": "string"},
+        "bullets": {"type": "array", "items": {"type": "string"}},
+        "services": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["service_id", "multiplier"],
+                                                "properties": {"service_id": {"type": "integer"}, "multiplier": {"type": "number"}}}},
+        "parts": QUOTE_PLAN_SCHEMA_PARTS}}
+    schema = {"type": "object", "additionalProperties": False, "required": ["ready", "message", "questions", "quote_title", "introduction", "options"],
+              "properties": {"ready": {"type": "boolean"}, "message": {"type": "string"}, "questions": {"type": "array", "items": {"type": "string"}},
+                             "quote_title": {"type": "string"}, "introduction": {"type": "string"}, "options": {"type": "array", "items": option}}}
+    conversation = [{"role": m.role, "content": m.content} for m in quote.messages[-14:]]
+    args = {"instructions": cap_instructions(instructions), "text": {"format": {"type": "json_schema", "name": "powerhouse_quote_plan", "schema": schema, "strict": True}}}
+    client = OpenAI(max_retries=0)
+    caden_stage("Building your options with the AI")
+    result = json.loads(ask_quote_model(client, input=conversation, **args).output_text)
     if not result.get("ready") and not [q for q in result.get("questions", []) if str(q).strip()]:
-        # "not ready" with nothing to ask is a dead end: build it with stated assumptions instead
-        proceed = conversation + [{"role": "user", "content": "Build all the options now using clearly stated assumptions. Put anything unpriced in missing_services and pricing_needed with a suggested price."}]
-        response = create(input=proceed, **response_args)
-        result = json.loads(response.output_text)
-    mike_question = str(result.get("mike_question", "")).strip()
-    mike_answer = None
-    if mike_question and mike:
-        try:
-            mike_answer = ask_mike_labor_question(mike, mike_question)
-        except Exception as error:  # noqa: BLE001 — his answer is advice; the quote is built without it
-            app.logger.exception("Mike's labor consultation failed")
-            QUOTE_STEPS.append({"step": "Mike's labor question", "model": os.environ.get("OPENAI_MODEL", "gpt-5-mini"), "seconds": 0, "ok": False,
-                                "said": f"{error.__class__.__name__}: {_refusal_words(error)[:200]}"})
-    if mike_question and mike:
-        mike_answer = mike_answer if mike_answer is not None else "Mike could not be asked right now: use the stored labor and say in your message which labor is missing."
-        consultation = conversation + [{"role":"user","content":f"MIKE LABOR CONSULTATION\nQuestion: {mike_question}\nMike's advisory answer: {mike_answer}\n\nNow finish the selected quote options. Keep stored Service and Pricing Sheet labor authoritative. If Mike identified labor that is not approved centrally, disclose the gap rather than silently changing deterministic quote math. Set mike_question to an empty string."}]
-        response = create(input=consultation, **response_args)
-        result = json.loads(response.output_text)
-    if result.get("ready"):
-        try:
-            validate_ai_option_progression(result.get("options", []), tiers)
-        except ValueError as error:
-            correction = conversation + [{"role": "user", "content": f"Your draft failed this required progression rule: {error} Rebuild all {len(tiers)} options. Every higher tier must add scope or substitute a clearly better-quality Service or Pricing Sheet item."}]
-            response = create(input=correction, **response_args)
-            retry = json.loads(response.output_text)
-            if retry.get("ready"):
-                result = retry                 # still imperfect? the draft is built anyway and the problem is noted on it
-    if result.get("ready") and isinstance(result.get("options"), list):
-        # peer review: Caleb reads the draft once; Caden fixes what he finds (when there is time), then the app's own checks run
-        review = caleb_peer_review(client, context_text, scope, result["options"]) if quote_seconds() < QUOTE_BUDGET_SECONDS - 60 else None
-        if review is None and quote_seconds() >= QUOTE_BUDGET_SECONDS - 60:
-            QUOTE_STEPS.append({"step": "Caleb's peer review", "model": "", "seconds": 0, "ok": False, "said": "skipped to keep the quote under 3 minutes"})
-        order = tier_order_findings(result["options"])
-        if order:                                   # the app's own check: never left to the review alone
-            review = review or {"approved": False, "summary": "", "findings": []}
-            review["approved"] = False
-            review["findings"] = order + [f for f in review["findings"] if "cost" not in str(f.get("problem", "")).lower()]
-        if review is not None:
-            fixes = [f for f in review["findings"] if f.get("severity") == "fix"]
-            first = review
-            if fixes and quote_seconds() >= QUOTE_BUDGET_SECONDS - 45:
-                review["fixed"] = []                      # no time left to rebuild: Caleb's points are listed on the draft to check
-                fixes = []
-            if fixes:
-                notes_for_caden = "\n".join(f"- {f.get('tier')}: {f.get('problem')} Fix: {f.get('fix')}" for f in fixes)
-                revise = conversation + [{"role": "assistant", "content": json.dumps(result)}, {"role": "user", "content":
-                    "PEER REVIEW FROM CALEB (the senior electrician) before the office sees this quote. Fix every point, keep everything "
-                    f"else, and rebuild all {len(tiers)} options:\n{notes_for_caden}"}]
-                try:
-                    revised = json.loads(create(input=revise, timeout=max(30, QUOTE_BUDGET_SECONDS - quote_seconds()), **response_args).output_text)
-                except Exception:  # noqa: BLE001
-                    app.logger.exception("Caden's revision after the peer review failed")
-                    revised = None
-                if isinstance(revised, dict) and revised.get("ready") and isinstance(revised.get("options"), list) \
-                        and [o.get("tier") for o in revised["options"]] == tiers:
-                    result = dict(revised, message=revised.get("message") or result.get("message"))
-                    review = dict(review, approved=True, summary="Caden fixed what Caleb found.", findings=[f for f in review["findings"] if f.get("severity") != "fix"])
-                    still = tier_order_findings(result["options"])
-                    if still:
-                        review["approved"] = False
-                        review["findings"] = [dict(f, severity="note") for f in still] + review["findings"]
-                    review["fixed"] = [f"{f.get('tier')}: {f.get('problem')}" for f in fixes]
-                else:
-                    review["fixed"] = []
-            review["rounds"] = 2 if fixes else 1
-            review["first_summary"] = first.get("summary", "")
-            result["review"] = review
-            said = review.get("summary") or ""
-            if fixes and review.get("fixed"):
-                said = f"Caleb reviewed the draft and Caden fixed {len(review['fixed'])} point(s) before you saw it. " + said
-            if said:
-                result["message"] = (str(result.get("message") or "") + "\n\nPeer review (Caleb): " + said).strip()
-        if quote_seconds() < QUOTE_BUDGET_SECONDS:
-            result["options"] = review_client_wording(client, result["options"])
-    if scope and result.get("ready"):
-        result["scope"] = scope
-    if not scope and scope_why and result.get("ready"):
-        result["message"] = (str(result.get("message") or "") + f"\n\nNote: the first step (working out every part the job needs) did not finish ({scope_why}), "
-                             "so I priced from the job's own words. Settings → AI models shows each step's time.").strip()
+        caden_stage("Building your options with the AI (second pass)")
+        result = json.loads(ask_quote_model(client, input=conversation + [{"role": "user", "content": "Build all the options now with stated assumptions."}], **args).output_text)
+    if result.get("ready") and [o.get("tier") for o in result.get("options", []) if isinstance(o, dict)] != tiers:
+        caden_stage(f"Making it exactly {len(tiers)} options")
+        retry = json.loads(ask_quote_model(client, input=conversation + [{"role": "assistant", "content": json.dumps(result)}, {"role": "user", "content":
+            f"Rebuild it as exactly {len(tiers)} options, one per tier in this order: {json.dumps(tiers)}."}], **args).output_text)
+        if retry.get("ready"):
+            result = retry
+    caden_stage("Saving the options")
+    for opt in result.get("options", []) if isinstance(result.get("options"), list) else []:
+        if isinstance(opt, dict):           # the plan as apply_ai_quote_options takes it; Caden never picks a Pricing Sheet item
+            parts = opt.get("parts") if isinstance(opt.get("parts"), list) else opt.get("missing_services", [])
+            opt["missing_services"] = [p for p in parts or [] if isinstance(p, dict) and str(p.get("name") or "").strip()]
+            opt["items"], opt["direct_priced_items"] = [], []
+            opt.setdefault("services", [])
+    result.setdefault("pricing_needed", [])
+    result.setdefault("mike_question", "")
     return result
 
 
@@ -8375,9 +8188,8 @@ def apply_ai_quote_options(quote, option_data):
             pending(option, "Service library match needed")
         notes.extend(fix_written_counts(option))
         quote.options.append(option)
-    found = sheet_found_note(price_missing_from_sheet(quote))
-    if found:
-        notes.append(found)
+    # Parts are never matched to the Pricing Sheet automatically: the office picks each one (Needs a price shows likely matches)
+    db.session.flush()                   # the new lines get their ids (and their Pricing Sheet links) before anything reads them
     notes.extend(apply_lighting_plan(quote))
     notes.extend(put_options_in_price_order(quote))
     return list(dict.fromkeys(notes)), suggestions
@@ -8761,7 +8573,7 @@ def sheet_matches(name, limit=3):
         return []
     part_keys = {canonical_part_number(t) for t in words if re.search(r"[a-z]", t) and re.search(r"\d", t) and len(canonical_part_number(t)) >= 5}
     distinctive = sorted(set(words), key=lambda w: (-len(w), w))[:3]
-    query = PriceItem.query.filter(PriceItem.active.is_(True), PriceItem.price > 0)
+    query = PriceItem.query.filter(PriceItem.active.is_(True), PriceItem.price > 0, PriceItem.category != UNCONFIRMED)
     hits = sum(db.case((PriceItem.name.ilike(f"%{w}%"), 1), else_=0) for w in set(words[:8]))   # items holding more of the words first
     rows = query.filter(db.or_(*[PriceItem.name.ilike(f"%{w}%") for w in distinctive],
                                *[PriceItem.cooper_part_number.ilike(f"%{w}%") for w in distinctive])
@@ -11487,7 +11299,7 @@ with app.app_context():
         ("price_item", "picture_asked_at", "DATETIME"),
         ("price_item", "lumens", "FLOAT"), ("price_item", "lumens_source", "VARCHAR(20) NOT NULL DEFAULT ''"),
         ("price_item", "specs_json", "TEXT NOT NULL DEFAULT ''"), ("price_item", "product_url", "VARCHAR(400) NOT NULL DEFAULT ''"),
-        ("price_item", "specs_at", "DATETIME"), ("quote", "lighting_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "ai_working_since", "DATETIME"), ("quote", "ai_heartbeat", "DATETIME"), ("quote", "ai_run", "VARCHAR(20) NOT NULL DEFAULT ''"), ("quote_option", "lighting_json", "TEXT NOT NULL DEFAULT ''"),
+        ("price_item", "specs_at", "DATETIME"), ("quote", "lighting_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "ai_working_since", "DATETIME"), ("quote", "ai_heartbeat", "DATETIME"), ("quote", "ai_run", "VARCHAR(20) NOT NULL DEFAULT ''"), ("quote", "ai_stage", "VARCHAR(200) NOT NULL DEFAULT ''"), ("quote_option", "lighting_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_item", "image_path", "VARCHAR(255) NOT NULL DEFAULT ''"), ("price_item", "image_source", "VARCHAR(20) NOT NULL DEFAULT ''"),
         ("price_sync_run", "item_ids_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_sync_run", "mode", "VARCHAR(20) NOT NULL DEFAULT ''"),
@@ -11543,6 +11355,9 @@ with app.app_context():
     add_column_if_missing("price_sync_run", "only_zero_prices", "BOOLEAN NOT NULL DEFAULT 0")
     db.session.commit()
     db.create_all()
+    # Quoting looks only at confirmed, priced items: an index keeps those searches quick however big Cooper's catalog gets
+    db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_price_item_quoting ON price_item (active, category, price)"))
+    db.session.commit()
     # Keep existing scopes and prices in their original positions while moving
     # every quote to the current Economy-through-Platinum tier standard.
     for existing_quote in Quote.query.all():

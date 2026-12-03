@@ -89,9 +89,9 @@ client.post("/quoting/pricing/move-selected", data=dict(CSRF, item_ids=str(romex
 with app.app_context():
     check(db.session.get(m.PriceItem, romex_id).category == "Wire", "Move to category confirms items in bulk")
 
-# Caden: confirmed items always, Unconfirmed only when they match the job; stops by itself if a quote gets too big
+# Caden is never sent Pricing Sheet items at all (confirmed or Unconfirmed): only the job and the Services
 os.environ["OPENAI_API_KEY"] = "test"
-SENT, FAIL_ONCE = [], [False]
+SENT = []
 
 
 class FakeOpenAI:
@@ -100,11 +100,8 @@ class FakeOpenAI:
 
     def create(self, **kwargs):
         SENT.append(kwargs["instructions"])
-        if FAIL_ONCE[0] and '"unconfirmed": true' in kwargs["instructions"]:
-            FAIL_ONCE[0] = False
-            raise RuntimeError("This model's maximum context length is 400000 tokens")
         return type("R", (), {"output_text": json.dumps({"ready": False, "message": "One question.", "questions": ["Which room?"], "quote_title": "", "introduction": "",
-                                                         "mike_question": "", "options": [], "pricing_needed": []})})()
+                                                         "options": []})})()
 
 
 m.OpenAI = FakeOpenAI
@@ -115,17 +112,8 @@ with app.app_context():
     quote = m.Quote(job=job, option_count=3); db.session.add(quote); db.session.commit()
     m.build_ai_quote_response(job, quote)
     sent = SENT[-1]
-    check('"name": "200A panel"' not in sent and sent.count('"unconfirmed": true') == 60,
-          "Caden sees only the Pricing Sheet items that match the job (never the whole sheet) and at most 60 matching Unconfirmed ones")
-    FAIL_ONCE[0] = True
-    result = m.build_ai_quote_response(job, quote)
-    check('"unconfirmed": true' not in SENT[-1] and not m.caden_uses_unconfirmed(), "a quote too big with Unconfirmed items is rebuilt without them, and they are switched off")
-    check("switched Unconfirmed items off" in result["message"], "and Caden says so")
-page = client.get("/quoting/pricing").get_data(as_text=True)
-check("Caden ignores Unconfirmed" in page and "Let Caden use them" in page, "the Pricing Sheet shows the switch is off, with a way back on")
-client.post("/quoting/pricing/unconfirmed-switch", data=dict(CSRF, on="1"))
-with app.app_context():
-    check(m.caden_uses_unconfirmed(), "and it can be switched back on")
+    check('"unconfirmed": true' not in sent and '"price_item_id"' not in sent and "200A panel" not in sent and len(sent) < 60000,
+          "Caden is never sent Pricing Sheet items, Unconfirmed or not: the request stays small (%d characters)" % len(sent))
 
 # ---------------------------------------------------------------- the listener walking a pretend catalog
 try:

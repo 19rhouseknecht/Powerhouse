@@ -2035,3 +2035,17 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .saved-observations-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:8px; }
 .saved-observations-grid label { display:grid; gap:4px; }
 @media (max-width:700px) { .saved-observations-grid { grid-template-columns:1fr; } }
+
+/* Generate quote: the live view of what Caden is doing (bottom-right) */
+.caden-live { position:fixed; right:18px; bottom:18px; z-index:150; width:min(320px, calc(100vw - 36px)); padding:12px 14px; border-radius:14px;
+  background:var(--panel); border:1px solid var(--border); box-shadow:0 14px 40px rgba(0,0,0,.35); font-size:12px; display:grid; gap:4px; }
+.caden-live strong { font-size:13px; }
+.caden-live strong::before { content:""; display:inline-block; width:8px; height:8px; margin-right:7px; border-radius:50%; background:var(--accent); animation:caden-pulse 1.2s ease-in-out infinite; }
+.caden-live.is-done strong::before { animation:none; background:#22c55e; }
+.caden-live-time { color:var(--muted); font-variant-numeric:tabular-nums; }
+.caden-live ol { margin:4px 0 0; padding-left:18px; display:grid; gap:2px; }
+.caden-live li.is-done { color:var(--muted); }
+.caden-live li.is-done::marker { content:"✓ "; }
+@keyframes caden-pulse { 50% { opacity:.3; } }
+@media (prefers-reduced-motion: reduce) { .caden-live strong::before { animation:none; } }
+@media (max-width:640px) { .caden-live { right:10px; bottom:84px; } }

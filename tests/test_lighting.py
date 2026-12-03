@@ -89,52 +89,49 @@ SEEN = []
 
 
 class FakeOpenAI:
+    """Caden under the new rules: he lists the dimmer as a part and leaves the lights to the layout."""
     def __init__(self, *a, **k):
         self.responses = self
 
     def create(self, **kwargs):
         SEEN.append(kwargs)
-        picks = [("cheap", 10), ("mid", 6), ("premium", 2)]
-        options = [{"tier": tier, "title": "Kitchen lighting", "description": "Bright, even light.", "bullets": ["Turnkey installation of recessed lights"],
-                    "services": [], "items": [{"price_item_id": ids[key], "quantity": qty}, {"price_item_id": ids["dimmer"], "quantity": 1}],
-                    "direct_priced_items": [], "missing_services": []} for tier, (key, qty) in zip(tiers, picks)]
+        options = [{"tier": tier, "title": "Kitchen lighting %d" % n, "description": "Bright, even light.", "bullets": ["Recessed lights, tier %d" % n],
+                    "services": [], "parts": [{"name": "LED dimmer switch", "quantity": 1, "unit": "ea"}]} for n, tier in enumerate(tiers)]
         return SimpleNamespace(output_text=json.dumps({"ready": True, "message": "Built.", "questions": [], "quote_title": "Kitchen lighting",
-                                                       "introduction": "Hi.", "mike_question": "", "options": options, "pricing_needed": []}))
+                                                       "introduction": "Hi.", "options": options}))
 
 
 m.OpenAI = FakeOpenAI
 os.environ["OPENAI_API_KEY"] = "test-key-not-used"
 owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Recessed lights for the kitchen, three choices.", lighting="1"))
 words = [k for k in SEEN if k.get("text", {}).get("format", {}).get("name") == "powerhouse_quote_plan"][-1]["instructions"]
-check("LIGHTING_PLAN for Kitchen (14 x 12 ft, 9 ft ceiling" in words and '"price_item_id": %d' % ids["mid"] in words and "exactly its quantity" in words,
-      "Caden gets the room, every light's layout, and the rule to use its quantity")
+check("the app lays out this room's lights itself" in words and "Never ask about the" in words and '"price_item_id"' not in words,
+      "Caden is told the app lays out the lights (and is never sent the Pricing Sheet)")
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
-    counts = {line.price_item_id: line.multiplier for option in q.options for line in option.lines if line.price_item_id and line.price_item_id != ids["dimmer"]}
-    expected = {ids[key]: L.layout(lm, kitchen)["count"] for key, lm in (("cheap", 650), ("mid", 1200), ("premium", 2000))}
-    check(counts == expected, "each option's light count is the layout's (%s), not Caden's 10 / 6 / 2" % sorted(expected.values()))
+    plans = m.lighting_plans_for(q)[1]
+    picks = m.lighting_picks(plans, 3)
+    lights = [[line for line in option.lines if line.price_item_id and line.price_item_id in {p["id"] for p in plans}] for option in q.options]
+    check(all(len(l) == 1 for l in lights) and [l[0].price_item_id for l in lights] == [p["id"] for p in picks]
+          and [l[0].multiplier for l in lights] == [p["count"] for p in picks], "each option gets the layout's light and count, cheapest installed first")
     wires = [[line for line in option.lines if line.service_name == m.LIGHTING_WIRE_NAME] for option in q.options]
-    check(all(len(w) == 1 and w[0].is_missing for w in wires) and all(w[0].multiplier == option.lighting["wire_feet"] == L.wire_run(L.layout(option.lighting["lumens"], kitchen), kitchen)["feet"]
-                                                                       for w, option in zip(wires, q.options)),
-          "every option carries the wire for its lights, as many feet as its layout needs (to be priced when 14/2 is not on the Pricing Sheet)")
+    check(all(len(w) == 1 and w[0].is_missing for w in wires) and all(w[0].multiplier == option.lighting["wire_feet"] for w, option in zip(wires, q.options)),
+          "every option carries the wire for its lights, as many feet as its layout needs")
     layouts = [option.lighting for option in q.options]
     check(all(layout and len(layout["positions"]) == layout["count"] for layout in layouts), "every option keeps its layout for the 3D view")
-    check(any("set to" in msg.content and "Caden had" in msg.content for msg in q.messages if msg.role == "assistant"), "Caden's message says the counts were set by the layout")
-    dimmer_qty = [line.multiplier for option in q.options for line in option.lines if line.price_item_id == ids["dimmer"]]
-    check(dimmer_qty == [1, 1, 1], "everything else in the option is left as Caden had it")
+    dimmers = [line for option in q.options for line in option.lines if line.service_name == "LED dimmer switch"]
+    check(len(dimmers) == 3 and all(d.is_missing and d.multiplier == 1 for d in dimmers), "the parts Caden listed wait for the office to pick, as he had them")
 page = owner.get("/quoting/generate/%d" % job_id).get_data(as_text=True)
 check(page.count("data-light-layout=") == 3 and "drag to turn" in page, "each option draws its 3D layout")
-check('class="line-thumb"' in page and "img/logo-wordmark.png" in page, "a material with a Pricing Sheet picture shows it on its line")
 
 # 3b. a RAB light Caden recommends that is not on the Pricing Sheet is laid out from its lumens and listed to price
 SEEN.clear()
-check("We use RAB lighting for almost everything" in words and "RAB SLIM6 6in LED wafer 1200 lm" in words, "Caden is told we use RAB, and how to name a RAB light that is not on the sheet")
 
 
 class RabOpenAI(FakeOpenAI):
     def create(self, **kwargs):
         options = [{"tier": tier, "title": "Kitchen lighting", "description": "Even light.", "bullets": ["Turnkey installation of recessed lights"],
-                    "services": [], "items": [], "direct_priced_items": [], "missing_services": [{"name": "RAB RDLED6 6in downlight 1500 lm", "quantity": 3, "unit": "ea"}]}
+                    "services": [], "parts": [{"name": "RAB RDLED6 6in downlight 1500 lm", "quantity": 3, "unit": "ea"}]}
                    for tier in tiers]
         return SimpleNamespace(output_text=json.dumps({"ready": True, "message": "Built.", "questions": [], "quote_title": "Kitchen lighting",
                                                        "introduction": "Hi.", "mike_question": "", "options": options, "pricing_needed": []}))
@@ -155,11 +152,11 @@ class NoLightOpenAI(FakeOpenAI):
         SEEN.append(kwargs)
         options = []
         for index, tier in enumerate(tiers):
-            items = [{"price_item_id": ids["dimmer"], "quantity": 1}]
+            parts = [{"name": "LED dimmer switch", "quantity": 1, "unit": "ea"}]
             if index == 1:
-                items.append({"price_item_id": NOLUMEN, "quantity": 4})
+                parts.append({"name": "Surface mount LED flush light", "quantity": 4, "unit": "ea"})
             options.append({"tier": tier, "title": "Kitchen lighting %d" % index, "description": "Even light.", "bullets": ["Lights, tier %d" % index],
-                            "services": [], "items": items, "direct_priced_items": [], "missing_services": []})
+                            "services": [], "parts": parts})
         return SimpleNamespace(output_text=json.dumps({"ready": True, "message": "Built.", "questions": [], "quote_title": "Kitchen lighting",
                                                        "introduction": "Hi.", "mike_question": "", "options": options, "pricing_needed": []}))
 
@@ -178,11 +175,11 @@ with app.app_context():
           and cheapest["installed"] == min(p["installed"] for p in m.lighting_plans_for(q)[1] if p["footcandles"] >= p["target"] * 0.95),
           "the tiers get different lights, the one that costs least installed (lights, labor, cable) first: %s" % cheapest["name"])
     check(all(layout["footcandles"] >= layout["target"] * 0.95 for layout in layouts), "each one meets the room's target")
-    middle = [line for line in q.options[1].lines if line.price_item_id not in (ids["dimmer"],) and line.service_name != m.LIGHTING_WIRE_NAME and "connector" not in line.service_name.lower()]
-    check(len(middle) == 1 and middle[0].price_item_id != NOLUMEN and middle[0].multiplier == layouts[1]["count"],
-          "a light with no lumens is swapped for one that can be laid out (not a second set of lights)")
+    middle = [line for line in q.options[1].lines if line.service_name not in ("LED dimmer switch", m.LIGHTING_WIRE_NAME) and "connector" not in line.service_name.lower()]
+    check(len(middle) == 1 and middle[0].price_item_id and middle[0].multiplier == layouts[1]["count"],
+          "a light Caden named that has no lumens is swapped for one that can be laid out (not a second set of lights)")
     check(any("has no lumens" in msg.content for msg in q.messages if msg.role == "assistant"), "and Caden's message says so")
-check("never ask about the number of lights" in [k for k in SEEN if k.get("text", {}).get("format", {}).get("name") == "powerhouse_quote_plan"][-1]["instructions"], "Caden is told to build the options rather than ask about the lights")
+check("Never ask about the" in [k for k in SEEN if k.get("text", {}).get("format", {}).get("name") == "powerhouse_quote_plan"][-1]["instructions"], "Caden is told to build the options rather than ask about the lights")
 m.OpenAI = FakeOpenAI
 owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Back to the Pricing Sheet lights.", lighting="1"))
 
