@@ -6,6 +6,7 @@ import json
 import base64
 import hashlib
 import re
+import unicodedata
 import stat
 import threading
 import math
@@ -6640,6 +6641,12 @@ def canonical_item_name(name):
     return " ".join(re.sub(r"[^a-z0-9]+", " ", str(name or "").casefold()).split())
 
 
+def duplicate_name_key(name):
+    """A name as the duplicate check compares it: like canonical_item_name, but a fraction character keeps its numbers
+    ("1 ¼” PVC 90" reads "1 1 4 pvc 90", never "1 pvc 90", so it is not the same item as "1" PVC 90")."""
+    return canonical_item_name(unicodedata.normalize("NFKC", str(name or "")))
+
+
 def canonical_part_number(value):
     return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
 
@@ -6680,24 +6687,30 @@ def find_near_duplicate_price_items(items, limit=60):
 
 
 def find_duplicate_price_item(name, cooper_part_number="", exclude_id=None, include_inactive=True, supplier_parts=None):
-    name_key = canonical_item_name(name)
+    """The first item (lowest id) with the same name, the same Cooper part number, or one of the same supplier part numbers.
+    Two light queries (names and part numbers only, never whole rows): the Pricing Sheet holds the whole Cooper catalog,
+    and loading every item with its supplier rows one by one made a save take minutes."""
+    name_key = duplicate_name_key(name)
     part_key = canonical_part_number(cooper_part_number)
-    query = PriceItem.query
+    wanted = {(canonical_item_name(supplier), canonical_part_number(number)) for supplier, number in supplier_parts or []
+              if canonical_part_number(number)}
+    found = []
+    rows = db.session.query(PriceItem.id, PriceItem.name, PriceItem.cooper_part_number)
     if not include_inactive:
-        query = query.filter_by(active=True)
-    for candidate in query.order_by(PriceItem.id).all():
-        if exclude_id and candidate.id == exclude_id:
+        rows = rows.filter(PriceItem.active.is_(True))
+    for item_id, item_name, item_part in rows.yield_per(2000):
+        if exclude_id and item_id == exclude_id:
             continue
-        if name_key and canonical_item_name(candidate.name) == name_key:
-            return candidate
-        if part_key and canonical_part_number(candidate.cooper_part_number) == part_key:
-            return candidate
-        for supplier, supplier_part in supplier_parts or []:
-            supplier_key = canonical_item_name(supplier)
-            supplier_part_key = canonical_part_number(supplier_part)
-            if supplier_part_key and any(canonical_item_name(row.supplier) == supplier_key and canonical_part_number(row.part_number) == supplier_part_key for row in candidate.supplier_parts):
-                return candidate
-    return None
+        if (name_key and duplicate_name_key(item_name) == name_key) or (part_key and canonical_part_number(item_part) == part_key):
+            found.append(item_id)
+    if wanted:
+        parts = db.session.query(SupplierPartNumber.price_item_id, SupplierPartNumber.supplier, SupplierPartNumber.part_number).join(
+            PriceItem, PriceItem.id == SupplierPartNumber.price_item_id)
+        if not include_inactive:
+            parts = parts.filter(PriceItem.active.is_(True))
+        found.extend(item_id for item_id, supplier, number in parts.yield_per(2000)
+                     if item_id != exclude_id and (canonical_item_name(supplier), canonical_part_number(number)) in wanted)
+    return db.session.get(PriceItem, min(found)) if found else None
 
 
 def next_job_number():
