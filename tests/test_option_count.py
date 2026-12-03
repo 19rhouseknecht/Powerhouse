@@ -63,9 +63,15 @@ with app.app_context():
     q = db.session.get(m.Quote, quote_id)
     opts = sorted(q.options, key=lambda o: o.position)
     check([o.tier for o in opts] == ["Economy", "Silver", "Gold", "Platinum"], "the quote has exactly 4 options, lowest to highest")
+owner.post("/quotes/%d/option-count" % quote_id, data=dict(CSRF, option_count="2"))
+owner.post(url, data=dict(CSRF, message="Generator hookup and transfer switch; second option adds an SPD and a pad."))
+with app.app_context():
+    q = db.session.get(m.Quote, quote_id)
+    check(q.option_count == 2 and [o.tier for o in sorted(q.options, key=lambda o: o.position)] == ["Economy", "Platinum"],
+          "2 options: Caden builds exactly 2 (Economy and Platinum), never six")
 r = owner.post("/quotes/%d/option-count" % quote_id, data=dict(CSRF, option_count="lots"))
 with app.app_context():
-    check(db.session.get(m.Quote, quote_id).option_count == 4, "a number that isn't one changes nothing")
+    check(db.session.get(m.Quote, quote_id).option_count == 2, "a number that isn't one changes nothing")
 owner.post("/quoting/quick", data=dict(CSRF, description="Add recessed lights", client_name="Lee", option_count="5"))
 with app.app_context():
     lead = m.QuickQuote.query.order_by(m.QuickQuote.id.desc()).first()

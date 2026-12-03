@@ -1235,6 +1235,8 @@ class Quote(db.Model):
     labor_suggest_json = db.Column(db.Text, nullable=False, default="")     # Mike's suggested labor times: {price_item_id: {hours, reason}}
     scope_json = db.Column(db.Text, nullable=False, default="")             # how Caden worked the job out: {site, assumptions, tiers: [{tier, intent, components}]}
     review_json = db.Column(db.Text, nullable=False, default="")            # Caleb's peer review of the draft: {approved, summary, findings, rounds, fixed}
+    tax_rate_snapshot = db.Column(db.Float, nullable=True)                  # the tax % folded into the client's prices, fixed when the quote is confirmed
+    observations_json = db.Column(db.Text, nullable=False, default="")      # the proposal's Observations: {found: [...], plan: [...]}
     lighting_json = db.Column(db.Text, nullable=False, default="")          # the room for a lighting layout (lighting.read_room)
     ai_working_since = db.Column(db.DateTime, nullable=True)                # Caden is building in the background since then
     ai_heartbeat = db.Column(db.DateTime, nullable=True)                    # the last time Caden said he is still working (before each AI step)
@@ -1254,6 +1256,23 @@ class Quote(db.Model):
     @property
     def has_missing_pricing(self):
         return any(option.has_missing_price for option in self.options)
+
+    @property
+    def tax_rate(self):
+        """The tax % in this quote's client prices: fixed when it was confirmed, else today's Setting."""
+        return self.tax_rate_snapshot if self.tax_rate_snapshot is not None else quote_tax_rate()
+
+    @property
+    def observations(self):
+        """{found: [...], plan: [...]} for the proposal's Observations section ({} when none were written)."""
+        try:
+            value = json.loads(self.observations_json or "{}")
+        except ValueError:
+            return {}
+        if not isinstance(value, dict):
+            return {}
+        clean = {k: [str(x).strip() for x in value.get(k) or [] if str(x).strip()] for k in ("found", "plan")}
+        return clean if clean["found"] or clean["plan"] else {}
 
     @property
     def review(self):
@@ -1350,6 +1369,11 @@ class QuoteOption(db.Model):
                 if path not in seen:
                     seen.add(path); found.append((name, path))
         return found[:12]
+
+    @property
+    def client_total(self):
+        """What the client sees for this option: its total with the quote's tax folded in (never said as tax)."""
+        return round((self.total or 0) * (1 + (self.quote.tax_rate or 0) / 100), 2)
 
     @property
     def client_pictures(self):
@@ -1842,7 +1866,7 @@ def require_setup_if_no_users():
 def enforce_role_permissions():
     if not current_user.is_authenticated or request.endpoint in {"static", "logout", "dashboard"}:
         return
-    admin_endpoints = {"settings", "update_routing_settings", "update_quote_model", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "flow_page", "flow_save", "flow_network", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import",
+    admin_endpoints = {"settings", "update_routing_settings", "update_quote_model", "update_quote_tax", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "flow_page", "flow_save", "flow_network", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import",
                        "job_analytics", "cooper_account", "test_cooper_account", "check_cooper_prices", "cancel_cooper_price_sync", "cooper_sync_preview",
                        "apply_cooper_prices", "start_cooper_catalog", "unconfirmed_switch", "update_job_materials_from_cooper",
                        "labor_calculator", "upload_labor_reference", "apply_labor_proposals", "ask_mike", "update_labor_rate", "download_cooper_listener"}
@@ -1851,7 +1875,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
-        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -3853,6 +3877,10 @@ def confirm_quote(quote_id):
                 line.unit_price = line.price_item.price + (line.price_item.labor_hours_per_unit * line.labor_rate_snapshot)
     quote.status = "confirmed"
     quote.confirmed_at = datetime.utcnow()
+    quote.tax_rate_snapshot = quote_tax_rate()               # the client's prices keep this rate even if the Setting changes later
+    if not quote.observations:
+        db.session.commit()                                 # nothing held while the observations are written
+        quote.observations_json = json.dumps(write_observations(quote))
     if quote.job.status not in {"scheduled", "active", "completed"}:
         quote.job.status = "awaiting_decision"
     db.session.commit()
@@ -3898,7 +3926,8 @@ def quote_presentation(quote_id):
     view = request.args.get("view", "with-pricing")
     if view not in {"with-pricing", "without-pricing"}:
         view = "with-pricing"
-    return render_template("quote_presentation.html", quote=quote, show_pricing=view == "with-pricing", view=view)
+    show_obs = request.args.get("obs", "1") != "0"
+    return render_template("quote_presentation.html", quote=quote, show_pricing=view == "with-pricing", view=view, show_obs=show_obs)
 
 
 @app.route("/quotes/<int:quote_id>/manual-edit", methods=["GET", "POST"])
@@ -3931,6 +3960,10 @@ def edit_saved_quote(quote_id):
                 option.bullets_json = json.dumps(bullets)
                 option.manual_total_override = final_price
                 option.manually_edited = True
+            found = [line.strip(" -•") for line in request.form.get("observations_found", "").splitlines() if line.strip(" -•")]
+            plan = [line.strip(" -•") for line in request.form.get("observations_plan", "").splitlines() if line.strip(" -•")]
+            if "observations_found" in request.form:
+                quote.observations_json = json.dumps({"found": found[:12], "plan": plan[:12]})
         except (TypeError, ValueError) as exc:
             db.session.rollback()
             flash(str(exc) or "Enter a valid non-negative final price for every option.", "error")
@@ -5506,6 +5539,20 @@ def settings():
     return render_settings_page()
 
 
+@app.route("/settings/quote-tax", methods=["POST"])
+@login_required
+def update_quote_tax():
+    """Settings -> Quote pricing: the tax % folded into every price a client sees (quotes already confirmed keep theirs)."""
+    check_csrf()
+    rate = _num(request.form.get("quote_tax_rate"))
+    if rate is None or rate > 20:
+        flash("Type a tax rate from 0 to 20 %.", "error")
+    else:
+        set_company_setting("quote_tax_rate", round(rate, 3))
+        flash(f"Client prices on new quotes now include {rate:g}% tax (quotes already confirmed keep theirs).", "success")
+    return redirect(url_for("settings") + "#quote-pricing")
+
+
 @app.route("/settings/ai-model", methods=["POST"])
 @login_required
 def update_quote_model():
@@ -5688,6 +5735,7 @@ def render_settings_page(new_local_cooper_token=None):
         dispatch_address=get_dispatch_address(),
         travel_road_factor=get_numeric_setting("travel_road_factor", 1.25),
         travel_average_speed=get_numeric_setting("travel_average_speed", 45),
+        quote_tax=quote_tax_rate(),
         quote_model=quote_model_choice(), quote_model_used=json.loads((db.session.get(CompanySetting, "quote_model_used") or CompanySetting(value="{}")).value or "{}"),
         fallback_model=os.environ.get("OPENAI_MODEL", "gpt-5-mini"), ai_connected=bool(OpenAI is not None and os.environ.get("OPENAI_API_KEY")),
         account_models=account_models() if request.args.get("models") or request.args.get("ai") else [],
@@ -6933,6 +6981,14 @@ def get_dispatch_address():
     return (setting.value.strip() if setting and setting.value.strip() else DEFAULT_DISPATCH_ADDRESS)
 
 
+DEFAULT_QUOTE_TAX = 6.0          # Pennsylvania's sales tax, folded into every price a client sees on a quote
+
+
+def quote_tax_rate():
+    """The tax % folded into client prices on quotes (Settings -> Quote pricing), 0 to 20."""
+    return max(0.0, min(20.0, get_numeric_setting("quote_tax_rate", DEFAULT_QUOTE_TAX)))
+
+
 def get_numeric_setting(key, default):
     setting = db.session.get(CompanySetting, key)
     try:
@@ -7697,6 +7753,65 @@ CADEN'S SCOPE: {json.dumps(scope) if scope else 'none'}"""
         return None
     review["findings"] = [f for f in review["findings"] if isinstance(f, dict) and str(f.get("problem") or "").strip()][:30]
     return review
+
+
+OBSERVATIONS_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["found", "plan"], "properties": {
+    "found": {"type": "array", "items": {"type": "string"}}, "plan": {"type": "array", "items": {"type": "string"}}}}
+
+
+def observation_facts(quote):
+    """What the Observations are written from: the request, the site visit, Caden's notes about the site, the options."""
+    job = quote.job
+    inspection = OnsiteInspection.query.filter_by(job_id=job.id).order_by(OnsiteInspection.updated_at.desc()).first()
+    checked = [f"{area}: {item}" for area, items in (inspection.findings.items() if inspection else []) if isinstance(items, list) for item in items]
+    scope = quote.scope or {}
+    return {"request": job.description or job.title, "home_age": inspection.home_age if inspection else "",
+            "technician_observations": inspection.observations if inspection else "", "client_priorities": inspection.client_priorities if inspection else "",
+            "checked_on_site": checked[:40], "site": scope.get("site", ""), "assumptions": scope.get("assumptions", [])[:8],
+            "options": [{"tier": o.tier, "title": o.title, "description": o.description, "bullets": o.bullets[:8]} for o in sorted(quote.options, key=lambda o: o.position)]}
+
+
+def observations_by_rules(quote):
+    """Observations without the AI: what was seen on site (or asked for), and what the options do."""
+    facts = observation_facts(quote)
+    found = [line.strip(" -•") for line in (facts["technician_observations"] or "").splitlines() if line.strip(" -•")][:6]
+    found += [item.split(": ", 1)[-1] for item in facts["checked_on_site"]][: max(0, 8 - len(found))]
+    if not found and facts["request"]:
+        found = [f"You asked us about: {facts['request'][:200]}"]
+    options = facts["options"]
+    plan = [o["description"] or o["title"] for o in options[:1]]
+    if len(options) > 1:
+        plan.append(f"We've laid out {len(options)} options below, from {options[0]['title']} to {options[-1]['title']}, so you can choose what fits best")
+    return {"found": [plain_terms(x) for x in found], "plan": [plain_terms(x) for x in plan if x]}
+
+
+def write_observations(quote):
+    """The proposal's Observations, {found, plan}: written by the AI from the facts (never inventing a condition nobody saw),
+    else by the rules. Never raises."""
+    facts = observation_facts(quote)
+    if OpenAI is not None and os.environ.get("OPENAI_API_KEY"):
+        instructions = """You write the "Observations" at the top of an electrical proposal for a homeowner: what we found and what we
+are going to do. found: 2 to 6 short bullet sentences about what was seen or asked for at this home (only what the facts say was
+checked, observed or asked; never invent a defect, code violation or condition). plan: 2 to 5 short bullet sentences about what we
+recommend and will do, in plain words, matching the options. Friendly and professional, no jargon or acronyms, no prices, no
+taxes, no part numbers, no sales pressure. Each bullet one sentence, no period at the end."""
+        try:
+            response = ask_quote_model(OpenAI(max_retries=0), instructions=instructions, input=json.dumps(facts), timeout=45,
+                                       text={"format": {"type": "json_schema", "name": "powerhouse_observations", "schema": OBSERVATIONS_SCHEMA, "strict": True}})
+            found = _json_or_none(response) or {}
+            if isinstance(found.get("found"), list) and isinstance(found.get("plan"), list) and (found["found"] or found["plan"]):
+                return {k: [plain_terms(str(x)).strip(" .") for x in found[k] if str(x).strip()][:8] for k in ("found", "plan")}
+        except Exception:  # noqa: BLE001
+            app.logger.exception("Writing the observations failed; using the rules")
+    return observations_by_rules(quote)
+
+
+@app.route("/quotes/<int:quote_id>/observations/draft", methods=["POST"])
+@login_required
+def draft_quote_observations(quote_id):
+    """Manual edit -> Write them for me: fresh Observations for the page's boxes (nothing is saved until Save)."""
+    check_csrf()
+    return jsonify(write_observations(db.get_or_404(Quote, quote_id)))
 
 
 def build_ai_quote_response(job, quote):
@@ -11316,6 +11431,7 @@ with app.app_context():
         ("job", "jobber_request_id", "VARCHAR(80) NOT NULL DEFAULT ''"), ("job", "jobber_raw", "TEXT NOT NULL DEFAULT ''"),
         ("job", "jobber_synced_at", "DATETIME"),
         ("quote", "pricing_needed_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "labor_suggest_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "scope_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "review_json", "TEXT NOT NULL DEFAULT ''"),
+        ("quote", "tax_rate_snapshot", "FLOAT"), ("quote", "observations_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_item", "picture_asked_at", "DATETIME"),
         ("price_item", "lumens", "FLOAT"), ("price_item", "lumens_source", "VARCHAR(20) NOT NULL DEFAULT ''"),
         ("price_item", "specs_json", "TEXT NOT NULL DEFAULT ''"), ("price_item", "product_url", "VARCHAR(400) NOT NULL DEFAULT ''"),
