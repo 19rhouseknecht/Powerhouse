@@ -76,7 +76,8 @@ with app.app_context():
 page = owner.get(url).get_data(as_text=True)
 check("24 × $3.00 / ea" in page and "140 × $0.62 / ft" in page, "each line shows its math: quantity × unit price")
 labor = page.split('id="labor-check"')[1].split("</section>")[0] if 'id="labor-check"' in page else ""
-check("14/2 NM-B Romex wire" in labor and "LED A19 bulb" in labor and "Halo 6in" not in labor, "No labor time yet lists the items with 0 hr (not the ones that have a time)")
+check("14/2 NM-B Romex wire" in labor and "LED A19 bulb" in labor and "Halo 6in" not in labor and "Accept" not in labor,
+      "without the AI, Labor times names the parts with 0 hr (not the ones that have a time); there is nothing to Accept")
 with app.app_context():
     runs = m.PriceSyncRun.query.filter_by(mode="pictures").all()
     check(len(runs) == 1 and sorted(runs[0].item_ids) == sorted([ids["romex"], ids["bulb"]]) and runs[0].status == "queued",
@@ -107,17 +108,19 @@ check(r.status_code == 200 and r.json["suggestions"][str(ids["romex"])]["hours"]
       "Mike suggests a time for each item with none")
 owner.post("/quotes/%d/labor-suggestions" % quote_id, data=CSRF, headers={"Accept": "application/json"})
 check(len(calls) == 2 and calls[1] == [ids["bulb"]], "asked once per item: only the one he had no answer for is asked again")
-page = owner.get(url).get_data(as_text=True)
-check('value="0.02"' in page and "NM cable 2 hr per 100 ft" in page and ">Accept<" in page, "his time and why are filled in, ready to Accept")
-r = owner.post("/quotes/%d/labor-time" % quote_id, data=dict(CSRF, price_item_id=ids["romex"], hours="0.025"))
 with app.app_context():
     item = db.session.get(m.PriceItem, ids["romex"])
     line = next(l for o in db.session.get(m.Quote, quote_id).options for l in o.lines if l.price_item_id == ids["romex"])
-    check(r.status_code == 302 and item.labor_hours_per_unit == 0.025, "an edited time is saved on the Pricing Sheet item, so the next quote has it")
-    check(line.labor_hours_per_unit == 0.025 and abs(line.labor_total - 140 * 0.025 * 90) < 1e-6 and abs(line.unit_price - (0.62 + 0.025 * 90)) < 1e-9,
-          "and this quote's line is charged for it")
+    check(line.labor_hours_per_unit == 0.02 and abs(line.labor_total - 140 * 0.02 * 90) < 1e-6 and abs(line.unit_price - (0.62 + 0.02 * 90)) < 1e-9,
+          "his time goes straight onto the quote's line, no Accept, and the line is charged for it")
+    check(item.labor_hours_per_unit == 0.02, "and it is saved on the Pricing Sheet item, so the next quote is never asked again")
+    check(ids["romex"] not in [row["item"].id for row in m.zero_labor_items(db.session.get(m.Quote, quote_id))], "and the part no longer waits for a time")
 page = owner.get(url).get_data(as_text=True)
-check("14/2 NM-B Romex wire" not in page.split('id="labor-check"')[1].split("</section>")[0], "it leaves the No labor time yet list")
+check('value="0.02"' in page and "Mike's time: Labor sheet: NM cable 2 hr per 100 ft" in page and ">Accept<" not in page,
+      "the line lists his time and why, right in the option's line items")
+r = owner.post("/quotes/%d/labor-time" % quote_id, data=dict(CSRF, price_item_id=ids["romex"], hours="0.025"))
+with app.app_context():
+    check(r.status_code == 302 and db.session.get(m.PriceItem, ids["romex"]).labor_hours_per_unit == 0.025, "a time saved for the Pricing Sheet item still saves there")
 r = owner.post("/quotes/%d/labor-time" % quote_id, data=dict(CSRF, price_item_id=ids["bulb"], hours="-1"))
 with app.app_context():
     check(db.session.get(m.PriceItem, ids["bulb"]).labor_hours_per_unit == 0, "a time below 0 is refused")
@@ -153,10 +156,11 @@ with sync_playwright() as pw:
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(base + "/login"); page.fill("input[name=username]", "owner"); page.fill("input[name=password]", "a-long-password-1"); page.click("form button")
     page.goto(base + url)
-    row = page.locator('[data-labor-row="%d"]' % ids["bulb"])
-    page.wait_for_function("document.querySelector('[data-labor-row=\"%d\"] [data-labor-hours]').value !== ''" % ids["bulb"], timeout=8000)
-    check(row.locator("[data-labor-hours]").input_value() == "0.3" and "Like the other bulbs" in row.inner_text() and row.locator("[data-labor-go]").inner_text() == "Accept",
-          "Mike's time fills in on the page, with why, and the button says Accept")
+    page.wait_for_function("Array.prototype.some.call(document.querySelectorAll('[data-line-mike]'), function (el) { return el.textContent.indexOf('Like the other bulbs') >= 0; })", timeout=8000)
+    note = page.locator("[data-line-mike]", has_text="Like the other bulbs").first
+    labor_input = page.locator("[data-line-labor=\"%s\"]" % note.get_attribute("data-line-mike"))
+    check(labor_input.input_value() == "0.3" and page.locator("[data-labor-go]").count() == 0 and "Mike filled in the labor time" in page.locator("[data-labor-said]").inner_text(),
+          "Mike's time fills in on the line by itself, with why: no Accept button")
     with app.app_context():
         run = m.PriceSyncRun.query.filter_by(mode="pictures", status="queued").first()
         check(run is not None and ids["romex"] in run.item_ids, "the page asked for the wire's picture")
@@ -168,11 +172,9 @@ with sync_playwright() as pw:
     except Exception:  # noqa: BLE001
         pass
     check(page.locator('[data-pic-for="%d"]' % ids["romex"]).count() == 0 and page.evaluate("window.notReloaded === true"), "the picture arrives in place, no reload")
-    row.locator("[data-labor-go]").click()
-    page.wait_for_load_state()
-    page.locator("#labor-check, .draft-option-list").first.wait_for(timeout=8000)
     with app.app_context():
-        check(db.session.get(m.PriceItem, ids["bulb"]).labor_hours_per_unit == 0.3, "Accept saves Mike's time on the Pricing Sheet")
+        bulb_line = next(l for o in db.session.get(m.Quote, quote_id).options for l in o.lines if l.price_item_id == ids["bulb"])
+        check(bulb_line.labor_hours_per_unit == 0.3 and db.session.get(m.PriceItem, ids["bulb"]).labor_hours_per_unit == 0.3, "it is saved on the quote's line and on the Pricing Sheet item")
     check(not errors, "no script errors" + ("" if not errors else ": " + "; ".join(errors)))
     browser.close()
 done()

@@ -67,3 +67,10 @@ items (`sheet_matches`, `find_pricing_items`). No parts-list step, no Caleb revi
 unused). Lighting: the app lays out the lights (`apply_lighting_plan`, `lighting_wiring`, wire and connectors). A build reports its
 stage for the live view (`caden_stage`, `Quote.ai_stage`, `caden_status`), beats (`caden_beat`), and only the newest build writes
 (`Quote.ai_run`, `check_caden_run`). Test fakes answer by `text.format.name` and read `REQUIRED_TIERS_IN_ORDER` from the prompt.
+
+## The quote page (1.55.0, the user's rules of Dec 3, 2026)
+A draft's options are always in edit mode (no "Edit this option manually"; `edit_quote_option`, Save this option comes back to
+`#option-<id>`). Every option lists `WARRANTY_LINE` ("Lifetime craftsmanship warranty") for the client; it is never a cost or a
+stored line. The presentation shows NO pictures of materials. Labor: no Accept; Mike's time goes straight onto the quote's lines
+(`apply_labor_suggestions`, shown in place from `suggest_quote_labor`'s `filled`, `QuoteOptionService.mike_labor`) and onto the
+Pricing Sheet item while it has none, so that part is never asked about again.
