@@ -1240,6 +1240,7 @@ class Quote(db.Model):
     lighting_json = db.Column(db.Text, nullable=False, default="")          # the room for a lighting layout (lighting.read_room)
     ai_working_since = db.Column(db.DateTime, nullable=True)                # Caden is building in the background since then
     ai_heartbeat = db.Column(db.DateTime, nullable=True)                    # the last time Caden said he is still working (before each AI step)
+    ai_run = db.Column(db.String(20), nullable=False, default="")           # the build allowed to write its options; a newer build or a change retires it
 
     @property
     def lighting_room(self):
@@ -2924,6 +2925,7 @@ def caden_busy(quote):
     last = max(quote.ai_working_since, quote.ai_heartbeat or quote.ai_working_since)
     now = datetime.utcnow()
     if now - last > timedelta(minutes=CADEN_QUIET_MINUTES) or now - quote.ai_working_since > timedelta(minutes=CADEN_STALE_MINUTES):
+        retire_caden_run(quote)                  # if it is still running somewhere, it will not write over a newer build
         quote.ai_working_since = None
         quote.messages.append(QuoteMessage(role="assistant", content="I stopped before finishing (the web app restarted while I was working), so nothing "
                                            "changed. Send your message again; your conversation and draft are saved."))
@@ -2932,23 +2934,58 @@ def caden_busy(quote):
     return True
 
 
+def retire_caden_run(quote):
+    """The build that is running (if any) may no longer write anything to this quote. Never commits."""
+    quote.ai_run = secrets.token_hex(8)
+    quote.ai_working_since = None
+    quote.ai_heartbeat = None
+
+
+def caden_run_current(quote_id, run):
+    """Is this build still the one allowed to write (no newer build, no option-count change, no Stop waiting)?"""
+    row = db.session.query(Quote.ai_run).filter(Quote.id == quote_id).first()
+    return bool(row and run and row[0] == run)
+
+
 def start_caden(quote, work):
-    """Run work(job, quote) in the background for this quote (or right away when QUOTE_SYNC is set, as in tests)."""
+    """Run work(job, quote) in the background for this quote (or right away when QUOTE_SYNC is set, as in tests). The build
+    gets its own token: if anything retires it before it finishes, its answer is thrown away instead of written."""
     quote.ai_working_since = datetime.utcnow()
     quote.ai_heartbeat = quote.ai_working_since
+    quote.ai_run = secrets.token_hex(8)
+    run = quote.ai_run
     db.session.commit()
     if app.config.get("QUOTE_SYNC"):
-        _caden_worker(quote.id, work)
+        _caden_worker(quote.id, work, run)
         return
-    threading.Thread(target=_caden_worker, args=(quote.id, work), daemon=True).start()
+    threading.Thread(target=_caden_worker, args=(quote.id, work, run), daemon=True).start()
 
 
-def _caden_worker(quote_id, work):
+def check_caden_run(quote):
+    """Raise CadenRetired when this build was retired while it worked; else make sure the quote is read fresh (its option
+    count included) before anything is written."""
+    run = getattr(CADEN_BEAT, "run", "")
+    if run and not caden_run_current(quote.id, run):
+        raise CadenRetired()
+    db.session.refresh(quote)
+    if run and quote.ai_run != run:
+        raise CadenRetired()
+
+
+class CadenRetired(Exception):
+    """This build was retired while it worked (a newer build, a new option count, Stop waiting): nothing is written."""
+
+
+def _caden_worker(quote_id, work, run=""):
     CADEN_BEAT.quote_id = quote_id
+    CADEN_BEAT.run = run
     with app.app_context():
         try:
             quote = db.session.get(Quote, quote_id)
             work(quote.job, quote)
+        except CadenRetired:
+            db.session.rollback()
+            app.logger.warning("A retired quote build finished; its answer was not written (quote %s)", quote_id)
         except Exception as exc:  # noqa: BLE001 — Caden never takes the web worker down
             app.logger.exception("Caden's background work failed")
             db.session.rollback()
@@ -2957,12 +2994,13 @@ def _caden_worker(quote_id, work):
                                                f"{describe_ai_error(exc)} Send your message again."))
         finally:
             quote = db.session.get(Quote, quote_id)
-            if quote is not None:
+            if quote is not None and (not run or quote.ai_run == run):     # a retired build never clears a newer build's wait
                 quote.ai_working_since = None
                 quote.ai_heartbeat = None
                 db.session.commit()
             db.session.remove()
             CADEN_BEAT.quote_id = None
+            CADEN_BEAT.run = ""
 
 
 def answer_quote_message(job, quote):
@@ -2973,6 +3011,7 @@ def answer_quote_message(job, quote):
     else:
         try:
             result = build_ai_quote_response(job, quote)
+            check_caden_run(quote)
             assistant_message = result.get("message", "I reviewed the request.").strip()
             questions = [q.strip() for q in result.get("questions", []) if q.strip()]
             if not result.get("ready"):
@@ -2994,6 +3033,8 @@ def answer_quote_message(job, quote):
                 quote.title = plain_terms(result.get("quote_title", "")) or f"{job.title} — Service Options"
                 quote.introduction = plain_terms(result.get("introduction", ""))
             db.session.commit()
+        except CadenRetired:
+            raise
         except Exception as exc:
             app.logger.exception("Quote assistant failed")
             quote.messages.append(QuoteMessage(role="assistant", content=f"I couldn’t reach the AI service just now, so nothing changed. {describe_ai_error(exc)} Send your message again in a moment; your conversation and draft are saved."))
@@ -3071,8 +3112,7 @@ def caden_stop(quote_id):
     check_csrf()
     quote = db.get_or_404(Quote, quote_id)
     if quote.ai_working_since:
-        quote.ai_working_since = None
-        quote.ai_heartbeat = None
+        retire_caden_run(quote)
         quote.messages.append(QuoteMessage(role="assistant", content="You stopped waiting for this build. Send your message again when you're ready; "
                                            "your conversation and draft are saved."))
         db.session.commit()
@@ -3102,6 +3142,8 @@ def set_quote_option_count(quote_id):
         flash(f"Type how many options you want, from {MIN_OPTIONS} to {MAX_OPTIONS}.", "error")
         return redirect(url_for("quote_assistant", job_id=quote.job_id))
     if quote.option_count != option_count:
+        if quote.ai_working_since:
+            retire_caden_run(quote)              # the build in progress was for the old number: it will not write its options
         quote.option_count = option_count
         quote.options.clear()
         quote.ai_snapshot_json = ""
@@ -3814,6 +3856,7 @@ def rework_quote(quote_id):
     def rework(job, quote):
         try:
             result = build_ai_quote_response(job, quote)
+            check_caden_run(quote)
             quote.messages.append(QuoteMessage(role="assistant", content=result.get("message", f"I reworked all {quote.option_count} options using the repaired pricing context.")))
             if result.get("ready"):
                 notes, line_suggestions = apply_ai_quote_options(quote, result.get("options", []))
@@ -3829,6 +3872,8 @@ def rework_quote(quote_id):
                 if questions:
                     quote.messages.append(QuoteMessage(role="assistant", content="I need one answer before reworking the quote: " + questions[0]))
             db.session.commit()
+        except CadenRetired:
+            raise
         except Exception as exc:  # noqa: BLE001
             app.logger.exception("Quote rework failed")
             db.session.rollback()
@@ -11435,7 +11480,7 @@ with app.app_context():
         ("price_item", "picture_asked_at", "DATETIME"),
         ("price_item", "lumens", "FLOAT"), ("price_item", "lumens_source", "VARCHAR(20) NOT NULL DEFAULT ''"),
         ("price_item", "specs_json", "TEXT NOT NULL DEFAULT ''"), ("price_item", "product_url", "VARCHAR(400) NOT NULL DEFAULT ''"),
-        ("price_item", "specs_at", "DATETIME"), ("quote", "lighting_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "ai_working_since", "DATETIME"), ("quote", "ai_heartbeat", "DATETIME"), ("quote_option", "lighting_json", "TEXT NOT NULL DEFAULT ''"),
+        ("price_item", "specs_at", "DATETIME"), ("quote", "lighting_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "ai_working_since", "DATETIME"), ("quote", "ai_heartbeat", "DATETIME"), ("quote", "ai_run", "VARCHAR(20) NOT NULL DEFAULT ''"), ("quote_option", "lighting_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_item", "image_path", "VARCHAR(255) NOT NULL DEFAULT ''"), ("price_item", "image_source", "VARCHAR(20) NOT NULL DEFAULT ''"),
         ("price_sync_run", "item_ids_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_sync_run", "mode", "VARCHAR(20) NOT NULL DEFAULT ''"),
@@ -11580,7 +11625,13 @@ with app.app_context():
         ).replace(
             "A six-option quote uses Basic, Bronze, Silver, Gold, Diamond, Platinum. A three-option quote uses Basic, Gold, Platinum.",
             "A six-option quote uses Economy, Basic, Bronze, Silver, Gold, Platinum. A three-option quote uses Economy, Gold, Platinum."
-        ).replace("still build all six options", "still build every selected option")
+        ).replace("still build all six options", "still build every selected option").replace(
+            "Create exactly the selected three or six tiers in the order supplied by the application.",
+            "Create exactly the number of options the office selected (1 to 10), one for each tier supplied by the application, in that order."
+        ).replace(
+            "Create exactly the number of options selected in the quote—either three or six—and use only the tier names supplied by the application.",
+            "Create exactly the number of options selected in the quote (the office picks 1 to 10) and use only the tier names supplied by the application."
+        )
     # Preserve every legacy Cooper number while exposing the new multi-supplier model.
     for item in PriceItem.query.filter(PriceItem.cooper_part_number != "").all():
         legacy_number = (item.cooper_part_number or "").strip()
