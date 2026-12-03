@@ -61,12 +61,12 @@ def set_times(started, beat):
         db.session.commit()
 
 
-set_times(8, 1)
-check(owner.get("/quotes/%d/caden-status" % quote_id).json["working"], "an 8-minute build that reported in a minute ago is still working")
-set_times(6, 5)
-check(not owner.get("/quotes/%d/caden-status" % quote_id).json["working"], "a build silent for 5 minutes (the web app restarted under it) is ended")
+set_times(10, 1)
+check(owner.get("/quotes/%d/caden-status" % quote_id).json["working"], "a 10-minute build that reported in a minute ago is still working")
+set_times(8, 7)
+check(not owner.get("/quotes/%d/caden-status" % quote_id).json["working"], "a build silent for 7 minutes (the web app restarted under it) is ended")
 with app.app_context():
-    check("stopped before finishing" in db.session.get(m.Quote, quote_id).messages[-1].content, "and the chat says to send the message again")
+    check("may have stopped" in db.session.get(m.Quote, quote_id).messages[-1].content, "and the chat says to send the message again")
 set_times(2, None)
 check(owner.get("/quotes/%d/caden-status" % quote_id).json["working"], "a build that just started is working")
 page = owner.get(url).get_data(as_text=True)
@@ -75,4 +75,29 @@ owner.post("/quotes/%d/caden-stop" % quote_id, data=CSRF)
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
     check(q.ai_working_since is None and "stopped waiting" in q.messages[-1].content, "Stop waiting ends the wait at once")
+# a build that only looked stalled (a long search) still delivers its options when it finishes
+SLOW = []
+real = FakeOpenAI.create
+def slow(self, **kw):
+    if kw.get("text", {}).get("format", {}).get("name") == "powerhouse_quote_plan" and not SLOW:
+        SLOW.append(1)
+        con = sqlite3.connect(DB_FILE)
+        con.execute("UPDATE quote SET ai_heartbeat = ?, ai_working_since = ? WHERE id = ?",
+                    ((datetime.utcnow() - timedelta(minutes=9)).isoformat(" "), (datetime.utcnow() - timedelta(minutes=9)).isoformat(" "), quote_id))
+        con.commit(); con.close()
+        with app.app_context():                      # another page decides he stopped (its own session)
+            other = db.session.get(m.Quote, quote_id); db.session.refresh(other)
+            SLOW.append(m.caden_busy(other))
+    return real(self, **kw)
+FakeOpenAI.create = slow
+with app.app_context():
+    for o in list(db.session.get(m.Quote, quote_id).options):
+        db.session.delete(o)
+    db.session.commit()
+m.CADEN_BEAT_EVERY = 0
+owner.post(url, data=dict(CSRF, message="Again please."))
+FakeOpenAI.create = real
+with app.app_context():
+    q = db.session.get(m.Quote, quote_id)
+    check(SLOW[-1] is False and len(q.options) == 3, "a build the page gave up on, but still working, still writes its options when it finishes")
 done()

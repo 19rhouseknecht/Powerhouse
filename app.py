@@ -2901,7 +2901,8 @@ def send_quote_message(job, quote, message):
 CADEN_STALE_MINUTES = 20
 
 
-CADEN_QUIET_MINUTES = 4          # Caden reports in before every AI step (each at most 2 minutes): this long silent, he has stopped
+CADEN_QUIET_MINUTES = 6          # Caden reports in before every AI step (each at most 2 minutes) and during long searches: this long silent, he has stopped
+CADEN_BEAT_EVERY = 15            # seconds: a beat is written at most this often
 CADEN_BEAT = threading.local()
 
 
@@ -2910,6 +2911,10 @@ def caden_beat():
     quote_id = getattr(CADEN_BEAT, "quote_id", None)
     if not quote_id:
         return
+    now = time.monotonic()
+    if now - getattr(CADEN_BEAT, "last", 0.0) < CADEN_BEAT_EVERY:
+        return
+    CADEN_BEAT.last = now
     try:
         with db.engine.begin() as conn:
             conn.execute(text("UPDATE quote SET ai_heartbeat = :t WHERE id = :i AND ai_working_since IS NOT NULL"), {"t": datetime.utcnow(), "i": quote_id})
@@ -2925,10 +2930,10 @@ def caden_busy(quote):
     last = max(quote.ai_working_since, quote.ai_heartbeat or quote.ai_working_since)
     now = datetime.utcnow()
     if now - last > timedelta(minutes=CADEN_QUIET_MINUTES) or now - quote.ai_working_since > timedelta(minutes=CADEN_STALE_MINUTES):
-        retire_caden_run(quote)                  # if it is still running somewhere, it will not write over a newer build
         quote.ai_working_since = None
-        quote.messages.append(QuoteMessage(role="assistant", content="I stopped before finishing (the web app restarted while I was working), so nothing "
-                                           "changed. Send your message again; your conversation and draft are saved."))
+        quote.messages.append(QuoteMessage(role="assistant", content=f"I haven't checked in for {CADEN_QUIET_MINUTES} minutes, so I may have stopped "
+                                           "(for example if the web app restarted). If your options don't show up in the next few minutes, send your "
+                                           "message again; your conversation and draft are saved."))
         db.session.commit()
         return False
     return True
@@ -8318,6 +8323,7 @@ def apply_ai_quote_options(quote, option_data):
             suggestions.setdefault(normalize_item_name(name), dict(suggestion, name=name, unit=unit))
 
     for position, data in enumerate(option_data):
+        caden_beat()
         professional_bullets = [line for line in (professionalize_scope_bullet(bullet) for bullet in data.get("bullets", [])) if line]
         option = QuoteOption(tier=data["tier"], title=plain_terms(data.get("title") or f"{data['tier']} option"),
                              description=plain_terms(data.get("description") or ""), bullets_json=json.dumps(professional_bullets), position=position)
@@ -8748,6 +8754,7 @@ def _sizes(tokens):
 
 def sheet_matches(name, limit=3):
     """Pricing Sheet items (active, Unconfirmed included) that could be this item: [(score, item)], best first."""
+    caden_beat()                     # a long search during a build still counts as working
     tokens = _match_tokens(name)
     words = [t for t in tokens if t not in MATCH_WORD_FILLER and len(t) > 1]
     if not words:
