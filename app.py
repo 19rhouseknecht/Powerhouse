@@ -848,7 +848,11 @@ class Job(db.Model):
     jobber_request_id = db.Column(db.String(80), nullable=False, default="", index=True)
     jobber_raw = db.Column(db.Text, nullable=False, default="")             # {"job":…, "quote":…, "request":…} as pulled
     jobber_synced_at = db.Column(db.DateTime, nullable=True)
-    assigned_user = db.relationship("User", backref="assigned_jobs")
+    archived_at = db.Column(db.DateTime, nullable=True, index=True)           # set = on the Archived tab, out of every open list
+    archive_reason = db.Column(db.String(400), nullable=False, default="")
+    archived_by_user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    assigned_user = db.relationship("User", backref="assigned_jobs", foreign_keys=[assigned_user_id])
+    archived_by = db.relationship("User", foreign_keys=[archived_by_user_id])
     quotes = db.relationship("Quote", backref="job", cascade="all, delete-orphan", order_by="Quote.created_at.desc()")
     inspections = db.relationship("OnsiteInspection", backref="job", cascade="all, delete-orphan", order_by="OnsiteInspection.updated_at.desc()")
     material_order = db.relationship("JobMaterialOrder", back_populates="job", uselist=False, cascade="all, delete-orphan")
@@ -859,7 +863,9 @@ class Job(db.Model):
 
     @property
     def bucket(self):
-        """completed · active (quote approved) · quoted (a confirmed quote, no decision yet) · in_works (before a quote)."""
+        """archived · completed · active (quote approved) · quoted (a confirmed quote, no decision yet) · in_works (before a quote)."""
+        if self.archived_at:
+            return "archived"
         if self.status in {"completed", "declined"}:
             return "completed"
         if self.status in {"approved", "scheduled", "active"}:
@@ -1891,7 +1897,7 @@ def enforce_role_permissions():
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
         "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
-        "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
+        "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
         "finance_dashboard":"view_finance", "expenses":"view_expenses", "create_expense":"view_expenses", "expense_receipt":"view_expenses",
         "onsite_checklist":"view_sales", "onsite_checklist_job":"view_sales", "save_onsite_checklist":"view_sales", "refresh_inspection_tip":"view_sales", "inspection_photo":"view_sales", "delete_inspection_photo":"view_sales", "sales_reviews":"view_sales",
@@ -2805,7 +2811,7 @@ def delete_service(service_id):
 @login_required
 def generate_quote():
     search = request.args.get("q", "").strip()
-    query = Job.query.join(Client).filter(~Job.status.in_(["completed", "declined"])).options(db.selectinload(Job.quotes), db.selectinload(Job.material_order))
+    query = Job.query.join(Client).filter(~Job.status.in_(["completed", "declined"]), Job.archived_at.is_(None)).options(db.selectinload(Job.quotes), db.selectinload(Job.material_order))
     if search:
         like = f"%{search}%"
         terms = [Job.title.ilike(like), Job.description.ilike(like), Client.first_name.ilike(like), Client.last_name.ilike(like),
@@ -4106,7 +4112,7 @@ def beautify_quote_lines(quote_id):
 @app.route("/sales/onsite-checklist")
 @login_required
 def onsite_checklist():
-    jobs = [job for job in Job.query.filter(~Job.status.in_(["completed", "declined"])).options(db.selectinload(Job.quotes), db.selectinload(Job.material_order)).order_by(Job.updated_at.desc()).all()
+    jobs = [job for job in Job.query.filter(~Job.status.in_(["completed", "declined"]), Job.archived_at.is_(None)).options(db.selectinload(Job.quotes), db.selectinload(Job.material_order)).order_by(Job.updated_at.desc()).all()
             if job.bucket == "in_works"]
     return render_template("onsite_checklist_select.html", jobs=jobs)
 
@@ -4276,17 +4282,63 @@ def delete_client(client_id):
 @login_required
 def jobs():
     tab = request.args.get("tab", "active")
-    if tab not in {"in_works", "quoted", "active", "completed", "all"}:
+    if tab not in {"in_works", "quoted", "active", "completed", "archived", "all"}:
         tab = "active"
     search = request.args.get("q", "").strip()
     query = Job.query.join(Client).options(db.selectinload(Job.quotes), db.selectinload(Job.material_order))
     if search:
         query = query.filter(db.or_(Job.title.ilike(f"%{search}%"), Job.description.ilike(f"%{search}%"), Client.first_name.ilike(f"%{search}%"), Client.last_name.ilike(f"%{search}%"), Job.address_line1.ilike(f"%{search}%")))
     all_jobs = query.order_by(Job.updated_at.desc()).all()
-    shown_jobs = all_jobs if tab == "all" else [job for job in all_jobs if job.bucket == tab]
-    counts = {key: sum(job.bucket == key for job in all_jobs) for key in ("in_works", "quoted", "active", "completed")}
-    counts["all"] = len(all_jobs)
+    shown_jobs = [job for job in all_jobs if job.bucket != "archived"] if tab == "all" else [job for job in all_jobs if job.bucket == tab]
+    counts = {key: sum(job.bucket == key for job in all_jobs) for key in ("in_works", "quoted", "active", "completed", "archived")}
+    counts["all"] = len(all_jobs) - counts["archived"]
     return render_template("jobs.html", jobs=shown_jobs, tab=tab, counts=counts, search=search)
+
+
+JOB_ARCHIVE_REASONS = ["Customer didn't want it", "Went with another contractor", "Price was too high", "Couldn't reach the customer",
+                       "Duplicate job", "Other"]
+
+
+@app.route("/jobs/<int:job_id>/archive", methods=["POST"])
+@login_required
+def archive_job(job_id):
+    """Archive a job with a reason: it moves to the Archived tab and out of every open list. Nothing about it is deleted."""
+    check_csrf()
+    job = db.get_or_404(Job, job_id)
+    reason = request.form.get("reason", "").strip()
+    details = request.form.get("details", "").strip()
+    if reason not in JOB_ARCHIVE_REASONS:
+        reason = ""
+    if reason == "Other" and details:
+        reason = ""
+    said = " — ".join(part for part in (reason, details) if part)[:400]
+    if not said:
+        flash("Pick or type why this job is being archived.", "error")
+        return redirect(url_for("job_detail", job_id=job.id) + "#archive")
+    job.archived_at = datetime.utcnow()
+    job.archive_reason = said
+    job.archived_by_user_id = current_user.id
+    db.session.commit()
+    flash(f'Archived "{job.title}": {said}. It is on the Archived tab.', "success")
+    return redirect(url_for("jobs", tab="archived"))
+
+
+@app.route("/jobs/<int:job_id>/unarchive", methods=["POST"])
+@login_required
+def unarchive_job(job_id):
+    """Bring an archived job back where it was (its status never changed); the reason is kept in its notes."""
+    check_csrf()
+    job = db.get_or_404(Job, job_id)
+    if job.archived_at:
+        stamp = job.archived_at.strftime("%b %-d, %Y")
+        note = f"Archived {stamp}: {job.archive_reason}. Brought back {datetime.utcnow().strftime('%b %-d, %Y')}."
+        job.internal_notes = (job.internal_notes + "\n" + note).strip() if job.internal_notes else note
+        job.archived_at = None
+        job.archive_reason = ""
+        job.archived_by_user_id = None
+        db.session.commit()
+        flash(f'"{job.title}" is back on the job board.', "success")
+    return redirect(url_for("job_detail", job_id=job.id))
 
 
 @app.route("/jobs/new", methods=["GET", "POST"])
@@ -4315,7 +4367,7 @@ def create_job():
 @app.route("/jobs/<int:job_id>")
 @login_required
 def job_detail(job_id):
-    return render_template("job_detail.html", job=db.get_or_404(Job, job_id))
+    return render_template("job_detail.html", job=db.get_or_404(Job, job_id), archive_reasons=JOB_ARCHIVE_REASONS)
 
 
 def preferred_supplier_snapshot(price_item):
@@ -4933,7 +4985,7 @@ def todays_jobs(user):
                                                JobScheduleVisit.start_at < datetime.combine(today + timedelta(days=2), datetime.min.time())).all():
         if visit.start_at and to_local(visit.start_at).date() == today and user.id in visit.user_ids:
             found.append(visit.job)
-    for job in Job.query.filter(Job.assigned_user_id == user.id, Job.work_start_date.isnot(None), ~Job.status.in_(["completed", "declined"])).all():
+    for job in Job.query.filter(Job.assigned_user_id == user.id, Job.work_start_date.isnot(None), ~Job.status.in_(["completed", "declined"]), Job.archived_at.is_(None)).all():
         if job.work_start_date <= today < job.work_start_date + timedelta(days=max(job.duration_days or 1, 1)):
             found.append(job)
     seen, ordered = set(), []
@@ -4949,7 +5001,7 @@ def quick_expense_options():
     """What the Upload expense form needs: the accounting codes, today's job(s), and the open jobs to pick from."""
     can_jobs = current_user.can("view_jobs")
     today = todays_jobs(current_user) if can_jobs else []
-    open_jobs = Job.query.filter(~Job.status.in_(["completed", "declined"])).order_by(Job.updated_at.desc()).limit(150).all() if can_jobs else []
+    open_jobs = Job.query.filter(~Job.status.in_(["completed", "declined"]), Job.archived_at.is_(None)).order_by(Job.updated_at.desc()).limit(150).all() if can_jobs else []
     ids = {j.id for j in today}
     label = lambda j: f"#{j.job_number} · {j.client.full_name} · {j.title}"  # noqa: E731
     return jsonify({"codes": QUICK_EXPENSE_CODES, "today": [{"id": j.id, "label": label(j)} for j in today],
@@ -5166,7 +5218,7 @@ def schedule_rules_from_description(title, description):
 
 def booked_for(person_id, skip_job_id=None):
     """(appointments, work days) already on the schedule for this person (everybody's when nobody is assigned yet)."""
-    jobs = Job.query.filter(~Job.status.in_(["completed", "declined"]))
+    jobs = Job.query.filter(~Job.status.in_(["completed", "declined"]), Job.archived_at.is_(None))
     if person_id:
         jobs = jobs.filter(Job.assigned_user_id == person_id)
     appointments, busy = [], set()
@@ -5336,12 +5388,12 @@ def time_tracking():
         active_visit = JobVisit.query.filter_by(clock_session_id=active_clock.id, ended_at=None).first()
     today = date.today()
     scheduled_jobs = []
-    for job in Job.query.filter(~Job.status.in_(["completed", "declined"])).order_by(Job.title).all():
+    for job in Job.query.filter(~Job.status.in_(["completed", "declined"]), Job.archived_at.is_(None)).order_by(Job.title).all():
         work_today = job.work_start_date and job.work_start_date <= today < job.work_start_date + timedelta(days=max(job.duration_days or 1, 1))
         if work_today or (job.review_at and job.review_at.date() == today) or (job.quote_presentation_at and job.quote_presentation_at.date() == today):
             scheduled_jobs.append(job)
     recent = ClockSession.query.filter_by(user_id=current_user.id).order_by(ClockSession.clock_in.desc()).limit(30).all()
-    return render_template("time_tracking.html", active_clock=active_clock, active_visit=active_visit, scheduled_jobs=scheduled_jobs, jobs=Job.query.filter(~Job.status.in_(["completed", "declined"])).order_by(Job.title).all(), sessions=recent, now=datetime.utcnow())
+    return render_template("time_tracking.html", active_clock=active_clock, active_visit=active_visit, scheduled_jobs=scheduled_jobs, jobs=Job.query.filter(~Job.status.in_(["completed", "declined"]), Job.archived_at.is_(None)).order_by(Job.title).all(), sessions=recent, now=datetime.utcnow())
 
 
 @app.route("/time-tracking/clock-in", methods=["POST"])
@@ -10382,7 +10434,7 @@ def generator_jobs(values):
     """(open jobs to pick from, the job this page is linked to) for Generators -> Sizing / Upgrading; nothing without Jobs."""
     if not current_user.can("view_jobs"):
         return [], None
-    jobs = Job.query.filter(~Job.status.in_(["completed", "declined"])).order_by(Job.updated_at.desc()).limit(200).all()
+    jobs = Job.query.filter(~Job.status.in_(["completed", "declined"]), Job.archived_at.is_(None)).order_by(Job.updated_at.desc()).limit(200).all()
     try:
         linked = db.session.get(Job, int(values.get("job_id") or 0))
     except (TypeError, ValueError):
@@ -11356,7 +11408,8 @@ with app.app_context():
         ("job", "jobber_quote_id", "VARCHAR(80) NOT NULL DEFAULT ''"), ("job", "jobber_quote_number", "VARCHAR(20) NOT NULL DEFAULT ''"),
         ("job", "jobber_quote_status", "VARCHAR(40) NOT NULL DEFAULT ''"), ("job", "jobber_quote_total", "FLOAT"),
         ("job", "jobber_request_id", "VARCHAR(80) NOT NULL DEFAULT ''"), ("job", "jobber_raw", "TEXT NOT NULL DEFAULT ''"),
-        ("job", "jobber_synced_at", "DATETIME"),
+        ("job", "jobber_synced_at", "DATETIME"), ("job", "archived_at", "DATETIME"),
+        ("job", "archive_reason", "VARCHAR(400) NOT NULL DEFAULT ''"), ("job", "archived_by_user_id", "INTEGER"),
         ("quote", "pricing_needed_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "labor_suggest_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "scope_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "review_json", "TEXT NOT NULL DEFAULT ''"),
         ("quote", "tax_rate_snapshot", "FLOAT"), ("quote", "observations_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_item", "picture_asked_at", "DATETIME"),
