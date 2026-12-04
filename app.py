@@ -3129,11 +3129,41 @@ def caden_beat():
     if now - getattr(CADEN_BEAT, "last", 0.0) < CADEN_BEAT_EVERY:
         return
     CADEN_BEAT.last = now
+    side_write("UPDATE quote SET ai_heartbeat = :t WHERE id = :i AND ai_working_since IS NOT NULL", {"t": datetime.utcnow(), "i": quote_id})
+
+
+SIDE_WRITE_WAIT_MS = 2000        # a heartbeat or stage line waits at most this long for the database, never the full 30 s
+
+
+def session_is_writing():
+    """True while this thread's session holds SQLite's write lock (it has flushed and not committed yet)."""
+    try:
+        session = db.session()                      # this thread's (this app context's) session
+        if not session.in_transaction():
+            return False
+        raw = session.connection().connection.dbapi_connection
+        return bool(getattr(raw, "in_transaction", False))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def side_write(sql, params):
+    """A small write on its own connection (Caden's heartbeat and stage). Skipped while this thread's own session holds the
+    write lock: a second connection could only wait for it, and waiting 30 s a beat kept the database locked for everyone
+    (pages that save failed with 500s while a quote was being built). Never raises, never waits long."""
+    if session_is_writing():
+        return False
     try:
         with db.engine.begin() as conn:
-            conn.execute(text("UPDATE quote SET ai_heartbeat = :t WHERE id = :i AND ai_working_since IS NOT NULL"), {"t": datetime.utcnow(), "i": quote_id})
+            conn.exec_driver_sql("PRAGMA busy_timeout = %d" % SIDE_WRITE_WAIT_MS)
+            try:
+                conn.execute(text(sql), params)
+            finally:
+                conn.exec_driver_sql("PRAGMA busy_timeout = 30000")
+        return True
     except Exception:  # noqa: BLE001 — a missed beat never stops a quote
-        app.logger.warning("Caden's heartbeat could not be written")
+        app.logger.warning("Caden's heartbeat or stage could not be written just now")
+        return False
 
 
 def caden_stage(words):
@@ -3141,12 +3171,8 @@ def caden_stage(words):
     quote_id = getattr(CADEN_BEAT, "quote_id", None)
     if not quote_id:
         return
-    try:
-        with db.engine.begin() as conn:
-            conn.execute(text("UPDATE quote SET ai_stage = :s, ai_heartbeat = :t WHERE id = :i AND ai_working_since IS NOT NULL"),
-                         {"s": str(words)[:200], "t": datetime.utcnow(), "i": quote_id})
-    except Exception:  # noqa: BLE001
-        app.logger.warning("Caden's stage could not be written")
+    side_write("UPDATE quote SET ai_stage = :s, ai_heartbeat = :t WHERE id = :i AND ai_working_since IS NOT NULL",
+               {"s": str(words)[:200], "t": datetime.utcnow(), "i": quote_id})
 
 
 def caden_busy(quote):

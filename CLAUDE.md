@@ -123,3 +123,8 @@ it is typed from Photon (photon.komoot.io, OpenStreetMap, called from the browse
 street, city, state, ZIP; typing by hand still works). A page that fails (500) writes what broke to
 `instance/server-errors.jsonl` (`record_server_error`, a file because the error may be the database; the last
 `SERVER_ERRORS_KEEP`), shows admins the error's words, and lists them on Settings → Bug Reports → Server errors.
+**Never hold the database while waiting** (1.58.1): SQLite has one write lock; a session that has flushed holds it until commit, and
+every other page that saves waits up to 30 s and then fails (500). Caden's heartbeat/stage (`side_write`) skip while their own
+session holds it (`session_is_writing`) and wait at most `SIDE_WRITE_WAIT_MS`. Commit before any AI call, network call or long
+loop. `tests/test_every_page.py` opens every GET address (admin and crew, real ids and missing ones) and fails on any 500:
+keep it passing; a new page is covered by itself.
