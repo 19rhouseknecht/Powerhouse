@@ -7538,8 +7538,7 @@ def find_duplicate_price_item(name, cooper_part_number="", exclude_id=None, incl
 
 
 def next_job_number():
-    with db.session.no_autoflush:          # a job being made is not in the session yet
-        highest = db.session.query(db.func.max(Job.job_number)).scalar()
+    highest = db.session.query(db.func.max(Job.job_number)).scalar()
     return max((highest or 699) + 1, 700)
 
 
