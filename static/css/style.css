@@ -2114,3 +2114,35 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .quote-kind-switch button { padding:7px 14px; border:0; background:transparent; color:inherit; font:inherit; font-weight:700; cursor:pointer; }
 .quote-kind-switch button.active { background:var(--accent); color:#fff; }
 @media (max-width:620px) { .invoice-row { grid-template-columns:1fr auto; } .extra-row { grid-template-columns:1fr; } }
+/* 1.58.0 — commercial quotes: bid documents, what to look out for, price sources, the rate sheet */
+.commercial-panel { margin-bottom: 18px; padding: 18px 20px; display: grid; gap: 16px; }
+.commercial-head { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+.commercial-head h2 { margin: 4px 0; font-size: 18px; } .commercial-head p { margin: 0; max-width: 640px; }
+.commercial-rate { display: grid; gap: 6px; min-width: 260px; } .commercial-rate label { display: grid; gap: 4px; font-size: 12px; font-weight: 700; }
+.commercial-rate small { color: var(--muted); font-size: 12px; }
+.bid-docs h3, .bid-review h3 { margin: 0 0 8px; font-size: 15px; }
+.bid-doc-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
+.bid-doc-list li { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
+.bid-doc-list a { color: var(--accent-hover); font-weight: 700; } .bid-doc-list small { color: var(--muted); } .bid-doc-list form { margin-left: auto; }
+.bid-doc-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; } .bid-upload { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.bid-review { display: grid; gap: 10px; border-top: 1px solid var(--border); padding-top: 14px; }
+.bid-summary { margin: 0; font-size: 14px; line-height: 1.55; }
+.watch-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.watch-list li { padding: 10px 12px; border: 1px solid var(--border); border-left: 4px solid #a8a29e; border-radius: 8px; background: var(--panel-2); }
+.watch-list li p { margin: 4px 0 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.watch-list li.watch-missing { border-left-color: #ef4444; } .watch-list li.watch-risk { border-left-color: #f59e0b; }
+.watch-list li.watch-clarify { border-left-color: #3b82f6; } .watch-list li.watch-exclude { border-left-color: #8b5cf6; } .watch-list li.watch-terms { border-left-color: #10b981; }
+.watch-kind { display: inline-block; margin-right: 8px; padding: 2px 8px; border-radius: 999px; background: #292524; color: #e7e5e4; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+.bid-lines { display: grid; gap: 10px; } .bid-line-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.bid-line-table th, .bid-line-table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.bid-line-table th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; } .bid-line-table td small { color: var(--muted); }
+.bid-use-scope { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+.cooper-again { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .cooper-again small { font-size: 12px; }
+.line-source { color: var(--accent-hover); font-weight: 700; } .line-source-when { color: var(--muted); font-size: 11px; }
+.line-source-input { grid-column: 1 / -1; }
+.commercial-rate-form { display: grid; gap: 14px; } .commercial-rate-form fieldset { min-width: 0; border: 1px solid var(--border); border-radius: 9px; padding: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px; }
+.commercial-rate-form input { min-width: 0; width: 100%; }
+.commercial-rate-form legend { font-weight: 800; font-size: 13px; padding: 0 6px; } .commercial-rate-form label { display: grid; gap: 4px; font-size: 12px; font-weight: 700; }
+.commercial-rate-form .travel-band { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .commercial-rate-form fieldset > small { grid-column: 1 / -1; }
+.commercial-minimums summary { cursor: pointer; font-weight: 700; font-size: 13px; } .commercial-minimums ul { margin: 8px 0 0; font-size: 13px; }
+@media (max-width: 640px) { .bid-line-table td:nth-child(4), .bid-line-table th:nth-child(4) { display: none; } }

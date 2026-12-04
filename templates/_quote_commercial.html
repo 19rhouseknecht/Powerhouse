@@ -1,0 +1,38 @@
+{% set review = quote.bid_review %}{% set cr = commercial_rates() %}{% set draft = quote.status == 'draft' %}
+<section class="panel commercial-panel" id="commercial">
+  <div class="commercial-head"><div><span class="eyebrow">Commercial bid</span><h2>Bid documents, what to look out for, and prices</h2>
+    <p class="muted">Upload the owner's RFQ or scope of work (and our draft, if there is one). Caden reads them and lists what to look out for and the line items; Cooper prices what it can, and every price keeps where it came from.</p></div>
+    <form method="POST" action="{{ url_for('set_quote_rate', quote_id=quote.id) }}" class="commercial-rate"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Labor rate<select name="rate_key" {{ 'disabled' if not draft }} onchange="this.form.submit()">{% for key, label in COMMERCIAL_RATE_KEYS %}<option value="{{ key }}" {{ 'selected' if quote.rate_key == key }}>{{ label.split(' (')[0] }}: ${{ '%.2f'|format(cr.rates[key]) }}/hr per tech</option>{% endfor %}</select></label>
+      <noscript><button class="btn btn-small btn-secondary">Use this rate</button></noscript>
+      <small>{% set miles = job.drive_distance_miles %}{% if miles is not none %}{% set fee = commercial_travel_fee(miles) %}Travel: {{ '%.0f'|format(miles) }} miles · {{ ('$%.2f flat per dispatch'|format(fee)) if fee is not none else 'more than ' + ('%g'|format(cr.travel[-1][0])) + ' miles: a custom quote, add travel as a line' }}{% else %}Travel: needs the job's distance (add the work address){% endif %}</small>
+    </form></div>
+
+  <div class="bid-docs">
+    <h3>Bid documents</h3>
+    {% if quote.bid_documents %}<ul class="bid-doc-list">{% for doc in quote.bid_documents %}<li><a href="{{ url_for('bid_document_file', quote_id=quote.id, doc_id=doc.id) }}" target="_blank" rel="noopener">{{ doc.original_name }}</a>
+      <small>{{ '{:,}'.format(doc.extracted_text|length) + ' characters read' if doc.extracted_text else 'no text could be read' }}</small>
+      {% if draft %}<form method="POST" action="{{ url_for('remove_bid_document', quote_id=quote.id, doc_id=doc.id) }}" onsubmit="return confirm('Take {{ doc.original_name|e }} off this quote?');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-ghost btn-small">Remove</button></form>{% endif %}</li>{% endfor %}</ul>
+    {% else %}<p class="muted">No documents yet.</p>{% endif %}
+    {% if draft %}<div class="bid-doc-actions">
+      <form method="POST" action="{{ url_for('upload_bid_documents', quote_id=quote.id) }}" enctype="multipart/form-data" class="bid-upload"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="file" name="documents" multiple accept=".pdf,.docx,.txt,.md,.csv" aria-label="Bid documents" required><button class="btn btn-secondary btn-small">Upload</button></form>
+      {% if quote.bid_documents %}<form method="POST" action="{{ url_for('read_bid_documents', quote_id=quote.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-primary btn-small" data-busy="Caden is reading the documents (about a minute)…">{{ 'Read them again' if review else 'Read them with Caden' }}</button></form>{% endif %}
+    </div>{% endif %}
+  </div>
+
+  {% if review %}<div class="bid-review">
+    {% if review.summary %}<p class="bid-summary">{{ review.summary }}</p>{% endif %}
+    <small class="muted">Read {{ review.read_at }} from {{ review.documents|join(', ') }}.</small>
+    {% if review.watch_out %}<h3>What to look out for</h3>
+    <ul class="watch-list">{% for w in review.watch_out %}<li class="watch-{{ w.kind }}"><span class="watch-kind">{{ BID_WATCH_KINDS.get(w.kind, w.kind) }}</span><strong>{{ w.title }}</strong>{% if w.where %} <small>({{ w.where }})</small>{% endif %}<p>{{ w.detail }}</p></li>{% endfor %}</ul>{% endif %}
+    {% if review.lines %}<h3>Line items it found</h3>
+    <form method="POST" action="{{ url_for('use_bid_review', quote_id=quote.id) }}" class="bid-lines"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <table class="bid-line-table"><thead><tr><th><span class="sr-only">Use</span></th><th>Item</th><th>Qty</th><th>Note</th></tr></thead><tbody>
+      {% for l in review.lines %}<tr><td><input type="checkbox" name="line" value="{{ loop.index0 }}" checked aria-label="Use {{ l.name }}" {{ 'disabled' if not draft }}></td><td>{{ l.name }}</td><td>{{ '%g'|format(l.quantity) }} {{ l.unit }}</td><td><small>{{ l.note }}</small></td></tr>{% endfor %}</tbody></table>
+      {% if draft %}<label class="bid-use-scope"><input type="checkbox" name="use_scope" value="1" {{ 'checked' if not quote.options }}> Also use its scope wording for the option: <b>{{ review.title }}</b></label>
+      <button class="btn btn-primary" data-busy="Adding the lines and looking up Cooper prices…">Add the ticked lines and find Cooper prices</button>{% endif %}
+    </form>{% endif %}
+  </div>{% endif %}
+  {% if draft and quote.options %}<form method="POST" action="{{ url_for('find_cooper_prices', quote_id=quote.id) }}" class="cooper-again"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-ghost btn-small" data-busy="Looking up Cooper prices…">⟳ Find Cooper prices for the unpriced lines</button><small class="muted">Lines it can't match stay under Needs a price. A price you type yourself counts; put where it came from in "Price from".</small></form>{% endif %}
+</section>

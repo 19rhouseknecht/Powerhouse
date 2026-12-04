@@ -95,3 +95,21 @@ signature-checked) or Pay by check. Email leaves only through `send_client_email
 send-only scope, tokens encrypted with `supplier_cipher`); it never raises: without Gmail the office is told to copy the link.
 Google and Stripe are called only from `billing.py` (tests replace `billing.TRANSPORT`).
 Residential / Commercial: `Quote.kind`; Commercial is 1 option and Caden gets `COMMERCIAL_RULES` (plain scope, no fluff).
+
+## Commercial quotes (1.58.0, the user's rules of Dec 4, 2026)
+The commercial side of Generate Quote works the way the office bids (the Onsemi bid): upload the bid documents (`QuoteDocument`,
+PDF/.docx/text, kept under `instance/bid-docs`, served only by `bid_document_file`; Remove only hides one), ONE AI call
+(`review_bid_documents`, `powerhouse_bid_review`) says what to look out for (missing · risk · clarify · exclude · terms) and the
+line items (never a price), kept as `Quote.bid_review_json`; the office ticks lines in (`use_bid_review`) and Cooper prices
+what clearly matches (`cooper_price_lines`, strong unique Pricing Sheet matches only); the rest is manual: on a commercial quote a
+typed price prices the line. Every line keeps where its price came from (`source_url`, `source_note`, `source_price`,
+`source_at`): a Pricing Sheet item's Cooper page and part number are recorded for every line in one place (the `before_flush`
+hook `_quote_lines_before_flush`), a typed link or note through "Price from" (`set_line_source`). Labor on a commercial draft is
+the Commercial & Industrial rate sheet (Settings, `commercial_rates()`: standard $125, Saturday/emergency $187.50, Sunday/holiday
+$250 per hour per tech; `Quote.rate_key`, `Quote.labor_rate`), set on every line by the same hook; travel is the sheet's flat
+fee per dispatch by miles (`commercial_travel_fee`; past the last band a custom quote). A commercial build carries the bid
+documents and the watch-outs to Caden.
+**Golden rules** (`GOLDEN_RULES`, in Caden's residential prompt and enforced by `apply_golden_rules`): a service upgrade's top
+option always includes a whole-home automatic transfer switch (added as a part to price when Caden leaves it out). Add a new
+golden rule there, with its own enforcement. **Generator maintenance plans** (Bronze $971.16, Silver $1,610.09, Gold $2,409.89,
+Platinum $3,397.09 a year) are Services in "Generator maintenance", added once (`maintenance_plans_once`, never re-added).

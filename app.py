@@ -30,6 +30,7 @@ from flask_login import (
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from sqlalchemy import text
+from sqlalchemy import event as sa_event
 import httpx
 from bs4 import BeautifulSoup
 from cryptography.fernet import Fernet, InvalidToken
@@ -1267,7 +1268,9 @@ class Quote(db.Model):
     ai_heartbeat = db.Column(db.DateTime, nullable=True)                    # the last time Caden said he is still working (before each AI step)
     ai_run = db.Column(db.String(20), nullable=False, default="")
     kind = db.Column(db.String(20), nullable=False, default="residential")   # residential · commercial (1 option, no fluff)
-    ai_stage = db.Column(db.String(200), nullable=False, default="")        # what Caden is doing now (the live view)           # the build allowed to write its options; a newer build or a change retires it
+    ai_stage = db.Column(db.String(200), nullable=False, default="")        # what Caden is doing now (the live view)
+    rate_key = db.Column(db.String(20), nullable=False, default="standard")   # commercial: which rate on the rate sheet (standard · saturday · emergency · sunday)
+    bid_review_json = db.Column(db.Text, nullable=False, default="")          # commercial: Caden's read of the bid documents {summary, watch_out, lines, title, description, bullets}           # the build allowed to write its options; a newer build or a change retires it
 
     @property
     def lighting_room(self):
@@ -1280,6 +1283,24 @@ class Quote(db.Model):
     messages = db.relationship("QuoteMessage", backref="quote", cascade="all, delete-orphan", order_by="QuoteMessage.created_at")
     options = db.relationship("QuoteOption", backref="quote", cascade="all, delete-orphan", order_by="QuoteOption.position")
     manual_outcomes = db.relationship("ManualQuoteUpload", backref="quote", cascade="all, delete-orphan", order_by="ManualQuoteUpload.created_at.desc()")
+    documents = db.relationship("QuoteDocument", backref="quote", cascade="all, delete-orphan", order_by="QuoteDocument.created_at")
+
+    @property
+    def bid_documents(self):
+        return [d for d in self.documents if d.removed_at is None]
+
+    @property
+    def bid_review(self):
+        try:
+            value = json.loads(self.bid_review_json or "{}")
+            return value if isinstance(value, dict) and ("watch_out" in value or "lines" in value) else None
+        except ValueError:
+            return None
+
+    @property
+    def labor_rate(self):
+        """The hourly rate this quote's labor is priced at: a commercial quote's rate sheet rate, else the company rate."""
+        return commercial_rate(self.rate_key) if self.kind == "commercial" else get_labor_rate()
 
     @property
     def has_missing_pricing(self):
@@ -1367,6 +1388,19 @@ class ManualQuoteUpload(db.Model):
         except (TypeError, json.JSONDecodeError): return {}
 
 
+class QuoteDocument(db.Model):
+    """A bid document on a commercial quote (an RFQ, a scope of work, specs, our own draft): read by Caden for what to look
+    out for and the line items to price. Kept under instance/bid-docs (never a public address); removing one only hides it."""
+    id = db.Column(db.Integer, primary_key=True)
+    quote_id = db.Column(db.Integer, db.ForeignKey("quote.id"), nullable=False, index=True)
+    original_name = db.Column(db.String(255), nullable=False)
+    stored_name = db.Column(db.String(255), nullable=False)
+    extracted_text = db.Column(db.Text, nullable=False, default="")
+    uploaded_by_user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    removed_at = db.Column(db.DateTime, nullable=True)
+
+
 class QuoteOption(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     quote_id = db.Column(db.Integer, db.ForeignKey("quote.id"), nullable=False, index=True)
@@ -1435,7 +1469,8 @@ class QuoteOption(db.Model):
 
     @property
     def labor_hours(self):
-        return sum(line.labor_hours for line in self.lines) + ((self.quote.travel_minutes_snapshot or 0) / 60 if self.quote.travel_cost_snapshot else 0)
+        travel = (self.quote.travel_minutes_snapshot or 0) / 60 if self.quote.travel_cost_snapshot and self.quote.kind != "commercial" else 0
+        return sum(line.labor_hours for line in self.lines) + travel
 
     @property
     def labor_total(self):
@@ -1461,6 +1496,11 @@ class QuoteOptionService(db.Model):
     manual_priced = db.Column(db.Boolean, nullable=False, default=False)
     manually_edited = db.Column(db.Boolean, nullable=False, default=False)
     position = db.Column(db.Integer, nullable=False, default=0)
+    source_url = db.Column(db.String(400), nullable=False, default="")       # where this line's price came from (Cooper's page, a typed link)
+    source_note = db.Column(db.String(255), nullable=False, default="")      # said plainly: "Cooper 1234-56", "Pricing Sheet", a typed note
+    source_price = db.Column(db.Float, nullable=True)                         # the price it had there, then
+    source_at = db.Column(db.DateTime, nullable=True)                         # when it was taken
+    source_item_id = db.Column(db.Integer, nullable=True)                     # the Pricing Sheet item the source was read from
     service = db.relationship("Service")
     price_item = db.relationship("PriceItem", back_populates="quote_lines")
     parts = db.relationship("QuoteLinePart", cascade="all, delete-orphan", order_by="QuoteLinePart.position", lazy="selectin")
@@ -1979,7 +2019,7 @@ def enforce_role_permissions():
     if not current_user.is_authenticated or request.endpoint in {"static", "logout", "dashboard"}:
         return
     admin_endpoints = {"settings", "billing_google_keys", "billing_google_callback", "billing_google_disconnect", "billing_test_email",
-                       "billing_stripe_keys", "billing_stripe_remove", "billing_details", "update_routing_settings", "update_quote_model", "update_quote_tax", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "flow_page", "flow_save", "flow_network", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import",
+                       "billing_stripe_keys", "billing_stripe_remove", "billing_details", "save_commercial_rates", "update_routing_settings", "update_quote_model", "update_quote_tax", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "flow_page", "flow_save", "flow_network", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import",
                        "job_analytics", "cooper_account", "test_cooper_account", "check_cooper_prices", "cancel_cooper_price_sync", "cooper_sync_preview",
                        "apply_cooper_prices", "start_cooper_catalog", "unconfirmed_switch", "update_job_materials_from_cooper",
                        "labor_calculator", "upload_labor_reference", "apply_labor_proposals", "ask_mike", "update_labor_rate", "download_cooper_listener"}
@@ -1988,7 +2028,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
-        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -3302,6 +3342,7 @@ def set_quote_kind(quote_id):
             quote.option_count = wanted
             quote.options.clear()
             quote.ai_snapshot_json = ""
+        reprice_quote_labor(quote)
         quote.messages.append(QuoteMessage(role="user", content=f"This is a {kind} quote. Build exactly {quote.option_count} option"
                                            f"{'' if quote.option_count == 1 else 's'} from now on." + (" Plain scope wording, no fluff." if kind == "commercial" else "")))
         db.session.commit()
@@ -3543,8 +3584,10 @@ def edit_quote_option(option_id):
     quantities = request.form.getlist("line_quantity[]")
     materials = request.form.getlist("line_material[]")
     labor_hours = request.form.getlist("line_labor_hours[]")
+    sources = request.form.getlist("line_source[]")
     delete_line_ids = set(request.form.getlist("delete_line_ids"))
     option_lines = {str(line.id): line for line in option.lines}
+    commercial = quote.kind == "commercial"
     try:
         for index, line_id in enumerate(line_ids):
             line = option_lines.get(line_id)
@@ -3560,10 +3603,14 @@ def edit_quote_option(option_id):
             line.multiplier = quantity
             line.material_unit_price = material
             line.labor_hours_per_unit = hours
-            line.labor_rate_snapshot = get_labor_rate()
+            line.labor_rate_snapshot = quote.labor_rate
             line.unit_price = material + (hours * line.labor_rate_snapshot)
             line.manually_edited = True
-            # a line with no Pricing Sheet item or Service stays "needs a price": typed figures never price it
+            if index < len(sources):
+                set_line_source(line, sources[index], material)
+            if commercial and line.is_missing and (material > 0 or hours > 0):
+                line.manual_priced = True          # commercial lines are mostly priced by hand: a typed price prices it
+            # a residential line with no Pricing Sheet item or Service stays "needs a price": typed figures never price it
             if line.price_item and not line.price_item.labor_hours_per_unit and hours > 0:
                 line.price_item.labor_hours_per_unit = hours
         new_name = request.form.get("new_line_name", "").strip()
@@ -3574,9 +3621,14 @@ def edit_quote_option(option_id):
             rate = get_labor_rate()
             line = QuoteOptionService(service_name=new_name, example_quantity="Pricing pending", multiplier=new_quantity, unit_price=0, manually_edited=True, position=len(option.lines))
             option.lines.append(line)               # listed under Needs a price, to be matched to the Pricing Sheet
-            match = sheet_matches(new_name, limit=2)
-            if match and match[0][0] >= SHEET_AUTO_SCORE and not (len(match) > 1 and match[1][0] >= SHEET_AUTO_SCORE):
-                price_line_from_item(line, match[0][1])
+            if commercial and (new_material > 0 or new_labor > 0):
+                line.material_unit_price = new_material; line.labor_hours_per_unit = new_labor; line.labor_rate_snapshot = quote.labor_rate
+                line.unit_price = new_material + new_labor * line.labor_rate_snapshot; line.manual_priced = True; line.example_quantity = "1"
+                set_line_source(line, request.form.get("new_line_source", ""), new_material)
+            else:
+                match = sheet_matches(new_name, limit=2)
+                if match and match[0][0] >= SHEET_AUTO_SCORE and not (len(match) > 1 and match[1][0] >= SHEET_AUTO_SCORE):
+                    price_line_from_item(line, match[0][1])
     except (ValueError, IndexError):
         db.session.rollback()
         flash("Quantities must be greater than zero, and material prices and labor hours cannot be negative.", "error")
@@ -7811,7 +7863,10 @@ def refresh_quote_travel(quote, force=False):
     quote.travel_origin_snapshot = get_dispatch_address()
     quote.travel_destination_snapshot = quote.job.job_address
     quote.travel_method_snapshot = "manual" if quote.job.drive_minutes_override is not None else "estimated"
-    quote.travel_cost_snapshot = (minutes / 60) * get_labor_rate() if minutes > 60 else 0
+    if quote.kind == "commercial":           # the rate sheet's flat fee per dispatch, by distance (none past its last band: a custom quote)
+        quote.travel_cost_snapshot = commercial_travel_fee(quote.job.drive_distance_miles) or 0
+    else:
+        quote.travel_cost_snapshot = (minutes / 60) * get_labor_rate() if minutes > 60 else 0
     return quote.travel_cost_snapshot
 
 
@@ -8100,7 +8155,7 @@ def quote_model():
 MODEL_USED = {}
 QUOTE_STEPS = []           # the last build's AI calls: [{step, model, seconds, ok, said}]
 STEP_NAMES = {"powerhouse_job_scope": "Parts list (scope)", "powerhouse_quote_plan": "Pricing the options", "powerhouse_peer_review": "Caleb's peer review",
-              "powerhouse_client_wording": "Wording check", "labor_suggestions": "Mike's labor times"}
+              "powerhouse_client_wording": "Wording check", "labor_suggestions": "Mike's labor times", "powerhouse_bid_review": "Reading bid documents"}
 
 
 def note_model_used(model, wanted, response=None, refused=""):
@@ -8566,6 +8621,461 @@ def draft_quote_observations(quote_id):
     return jsonify(write_observations(db.get_or_404(Quote, quote_id)))
 
 
+# ---------------- Commercial quotes (1.58.0): the rate sheet, bid documents, where each price came from ----------------
+COMMERCIAL_RATE_KEYS = [("standard", "Standard (Mon–Fri, 7:30am–5:00pm)"), ("saturday", "Saturday (time-and-a-half)"),
+                        ("emergency", "Emergency (time-and-a-half)"), ("sunday", "Sunday or observed holiday (double time)")]
+COMMERCIAL_RATES_DEFAULT = {"standard": 125.0, "saturday": 187.5, "emergency": 187.5, "sunday": 250.0}
+COMMERCIAL_TRAVEL_DEFAULT = [[25, 0.0], [45, 50.0], [65, 100.0], [85, 175.0]]     # up to N miles from Power House: a flat fee per dispatch
+COMMERCIAL_MINIMUMS = ["Standard service call: 2-hour minimum", "Saturday: 3-hour minimum", "Sunday / holiday: 4-hour minimum",
+                       "Emergency dispatch: 4-hour minimum at the emergency rate", "Billed in 15-minute increments after the minimum"]
+
+
+def commercial_rates():
+    """The Commercial & Industrial rate sheet (Settings -> Commercial rate sheet): {rates: {key: $/hr per tech}, travel: [[miles, fee]]}."""
+    if has_request_context() and "commercial_rates" in g:
+        return g.commercial_rates
+    setting = db.session.get(CompanySetting, "commercial_rates")
+    try:
+        saved = json.loads(setting.value) if setting and setting.value else {}
+    except ValueError:
+        saved = {}
+    rates = dict(COMMERCIAL_RATES_DEFAULT)
+    for key in rates:
+        try:
+            if float((saved.get("rates") or {}).get(key)) >= 0:
+                rates[key] = float(saved["rates"][key])
+        except (TypeError, ValueError):
+            pass
+    travel = saved.get("travel") if isinstance(saved.get("travel"), list) and len(saved.get("travel")) == len(COMMERCIAL_TRAVEL_DEFAULT) else COMMERCIAL_TRAVEL_DEFAULT
+    value = {"rates": rates, "travel": [[float(m), float(f)] for m, f in travel]}
+    if has_request_context():
+        g.commercial_rates = value
+    return value
+
+
+def commercial_rate(key):
+    rates = commercial_rates()["rates"]
+    return rates.get(key or "standard", rates["standard"])
+
+
+def commercial_travel_fee(miles):
+    """The flat travel fee for a dispatch this far from Power House; None past the last band (a custom quote) or with no distance."""
+    if miles is None:
+        return None
+    for limit, fee in commercial_rates()["travel"]:
+        if miles <= limit:
+            return fee
+    return None
+
+
+def _note_line_source(line, item):
+    """Remember where a line's price came from: Cooper's page and part number (or the Pricing Sheet), the price then, and when."""
+    line.source_item_id = item.id
+    line.source_url = (item.product_url or "")[:400]
+    line.source_note = (f"Cooper {item.cooper_part_number}" if item.cooper_part_number else "Pricing Sheet")[:255]
+    line.source_price = item.price
+    line.source_at = datetime.utcnow()
+
+
+def _line_rate(line, quote):
+    rate = quote.labor_rate
+    if abs((line.labor_rate_snapshot or 0) - rate) > 1e-9:
+        line.labor_rate_snapshot = rate
+        if line.material_unit_price is not None:
+            line.unit_price = line.material_unit_price + (line.labor_hours_per_unit or 0) * rate
+
+
+def _quote_lines_before_flush(session, flush_context, instances):
+    """Every quote line, however it was made: priced from a Pricing Sheet item -> its source is kept; on a commercial draft ->
+    its labor is at the rate sheet's rate (one place, so no way of adding a line can miss it)."""
+    for obj in list(session.new) + list(session.dirty):
+        if not isinstance(obj, QuoteOptionService):
+            continue
+        item = obj.price_item
+        if item is not None and item.id is not None and obj.source_item_id != item.id:
+            _note_line_source(obj, item)
+        quote = obj.option.quote if obj.option is not None else None
+        if quote is not None and quote.kind == "commercial" and quote.status == "draft":
+            _line_rate(obj, quote)
+
+
+sa_event.listen(db.session, "before_flush", _quote_lines_before_flush)
+
+
+def set_line_source(line, typed, price):
+    """Where a typed price came from (a link or a few words), kept with the price and the day. Unchanged words change nothing."""
+    typed = " ".join(str(typed or "").split())
+    if typed == (line.source_url or line.source_note or ""):
+        return
+    is_link = bool(re.match(r"https?://", typed, re.IGNORECASE))
+    line.source_url = typed[:400] if is_link else ""
+    line.source_note = "" if is_link else typed[:255]
+    line.source_price = price if typed else None
+    line.source_at = datetime.utcnow() if typed else None
+    line.source_item_id = line.price_item_id if typed else None
+
+
+def reprice_quote_labor(quote):
+    """The quote's kind or rate changed: every line's labor goes to the new rate, and travel is worked out again."""
+    rate = quote.labor_rate
+    for option in quote.options:
+        for line in option.lines:
+            line.labor_rate_snapshot = rate
+            if line.material_unit_price is not None:
+                line.unit_price = line.material_unit_price + (line.labor_hours_per_unit or 0) * rate
+    try:
+        refresh_quote_travel(quote)
+    except Exception:  # noqa: BLE001 — travel needs an address; the quote page says so
+        pass
+
+
+@app.route("/quotes/<int:quote_id>/rate", methods=["POST"])
+@login_required
+def set_quote_rate(quote_id):
+    """A commercial quote's labor rate from the rate sheet: Standard, Saturday, Emergency or Sunday/holiday."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    key = request.form.get("rate_key", "")
+    if quote.status == "draft" and key in dict(COMMERCIAL_RATE_KEYS) and quote.rate_key != key:
+        quote.rate_key = key
+        reprice_quote_labor(quote)
+        db.session.commit()
+        flash(f"Labor is now at the {dict(COMMERCIAL_RATE_KEYS)[key].split(' (')[0]} rate: ${commercial_rate(key):,.2f} per hour per tech.", "success")
+    return redirect(url_for("quote_assistant", job_id=quote.job_id) + "#commercial")
+
+
+@app.route("/settings/commercial-rates", methods=["POST"])
+@login_required
+def save_commercial_rates():
+    check_csrf()
+    try:
+        rates = {key: float(request.form.get(f"rate_{key}", "")) for key, _ in COMMERCIAL_RATE_KEYS}
+        travel = [[float(request.form.get(f"miles_{i}", "")), float(request.form.get(f"fee_{i}", ""))] for i in range(len(COMMERCIAL_TRAVEL_DEFAULT))]
+        if any(v < 0 or v > 2000 for v in rates.values()) or any(m <= 0 or f < 0 for m, f in travel) or [m for m, _ in travel] != sorted(m for m, _ in travel):
+            raise ValueError
+    except ValueError:
+        flash("Rates and fees must be numbers of 0 or more, and the mile bands must go up.", "error")
+        return redirect(url_for("settings") + "#commercial-rates")
+    set_company_setting("commercial_rates", json.dumps({"rates": rates, "travel": travel}))
+    g.pop("commercial_rates", None)
+    flash("Saved the commercial rate sheet. Draft commercial quotes use it from now on.", "success")
+    return redirect(url_for("settings") + "#commercial-rates")
+
+
+# ---- Power House's golden rules: always true, whatever Caden thinks ----
+GOLDEN_RULES = ["When the job is a service upgrade, the top option (the highest tier) always includes a whole-home automatic transfer switch."]
+SERVICE_UPGRADE_WORDS = re.compile(
+    r"\bservice\s+(?:upgrade|change|replacement|swap|increase)|\bupgrad\w*\s+(?:the\s+|their\s+|my\s+|your\s+|electric(?:al)?\s+)*service\b|"
+    r"\b(?:100|150|200|225|300|320|400)\s*-?\s*(?:a|amps?)\b\s+(?:electric(?:al)?\s+)?service\b|\bheavy[- ]up\b|\bnew\s+(?:electric(?:al)?\s+)?service\b",
+    re.IGNORECASE)
+TRANSFER_SWITCH_WORDS = re.compile(r"transfer\s+switch|\bATS\b", re.IGNORECASE)
+
+
+def is_service_upgrade(job, quote):
+    said = [getattr(m, "content", "") or "" for m in getattr(quote, "messages", None) or [] if getattr(m, "role", "") == "user"]
+    words = " ".join([getattr(job, "title", "") or "", getattr(job, "description", "") or ""] + said)
+    return bool(SERVICE_UPGRADE_WORDS.search(words))
+
+
+def apply_golden_rules(job, quote, result):
+    """A residential service upgrade: the top option always carries a whole-home transfer switch (added as a part to price when
+    Caden left it out). Returns the notes of what it added."""
+    options = [o for o in result.get("options") or [] if isinstance(o, dict)]
+    if getattr(quote, "kind", "") == "commercial" or not options or not is_service_upgrade(job, quote):
+        return []
+    top = options[-1]
+    names = {s.id: s.name for s in Service.query.filter(Service.id.in_([x.get("service_id") for x in top.get("services") or [] if isinstance(x, dict)])).all()} \
+        if top.get("services") else {}
+    said = " ".join([top.get("title") or "", top.get("description") or ""] + [str(b) for b in top.get("bullets") or []] +
+                    [str(p.get("name")) for p in top.get("missing_services") or []] + list(names.values()))
+    if TRANSFER_SWITCH_WORDS.search(said):
+        return []
+    top.setdefault("missing_services", []).append({"name": "Whole-home automatic transfer switch", "quantity": 1, "unit": "ea"})
+    top["bullets"] = list(top.get("bullets") or []) + ["Whole-home automatic transfer switch"]
+    return [f"Golden rule: a service upgrade's top option includes a whole-home transfer switch, so it was added to {top.get('tier', 'the top option')}."]
+
+
+# ---- Bid documents: upload them, Caden says what to look out for and the line items, Cooper prices what it can ----
+BID_EXTENSIONS = {".pdf", ".docx", ".txt", ".md", ".csv"}
+BID_TEXT_CAP = 150000
+
+
+def bid_doc_dir():
+    path = os.path.join(app.instance_path, "bid-docs")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def read_bid_file(path, extension):
+    if extension == ".docx":
+        with zipfile.ZipFile(path) as archive:
+            xml = archive.read("word/document.xml").decode("utf-8", "replace")
+        xml = re.sub(r"</w:p>", "\n", xml)
+        return re.sub(r"\n{3,}", "\n\n", Markup(re.sub(r"<[^>]+>", "", xml)).unescape()).strip()[:80000]
+    return extract_reference_text(path, extension)
+
+
+def bid_documents_text(quote, cap=BID_TEXT_CAP):
+    parts, left = [], cap
+    for doc in quote.bid_documents:
+        chunk = (doc.extracted_text or "(no text could be read from this file)")[:max(left, 0)]
+        parts.append(f"=== {doc.original_name} ===\n{chunk}")
+        left -= len(chunk)
+    return "\n\n".join(parts)
+
+
+BID_REVIEW_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["summary", "watch_out", "lines", "title", "description", "bullets"], "properties": {
+    "summary": {"type": "string"},
+    "watch_out": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["kind", "title", "detail", "where"], "properties": {
+        "kind": {"type": "string", "enum": ["missing", "risk", "clarify", "exclude", "terms"]}, "title": {"type": "string"},
+        "detail": {"type": "string"}, "where": {"type": "string"}}}},
+    "lines": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["name", "quantity", "unit", "note"], "properties": {
+        "name": {"type": "string"}, "quantity": {"type": "number"}, "unit": {"type": "string", "enum": ["ea", "ft", "roll", "box", "lb", "job"]},
+        "note": {"type": "string"}}}},
+    "title": {"type": "string"}, "description": {"type": "string"}, "bullets": {"type": "array", "items": {"type": "string"}}}}
+BID_WATCH_KINDS = {"missing": "Missing from the scope", "risk": "Risk", "clarify": "Ask or clarify", "exclude": "Exclude it", "terms": "Terms they ask for"}
+
+
+def review_bid_documents(quote):
+    """ONE AI call: Caden reads the bid documents (an RFQ, a scope of work, specs, our draft) and says what to look out for and
+    the line items to price. Never a price. Returns the review (saved on the quote by the caller)."""
+    if OpenAI is None or not os.environ.get("OPENAI_API_KEY"):
+        raise RuntimeError("The AI connection is not active: add the OpenAI API key on PythonAnywhere and reload.")
+    job = quote.job
+    have = [f"{'%g' % line.multiplier} x {line.service_name}" for option in quote.options for line in option.lines]
+    instructions = f"""You are Caden, the estimator's assistant at Power House Electrical Solutions, an electrical contractor in
+central Pennsylvania. The office is bidding a COMMERCIAL job and gives you its bid documents (an owner's RFQ or scope of work,
+specifications or drawings' notes, and sometimes our own draft proposal or work order). Read every document carefully.
+
+1. watch_out: what the estimator must look out for before pricing and sending, most important first. Be specific and practical:
+   - missing: work the documents require that is easy to miss, or that our draft/work order leaves out or does not price.
+   - risk: design problems, conflicts between documents, code questions (NFPA 70/110 etc.), live loads and shutdowns, access,
+     coordination with other trades, equipment that may not work together.
+   - clarify: facts to confirm with the owner before pricing (quantities, who supplies what, existing conditions).
+   - exclude: things we should state as excluded or by others so they are not assumed included (permits, arc-flash studies,
+     load-bank testing, patching and painting, controls by others...).
+   - terms: what the RFQ asks a bidder to state or provide (rates, markups, validity, schedule, insurance, bonds, prevailing
+     wage, submittals, a scope matrix). Also flag arithmetic that does not add up in any draft.
+   where: the document and section/page it comes from ("RFQ §10"), or "" when general.
+2. lines: the line items to price for OUR (electrical) scope: each material or piece of equipment by a plain name with its size
+   and type ("150A 3-pole breaker, Square D", "1-1/4 in EMT", "4/0 copper THHN"), the quantity the documents give (estimate it
+   when they don't and say so in note) and the unit; labor-only tasks as unit "job". Never a price. Do not repeat what the quote
+   already has: {json.dumps(have[:80])}.
+3. title, description and bullets: the option's scope for the client. {COMMERCIAL_RULES}
+summary: two or three sentences on what the job is and the bid package we are pricing."""
+    text_in = f"JOB: {json.dumps({'title': job.title, 'request': job.description, 'address': job.job_address})}\n\nBID DOCUMENTS:\n{bid_documents_text(quote)}"
+    response = ask_quote_model(OpenAI(max_retries=0), instructions=cap_instructions(instructions), input=text_in, timeout=180,
+                               text={"format": {"type": "json_schema", "name": "powerhouse_bid_review", "schema": BID_REVIEW_SCHEMA, "strict": True}})
+    found = json.loads(response.output_text)
+    found["watch_out"] = [w for w in found.get("watch_out") or [] if isinstance(w, dict) and str(w.get("title") or "").strip()][:40]
+    found["lines"] = [l for l in found.get("lines") or [] if isinstance(l, dict) and str(l.get("name") or "").strip()][:120]
+    found["read_at"] = datetime.utcnow().strftime("%b %-d, %Y %-I:%M %p UTC")
+    found["documents"] = [d.original_name for d in quote.bid_documents]
+    return found
+
+
+def cooper_price_lines(quote):
+    """Price every unpriced line of a commercial quote that clearly matches one Pricing Sheet item (Cooper's prices: the item's
+    product page and part number are kept on the line). The rest stay under Needs a price. Returns (priced, left)."""
+    priced = left = 0
+    for option in quote.options:
+        for line in option.lines:
+            if not line.is_missing:
+                continue
+            strong = [(score, item) for score, item in sheet_matches(line.service_name, limit=3) if score >= SHEET_AUTO_SCORE]
+            if strong and len({item.price for _, item in strong}) == 1:
+                best = sorted(strong, key=lambda row: (not (row[1].cooper_part_number or row[1].product_url), -row[0]))[0][1]
+                price_line_from_item(line, best)
+                _note_line_source(line, best)
+                priced += 1
+            else:
+                left += 1
+    return priced, left
+
+
+def commercial_option(quote):
+    """The commercial quote's option (made when there is none yet)."""
+    if quote.options:
+        return quote.options[-1]
+    tier = quote_tiers(quote.option_count or 1)[-1]
+    option = QuoteOption(tier=tier, title=quote.job.title or "Scope of work", description="", bullets_json="[]", position=0)
+    quote.options.append(option)
+    return option
+
+
+def _back_to_commercial(quote):
+    return redirect(url_for("quote_assistant", job_id=quote.job_id) + "#commercial")
+
+
+@app.route("/quotes/<int:quote_id>/documents", methods=["POST"])
+@login_required
+def upload_bid_documents(quote_id):
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    files = [f for f in request.files.getlist("documents") if f and f.filename]
+    if not files:
+        flash("Choose the bid documents to upload (PDF, Word .docx or text).", "error")
+        return _back_to_commercial(quote)
+    added, unread = [], []
+    for upload in files[:10]:
+        extension = os.path.splitext(upload.filename)[1].lower()
+        if extension not in BID_EXTENSIONS:
+            flash(f"{upload.filename}: bid documents must be PDF, Word (.docx) or text files.", "error")
+            continue
+        stored = f"{quote.id}-{secrets.token_hex(8)}-{secure_filename(upload.filename)}"[:255]
+        path = os.path.join(bid_doc_dir(), stored)
+        upload.save(path)
+        try:
+            extracted = read_bid_file(path, extension)
+        except Exception:  # noqa: BLE001
+            app.logger.exception("Reading a bid document failed")
+            extracted = ""
+        if not extracted:
+            unread.append(upload.filename)
+        quote.documents.append(QuoteDocument(original_name=upload.filename[:255], stored_name=stored, extracted_text=extracted,
+                                             uploaded_by_user_id=current_user.id))
+        added.append(upload.filename)
+    db.session.commit()
+    if added:
+        flash(f"Uploaded {', '.join(added)}." + (f" No text could be read from {', '.join(unread)} (a scanned picture?): type its key points in the chat." if unread else
+              " Press Read them with Caden."), "success" if not unread else "error")
+    return _back_to_commercial(quote)
+
+
+@app.route("/quotes/<int:quote_id>/documents/<int:doc_id>")
+@login_required
+def bid_document_file(quote_id, doc_id):
+    doc = db.get_or_404(QuoteDocument, doc_id)
+    if doc.quote_id != quote_id:
+        abort(404)
+    return send_from_directory(bid_doc_dir(), doc.stored_name, as_attachment=False, download_name=doc.original_name)
+
+
+@app.route("/quotes/<int:quote_id>/documents/<int:doc_id>/remove", methods=["POST"])
+@login_required
+def remove_bid_document(quote_id, doc_id):
+    """Take a document off this quote (the file and its row are kept; it is only no longer read)."""
+    check_csrf()
+    doc = db.get_or_404(QuoteDocument, doc_id)
+    if doc.quote_id == quote_id and doc.removed_at is None:
+        doc.removed_at = datetime.utcnow()
+        db.session.commit()
+        flash(f"Took {doc.original_name} off this quote.", "success")
+    return _back_to_commercial(doc.quote)
+
+
+@app.route("/quotes/<int:quote_id>/bid-review", methods=["POST"])
+@login_required
+def read_bid_documents(quote_id):
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    if not quote.bid_documents:
+        flash("Upload the bid documents first.", "error")
+        return _back_to_commercial(quote)
+    db.session.commit()
+    try:
+        found = review_bid_documents(quote)
+    except Exception as exc:  # noqa: BLE001
+        app.logger.exception("Reading the bid documents failed")
+        flash(f"Caden could not read the documents: {describe_ai_error(exc)}", "error")
+        return _back_to_commercial(quote)
+    quote.bid_review_json = json.dumps(found)
+    db.session.commit()
+    flash(f"Caden read {len(found['documents'])} document{'' if len(found['documents']) == 1 else 's'}: {len(found['watch_out'])} things to look out for and "
+          f"{len(found['lines'])} line items.", "success")
+    return _back_to_commercial(quote)
+
+
+@app.route("/quotes/<int:quote_id>/bid-review/use", methods=["POST"])
+@login_required
+def use_bid_review(quote_id):
+    """Put the ticked line items on the quote (and, when ticked, the scope wording), then price what Cooper can."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    review = quote.bid_review
+    if quote.status != "draft" or not review:
+        return _back_to_commercial(quote)
+    if caden_busy(quote):
+        flash("Caden is still building the options. Wait for him to finish first.", "error")
+        return _back_to_commercial(quote)
+    option = commercial_option(quote)
+    picked = {int(i) for i in request.form.getlist("line") if i.isdigit()}
+    added = 0
+    for index, row in enumerate(review.get("lines") or []):
+        if index not in picked:
+            continue
+        name, quantity, unit = _missing_entry(row)
+        if not name or any(normalize_item_name(name) == normalize_item_name(l.service_name) for l in option.lines):
+            continue
+        option.lines.append(QuoteOptionService(service_name=name[:180], example_quantity="Pricing pending", multiplier=quantity, unit_price=0,
+                                               manually_edited=True, position=len(option.lines)))
+        added += 1
+    if request.form.get("use_scope"):
+        option.title = (review.get("title") or option.title)[:180]
+        option.description = review.get("description") or option.description
+        option.bullets_json = json.dumps([str(b).strip() for b in review.get("bullets") or [] if str(b).strip()])
+        option.manually_edited = True
+    db.session.flush()
+    priced, left = cooper_price_lines(quote)
+    quote.messages.append(QuoteMessage(role="user", content=f"Added {added} line items from the bid documents to the option. Keep them when reworking."))
+    db.session.commit()
+    flash(f"Added {added} line item{'' if added == 1 else 's'}. Priced {priced} from Cooper / the Pricing Sheet; {left} still need a price.", "success")
+    return redirect(url_for("quote_assistant", job_id=quote.job_id) + ("#needs-price" if left else "#commercial"))
+
+
+@app.route("/quotes/<int:quote_id>/cooper-prices", methods=["POST"])
+@login_required
+def find_cooper_prices(quote_id):
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    if quote.status == "draft":
+        priced, left = cooper_price_lines(quote)
+        db.session.commit()
+        flash(f"Priced {priced} line{'' if priced == 1 else 's'} from Cooper / the Pricing Sheet; {left} still need a price (pick them under Needs a price).", "success")
+    return redirect(url_for("quote_assistant", job_id=quote.job_id) + ("#needs-price" if quote.status == "draft" else ""))
+
+
+# ---- Generator maintenance plans (the SASD agreement's four levels) as Services ----
+MAINTENANCE_SCOPE = ("Preventative maintenance to manufacturer-recommended procedures: oil and filter change; inspection and cleaning of "
+                     "the generator; battery test and charging check; wiring and connections; fuel system, fuel filters, fuel quality and "
+                     "level; air intake and air cleaner; cooling system, hoses, belts, coolant and radiator; exhaust; control panel, gauges, "
+                     "alarms and shutdowns; voltage and frequency readings; transfer switch inspection; start-and-run test; transfer switch "
+                     "test (no load); load test with the customer's consent; infrared scans of the generator and main connections; returned "
+                     "to automatic; written report with recommendations.")
+MAINTENANCE_PLANS = [
+    ("Bronze", 971.16, "One scheduled maintenance visit a year; Bronze priority for emergency service (subject to availability)."),
+    ("Silver", 1610.09, "Two scheduled visits a year (every 6 months); everything in Bronze plus engine oil and diesel fuel sampling with "
+                        "analysis and report; 5% off labor for additional repairs; Silver priority for emergency service (subject to availability)."),
+    ("Gold", 2409.89, "Two scheduled visits a year (every 6 months); everything in Silver plus an annual 2-hour load bank test; 5% off labor "
+                      "for additional repairs; Gold priority for emergency service (subject to availability)."),
+    ("Platinum", 3397.09, "Four scheduled visits a year (quarterly); everything in Gold; discounted replacement parts (oil, filters, spark "
+                          "plugs); Platinum priority for emergency service (within 24 hours)."),
+]
+
+
+app.jinja_env.globals.update(commercial_rates=commercial_rates, COMMERCIAL_RATE_KEYS=COMMERCIAL_RATE_KEYS, COMMERCIAL_MINIMUMS=COMMERCIAL_MINIMUMS,
+                              commercial_travel_fee=commercial_travel_fee, BID_WATCH_KINDS=BID_WATCH_KINDS)
+
+
+def maintenance_plans_once():
+    """Add the four generator maintenance plans to the Services library once (Setting maintenance_plans_added); a plan
+    someone renamed, edited or removed is never added again."""
+    if db.session.get(CompanySetting, "maintenance_plans_added"):
+        return
+    if Service.query.first() is None:
+        return              # a brand-new, empty install: added on the first start once it has a Services library
+    for level, price, what in MAINTENANCE_PLANS:
+        name = f"Generator maintenance plan — {level}"
+        if Service.query.filter_by(name=name).first():
+            continue
+        service = Service(name=name, category="Generator maintenance", example_quantity="1 year", estimated_labor_hours=0,
+                          description=f"{level} plan, per year: {what}\n\nEvery visit: {MAINTENANCE_SCOPE}")
+        service.items.append(ServiceItem(name=f"{level} generator maintenance plan (1 year)", quantity=1, unit="year", unit_price=price, position=0))
+        db.session.add(service)
+    db.session.add(CompanySetting(key="maintenance_plans_added", value=datetime.utcnow().isoformat()))
+    db.session.commit()
+
+
 COMMERCIAL_RULES = """THIS IS A COMMERCIAL QUOTE. It overrides any wording or style rule above: no fluff, no marketing, no homeowner
 language, no adjectives like premium, beautiful or peace of mind. Title: the scope in a few words. Description: one or two plain
 sentences of what is installed and where. Bullets: the scope items only, each a short line (what, how many, where; trade terms and
@@ -8599,6 +9109,12 @@ def build_ai_quote_response(job, quote):
     lighting_note = ("LIGHTING: the app lays out this room's lights itself (the fixture, how many, and the wire and connectors). Do not list the "
                      "light fixtures, wire or cable connectors; list the switches or dimmers and anything else the lights need. Never ask about the "
                      "number of lights or which light to use.\n") if getattr(quote, "lighting_room", None) else ""
+    golden = "" if getattr(quote, "kind", "") == "commercial" else "POWER HOUSE GOLDEN RULES (always, whatever else you decide):\n" + "\n".join("- " + r for r in GOLDEN_RULES) + "\n"
+    bid = ""
+    if getattr(quote, "kind", "") == "commercial" and getattr(quote, "bid_documents", None):
+        watch = [f"{w.get('kind')}: {w.get('title')}" for w in (quote.bid_review or {}).get("watch_out") or []][:30]
+        bid = (f"BID DOCUMENTS (the owner's RFQ / scope of work; build the scope from them):\n{bid_documents_text(quote, cap=40000)}\n"
+               + (f"WHAT TO LOOK OUT FOR (already found): {json.dumps(watch)}\n" if watch else ""))
     instructions = f"""You are Caden, the quoting assistant for Power House Electrical Solutions.
 {build_agent_context(agent)[:12000]}
 
@@ -8617,7 +9133,7 @@ GENERATOR_WORK (saved on this job from Generators -> Sizing / Upgrading):
 {generator_context(job) or "Nothing saved for this job."}
 When the request involves a generator, build the generator scope from GENERATOR_WORK (the model, the transfer switch, the wire,
 ground, conduit and gas pipe sizes it lists, the pad, the rip-out of an old unit) and say you used it; otherwise ignore it.
-SERVICE_LIBRARY:
+{golden}{bid}SERVICE_LIBRARY:
 {json.dumps(services)}"""
     option = {"type": "object", "additionalProperties": False, "required": ["tier", "title", "description", "bullets", "services", "parts"], "properties": {
         "tier": {"type": "string", "enum": tiers}, "title": {"type": "string"}, "description": {"type": "string"},
@@ -8649,6 +9165,9 @@ SERVICE_LIBRARY:
             opt["missing_services"] = [p for p in parts or [] if isinstance(p, dict) and str(p.get("name") or "").strip()]
             opt["items"], opt["direct_priced_items"] = [], []
             opt.setdefault("services", [])
+    rule_notes = apply_golden_rules(job, quote, result) if result.get("ready") else []
+    if rule_notes:
+        result["message"] = ((result.get("message") or "").strip() + " " + " ".join(rule_notes)).strip()
     result.setdefault("pricing_needed", [])
     result.setdefault("mike_question", "")
     return result
@@ -12026,6 +12545,9 @@ with app.app_context():
         ("price_item", "lumens", "FLOAT"), ("price_item", "lumens_source", "VARCHAR(20) NOT NULL DEFAULT ''"),
         ("price_item", "specs_json", "TEXT NOT NULL DEFAULT ''"), ("price_item", "product_url", "VARCHAR(400) NOT NULL DEFAULT ''"),
         ("price_item", "specs_at", "DATETIME"), ("quote", "lighting_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "ai_working_since", "DATETIME"), ("quote", "ai_heartbeat", "DATETIME"), ("quote", "ai_run", "VARCHAR(20) NOT NULL DEFAULT ''"), ("quote", "ai_stage", "VARCHAR(200) NOT NULL DEFAULT ''"), ("quote", "kind", "VARCHAR(20) NOT NULL DEFAULT 'residential'"),
+        ("quote", "rate_key", "VARCHAR(20) NOT NULL DEFAULT 'standard'"), ("quote", "bid_review_json", "TEXT NOT NULL DEFAULT ''"),
+        ("quote_option_service", "source_url", "VARCHAR(400) NOT NULL DEFAULT ''"), ("quote_option_service", "source_note", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("quote_option_service", "source_price", "FLOAT"), ("quote_option_service", "source_at", "DATETIME"), ("quote_option_service", "source_item_id", "INTEGER"),
         ("job_agreement", "link_note", "VARCHAR(300) NOT NULL DEFAULT ''"), ("quote_option", "lighting_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_item", "image_path", "VARCHAR(255) NOT NULL DEFAULT ''"), ("price_item", "image_source", "VARCHAR(20) NOT NULL DEFAULT ''"),
         ("price_sync_run", "item_ids_json", "TEXT NOT NULL DEFAULT ''"),
@@ -12115,6 +12637,7 @@ with app.app_context():
             role = Role(name=role_name, **defaults); db.session.add(role)
     db.session.flush()
     two_roles_once()
+    maintenance_plans_once()
     admin_role = Role.query.filter_by(name="Admin").first()
     for user in User.query.filter_by(role_id=None).all(): user.role = admin_role
     next_number = 700

@@ -496,3 +496,10 @@
 :where(html[data-theme="modern"]) .billing-card { border: 1px solid #eae8f3; }
 :where(html[data-theme="modern"]) .quote-kind-switch { border: 1px solid #e3e1ef; }
 :where(html[data-theme="modern"]) .quote-kind-switch button.active { color: #16141f; }
+:where(html[data-theme="modern"]) .watch-list li { border-left: 4px solid #524d6b; }
+:where(html[data-theme="modern"]) .watch-list li.watch-missing { border-left-color: #a70a0a; }
+:where(html[data-theme="modern"]) .watch-list li.watch-risk { border-left-color: #7238fa; }
+:where(html[data-theme="modern"]) .watch-list li.watch-clarify { border-left-color: #044fc9; }
+:where(html[data-theme="modern"]) .watch-list li.watch-exclude { border-left-color: #2e048e; }
+:where(html[data-theme="modern"]) .watch-list li.watch-terms { border-left-color: #42f3b8; }
+:where(html[data-theme="modern"]) .watch-kind { background: #f0eef6; color: #1b1825; }
