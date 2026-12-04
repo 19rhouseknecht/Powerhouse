@@ -133,14 +133,14 @@ document.addEventListener("DOMContentLoaded", () => {
   if (fileInput) fileInput.addEventListener("change", () => { if (fileInput.files[0]) document.querySelector("[data-file-name]").textContent = fileInput.files[0].name; });
   const clientSelect = document.getElementById("job-client");
   const copyAddress = () => {
-    if (!clientSelect) return;
-    const option = clientSelect.selectedOptions[0];
+    if (!clientSelect || !clientSelect.value) return;          /* the picked client's address rides on the hidden client_id (job_form.js) */
     const fields = { line1: "job-address-line1", line2: "job-address-line2", city: "job-city", state: "job-state", postal: "job-postal" };
-    Object.entries(fields).forEach(([key, id]) => { const input = document.getElementById(id); if (input) input.value = option.dataset[key] || ""; });
+    Object.entries(fields).forEach(([key, id]) => { const input = document.getElementById(id); if (input) input.value = clientSelect.dataset[key] || ""; });
   };
   const copyButton = document.getElementById("copy-client-address");
   if (copyButton) copyButton.addEventListener("click", copyAddress);
   if (clientSelect && copyButton && !document.getElementById("job-address-line1").value) copyAddress();
+  if (clientSelect) clientSelect.addEventListener("client:picked", () => { if (copyButton && !document.getElementById("job-address-line1").value) copyAddress(); });
   const mapButton = document.querySelector("[data-map-preview]");
   const mapFrame = document.querySelector("[data-job-map]");
   const updateMap = () => {

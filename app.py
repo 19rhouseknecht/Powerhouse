@@ -1800,9 +1800,71 @@ def json_aware_server_error(error):
         db.session.rollback()
     except Exception:  # noqa: BLE001
         pass
+    entry = record_server_error(original)
     if wants_json():
         return jsonify({"error": "The site hit an error (%s). Try again; if it keeps happening, report it from Bug Reports." % original.__class__.__name__}), 500
-    return error
+    try:
+        is_admin = bool(current_user.is_authenticated and current_user.role and current_user.role.is_admin)
+    except Exception:  # noqa: BLE001
+        is_admin = False
+    said = ("<p><b>What went wrong:</b> %s</p><p>It is listed under Settings → Bug Reports → Server errors.</p>"
+            % escape(entry["error"])) if is_admin and entry else "<p>It has been recorded for the office.</p>"
+    return ("<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>"
+            "<title>Something went wrong — Power House</title><body style='font-family:system-ui,sans-serif;max-width:640px;"
+            "margin:12vh auto;padding:0 20px;line-height:1.5;color:#1d1b2e;background:#fff'><h1>Something went wrong</h1>"
+            "<p>The site hit an error on this page. Nothing you entered is lost on the server's side, but it may not have been "
+            "saved: go back and check before trying again.</p>%s<p><a href='javascript:history.back()'>Go back</a> · "
+            "<a href='/'>Home</a></p></body>" % said), 500
+
+
+SERVER_ERRORS_KEEP = 100
+
+
+def server_errors_path():
+    return os.path.join(basedir, "instance", "server-errors.jsonl")
+
+
+def record_server_error(exc):
+    """Keep what broke (page, person, error, traceback) in instance/server-errors.jsonl, newest last, the last
+    SERVER_ERRORS_KEEP. A file, not the database: the error may be the database being busy. Never raises."""
+    import traceback
+    try:
+        try:
+            who = current_user.username if current_user.is_authenticated else ""
+        except Exception:  # noqa: BLE001
+            who = ""
+        entry = {"at": datetime.utcnow().isoformat(timespec="seconds"), "method": request.method if has_request_context() else "",
+                 "path": request.full_path.rstrip("?")[:300] if has_request_context() else "", "user": who,
+                 "error": ("%s: %s" % (exc.__class__.__name__, " ".join(str(exc).split())))[:500],
+                 "trace": "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[-12000:]}
+        path = server_errors_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry) + "\n")
+        if os.path.getsize(path) > 2_000_000 or len(open(path, encoding="utf-8").readlines()) > SERVER_ERRORS_KEEP * 2:
+            lines = open(path, encoding="utf-8").readlines()[-SERVER_ERRORS_KEEP:]
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.writelines(lines)
+        app.logger.error("Server error on %s %s: %s", entry["method"], entry["path"], entry["error"])
+        return entry
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def server_errors(limit=30):
+    """The newest recorded server errors first."""
+    try:
+        with open(server_errors_path(), encoding="utf-8") as handle:
+            lines = handle.readlines()[-limit:]
+    except OSError:
+        return []
+    found = []
+    for line in reversed(lines):
+        try:
+            found.append(json.loads(line))
+        except ValueError:
+            continue
+    return found
 
 
 # ---------------- Local Cooper updater API ----------------
@@ -2030,7 +2092,7 @@ def enforce_role_permissions():
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
         "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
-        "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
+        "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
         "finance_dashboard":"view_finance", "expenses":"view_expenses", "create_expense":"view_expenses", "expense_receipt":"view_expenses",
         "onsite_checklist":"view_sales", "onsite_checklist_job":"view_sales", "save_onsite_checklist":"view_sales", "refresh_inspection_tip":"view_sales", "inspection_photo":"view_sales", "delete_inspection_photo":"view_sales", "sales_reviews":"view_sales",
@@ -4994,8 +5056,7 @@ def unarchive_job(job_id):
 @app.route("/jobs/new", methods=["GET", "POST"])
 @login_required
 def create_job():
-    client_list = Client.query.order_by(Client.last_name, Client.first_name).all()
-    if not client_list:
+    if db.session.query(Client.id).first() is None:
         flash("Add a client before creating a job.", "error")
         return redirect(url_for("create_client", next="job"))
     if request.method == "POST":
@@ -5004,14 +5065,58 @@ def create_job():
         error = populate_job_from_form(job)
         if error:
             flash(error, "error")
-            return render_template("job_form.html", job=None, form=request.form, clients=client_list, users=User.query.order_by(User.username).all(), statuses=JOB_STATUSES), 400
+            return render_job_form(None, request.form), 400
         job.job_number = next_job_number()
         db.session.add(job)
         db.session.commit()
         flash(f'Created job "{job.title}".', "success")
         return redirect(url_for("job_detail", job_id=job.id))
-    selected_client_id = request.args.get("client_id", type=int)
-    return render_template("job_form.html", job=None, form={}, clients=client_list, users=User.query.order_by(User.username).all(), statuses=JOB_STATUSES, selected_client_id=selected_client_id)
+    return render_job_form(None, {}, request.args.get("client_id", type=int))
+
+
+def render_job_form(job, form, client_id=None):
+    """The job form names ONE client (the one picked, the job's, or ?client_id=); everyone else is found by typing
+    (client_lookup). It never loads the whole client list: with Jobber's clients and their jobs that was slow enough to fail."""
+    picked = str(form.get("client_id", "") or "")
+    if picked.isdigit():
+        client = db.session.get(Client, int(picked))
+    elif job is not None:
+        client = job.client
+    else:
+        client = db.session.get(Client, client_id) if client_id else None
+    return render_template("job_form.html", job=job, form=form, client=client, users=User.query.order_by(User.username).all(),
+                           statuses=JOB_STATUSES)
+
+
+CLIENT_LOOKUP_LIMIT = 12
+
+
+def client_card(client):
+    return {"id": client.id, "name": client.full_name, "email": client.email or "", "phone": client.phone or "",
+            "line1": client.address_line1 or "", "line2": client.address_line2 or "", "city": client.city or "",
+            "state": client.state or "", "postal": client.postal_code or "", "address": client.primary_address}
+
+
+@app.route("/clients/lookup")
+@login_required
+def client_lookup():
+    """Clients matching what was typed (name, company, email, phone, street), best first, a few at a time."""
+    words = request.args.get("q", "").split()[:5]
+    if not words:
+        return jsonify({"clients": []})
+    query = Client.query.options(db.noload(Client.jobs), db.defer(Client.jobber_raw), db.defer(Client.notes))
+    for word in words:
+        like = f"%{word}%"
+        digits = re.sub(r"\D", "", word)
+        terms = [Client.first_name.ilike(like), Client.last_name.ilike(like), Client.company_name.ilike(like),
+                 Client.email.ilike(like), Client.address_line1.ilike(like), Client.city.ilike(like)]
+        if len(digits) >= 3:
+            terms.append(db.func.replace(db.func.replace(db.func.replace(db.func.replace(Client.phone, "-", ""), " ", ""), "(", ""), ")", "").ilike(f"%{digits}%"))
+        query = query.filter(db.or_(*terms))
+    first = words[0]
+    starts = db.case((db.or_(Client.last_name.ilike(f"{first}%"), Client.first_name.ilike(f"{first}%"), Client.company_name.ilike(f"{first}%")), 0), else_=1)
+    found = query.order_by(starts, db.func.lower(Client.last_name), db.func.lower(Client.first_name)).limit(CLIENT_LOOKUP_LIMIT).all()
+    return jsonify({"clients": [client_card(c) for c in found]})
 
 
 @app.route("/jobs/<int:job_id>")
@@ -5752,21 +5857,20 @@ def expense_receipt(filename):
 @login_required
 def edit_job(job_id):
     job = db.get_or_404(Job, job_id)
-    client_list = Client.query.order_by(Client.last_name, Client.first_name).all()
     if request.method == "POST":
         check_csrf()
         was = job.status
         error = populate_job_from_form(job)
         if error:
             flash(error, "error")
-            return render_template("job_form.html", job=job, form=request.form, clients=client_list, users=User.query.order_by(User.username).all(), statuses=JOB_STATUSES), 400
+            return render_job_form(job, request.form), 400
         db.session.commit()
         notes = invoices_on_completion(job) if job.status == "completed" and was != "completed" else []
         if notes:
             db.session.commit()
         flash(" ".join([f'Updated job "{job.title}".'] + notes), "success")
         return redirect(url_for("job_detail", job_id=job.id))
-    return render_template("job_form.html", job=job, form={}, clients=client_list, users=User.query.order_by(User.username).all(), statuses=JOB_STATUSES)
+    return render_job_form(job, {})
 
 
 @app.route("/jobs/<int:job_id>/delete", methods=["POST"])
@@ -6458,7 +6562,8 @@ def settings_bug_reports():
         BugReport.created_at.desc(),
     ).all()
     counts = {status: BugReport.query.filter_by(status=status).count() for status in BUG_STATUSES}
-    return render_template("bug_reports.html", reports=reports, selected_status=selected_status, counts=counts, bug_statuses=BUG_STATUSES, bug_priorities=BUG_PRIORITIES)
+    return render_template("bug_reports.html", reports=reports, selected_status=selected_status, counts=counts, bug_statuses=BUG_STATUSES, bug_priorities=BUG_PRIORITIES,
+                           server_errors=server_errors())
 
 
 @app.route("/settings/bug-reports/new", methods=["POST"])
@@ -7433,7 +7538,8 @@ def find_duplicate_price_item(name, cooper_part_number="", exclude_id=None, incl
 
 
 def next_job_number():
-    highest = db.session.query(db.func.max(Job.job_number)).scalar()
+    with db.session.no_autoflush:          # a job being made is not in the session yet
+        highest = db.session.query(db.func.max(Job.job_number)).scalar()
     return max((highest or 699) + 1, 700)
 
 
