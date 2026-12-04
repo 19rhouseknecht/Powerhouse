@@ -37,4 +37,12 @@
   </form>
 </article>{% endfor %}
 </div>{% else %}<div class="panel empty-state"><span>✓</span><h2>No bug reports here</h2><p>{{ 'Everything reported has been completed.' if selected_status == 'active' else 'Nothing matches this status yet.' }}</p></div>{% endif %}
+<details class="panel server-errors" id="server-errors"{% if server_errors %} open{% endif %}>
+  <summary>Server errors <span class="usage-count">{{ server_errors|length }}</span></summary>
+  <p class="muted">When a page fails with "Internal Server Error" the site writes down what broke here, newest first (the last 100 are kept).</p>
+  {% if server_errors %}<ul class="server-error-list">{% for e in server_errors %}<li>
+    <div><strong>{{ e.error }}</strong><small>{{ e.at }} UTC · {{ e.method }} {{ e.path }}{% if e.user %} · {{ e.user }}{% endif %}</small></div>
+    <details><summary>Technical details</summary><pre>{{ e.trace }}</pre></details>
+  </li>{% endfor %}</ul>{% else %}<p class="muted">No server errors recorded.</p>{% endif %}
+</details>
 {% endblock %}

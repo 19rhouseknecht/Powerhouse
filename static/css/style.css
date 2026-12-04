@@ -2146,3 +2146,23 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .commercial-rate-form .travel-band { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .commercial-rate-form fieldset > small { grid-column: 1 / -1; }
 .commercial-minimums summary { cursor: pointer; font-weight: 700; font-size: 13px; } .commercial-minimums ul { margin: 8px 0 0; font-size: 13px; }
 @media (max-width: 640px) { .bid-line-table td:nth-child(4), .bid-line-table th:nth-child(4) { display: none; } }
+
+/* 1.58.1 — the job form's type-ahead boxes (client, street address) and the server errors list */
+.client-pick, .address-pick { position: relative; display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 11px; font-weight: 600; min-width: 0; }
+.client-pick > label, .address-pick > label { color: var(--muted); font-size: 11px; font-weight: 600; }
+.pick-list { position: absolute; z-index: 40; top: 100%; left: 0; right: 0; margin: 4px 0 0; padding: 4px; list-style: none; max-height: 320px; overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 12px 28px rgba(0, 0, 0, .35); }
+.pick-option, .pick-empty { display: flex; flex-direction: column; gap: 2px; padding: 9px 10px; border-radius: 6px; font-size: 13px; font-weight: 500; color: var(--text); }
+.pick-option { cursor: pointer; }
+.pick-option small, .pick-empty { color: var(--muted); font-size: 11px; font-weight: 400; overflow-wrap: anywhere; }
+.pick-option:hover, .pick-option.is-active { background: var(--panel-2); }
+.pick-option.is-active { outline: 1px solid var(--accent); }
+.pick-note { color: var(--muted); font-size: 11px; font-weight: 400; overflow-wrap: anywhere; }
+.pick-note a { color: var(--accent); }
+.server-errors { margin-top: 18px; padding: 16px 18px; }
+.server-errors > summary { cursor: pointer; font-weight: 700; display: flex; gap: 8px; align-items: center; }
+.server-error-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+.server-error-list > li { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: grid; gap: 6px; min-width: 0; }
+.server-error-list strong { display: block; overflow-wrap: anywhere; }
+.server-error-list small { color: var(--muted); overflow-wrap: anywhere; }
+.server-error-list pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; max-height: 320px; overflow: auto; background: var(--bg); padding: 8px; border-radius: 6px; }
