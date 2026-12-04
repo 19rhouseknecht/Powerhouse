@@ -1,0 +1,14 @@
+{% set cr = commercial_rates() %}
+<section class="panel section-panel commercial-rates" id="commercial-rates">
+  <div class="section-title"><div><span class="eyebrow">Commercial &amp; industrial</span><h2>Commercial rate sheet</h2>
+    <p class="muted">Commercial quotes price labor at these rates (hourly, per tech) instead of the company labor rate, and travel is a flat fee per dispatch by distance from Power House. Each commercial quote picks its rate at the top of Generate Quote.</p></div></div>
+  <form method="POST" action="{{ url_for('save_commercial_rates') }}" class="commercial-rate-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <fieldset><legend>Labor rates ($ per hour, per tech)</legend>
+      {% for key, label in COMMERCIAL_RATE_KEYS %}<label>{{ label }}<input type="number" name="rate_{{ key }}" min="0" step="0.01" value="{{ '%.2f'|format(cr.rates[key]) }}" required></label>{% endfor %}</fieldset>
+    <fieldset><legend>Travel (flat fee per dispatch)</legend>
+      {% for miles, fee in cr.travel %}<div class="travel-band"><label>Up to miles<input type="number" name="miles_{{ loop.index0 }}" min="1" step="1" value="{{ '%g'|format(miles) }}" required></label><label>Fee $<input type="number" name="fee_{{ loop.index0 }}" min="0" step="0.01" value="{{ '%.2f'|format(fee) }}" required></label></div>{% endfor %}
+      <small class="muted">More than {{ '%g'|format(cr.travel[-1][0]) }} miles: a custom quote (add travel as a line).</small></fieldset>
+    <details class="commercial-minimums"><summary>Minimums &amp; billing (on the rate sheet)</summary><ul>{% for m in COMMERCIAL_MINIMUMS %}<li>{{ m }}</li>{% endfor %}</ul></details>
+    <button class="btn btn-primary">Save the rate sheet</button>
+  </form>
+</section>
