@@ -80,3 +80,18 @@ A job is archived with a reason (`archive_job`, `JOB_ARCHIVE_REASONS` + optional
 `archived_by_user_id`), never deleted and its `status` never changed; `Job.bucket` is 'archived' first. Every open-jobs list
 filters `Job.archived_at.is_(None)` beside the completed/declined filter: keep both together in any new one. Bring it back
 (`unarchive_job`) clears it and keeps the reason in the job's notes.
+
+## Payment terms, invoices, the client's link (1.57.0, the user's rules of Dec 3, 2026)
+On a job's accepted option the office saves terms (`billing.TERMS`: 50/50 · 33/33/33 with a typed milestone · 6 months
+interest-free financing · paid in full on completion), how the client approved (verbal: approved now, never asked again;
+consent: the link asks) and extra line items/notes for the client: one `JobAgreement` per job, its `JobInvoice`s (pending ·
+due · paid · void; never deleted). Amounts are `billing.schedule` only (cents exact, the last takes the remainder) on the
+option's `client_total` plus the extras. Invoices are made on approval (`make_invoices`: approval ones due and emailed), the
+milestone one by the office's Send it now, completion ones when the job becomes completed (`invoices_on_completion`). Changing
+terms voids unpaid invoices; once anything is paid they no longer change. What a client owes is `Job.balance_due` /
+`balance_left`, `Client.balance_due`. The client's page is `/c/<token>` (signed out, never the office's lines or labor): approve,
+then Pay by credit card (Stripe Checkout; paid only when Stripe says so: `client_card_done` asks Stripe, the webhook is
+signature-checked) or Pay by check. Email leaves only through `send_client_email` → Gmail (Settings → Invoices & payments;
+send-only scope, tokens encrypted with `supplier_cipher`); it never raises: without Gmail the office is told to copy the link.
+Google and Stripe are called only from `billing.py` (tests replace `billing.TRANSPORT`).
+Residential / Commercial: `Quote.kind`; Commercial is 1 option and Caden gets `COMMERCIAL_RULES` (plain scope, no fluff).

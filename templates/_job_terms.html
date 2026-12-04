@@ -1,0 +1,51 @@
+{% set option = job.material_order.quote_option if job.material_order else none %}
+{% if option %}{% set ag = job.agreement %}
+<section class="panel section-panel job-terms" id="terms">
+  <div class="section-title"><div><span class="eyebrow">Customer decision</span><h2>Payment terms &amp; approval</h2></div>
+    {% if job.balance_due %}<span class="status-pill owes-pill">Owes ${{ '{:,.2f}'.format(job.balance_due) }}</span>{% elif ag and ag.live_invoices and not job.balance_left %}<span class="status-pill status-active">Paid in full</span>{% endif %}</div>
+  {% if ag %}<div class="terms-link"><div><small>The client's link: their quote, terms and invoice{% if ag.approval == 'consent' %} (they approve it there){% endif %}</small>
+    <input type="text" readonly value="{{ public_url('client_agreement', token=ag.token) }}" data-copy-source onclick="this.select()"></div>
+    <button type="button" class="btn btn-secondary btn-small" data-copy-link>Copy link</button><a class="btn btn-ghost btn-small" target="_blank" href="{{ url_for('client_agreement', token=ag.token) }}">Open it ↗</a></div>
+    <p class="terms-state">{% if ag.approval == 'verbal' %}<b>Approved verbally</b>{% if ag.approved_at %} on {{ ag.approved_at.strftime('%b %-d, %Y') }}{% endif %}: the link only shows what they chose.{% elif ag.approved_at %}<b>The client approved it</b> on {{ ag.approved_at.strftime('%b %-d, %Y at %-I:%M %p') }} UTC, signed "{{ ag.approved_name }}".{% else %}<b>Waiting for the client to approve.</b> {% if ag.link_sent_at %}The link was emailed {{ ag.link_sent_at.strftime('%b %-d') }}.{% elif ag.link_note %}<span class="terms-warn">{{ ag.link_note }}</span>{% endif %}{% endif %}</p>
+    {% if ag.live_invoices %}<div class="invoice-list">{% for inv in ag.live_invoices %}<div class="invoice-row inv-{{ inv.status }}">
+      <span><b>Invoice {{ inv.number }}</b> · {{ inv.label }}<small>{{ inv.when_words }}{% if inv.sent_at %} · emailed {{ inv.sent_at.strftime('%b %-d') }} to {{ inv.sent_to }}{% elif inv.send_note and inv.status == 'due' %} · <span class="terms-warn">not emailed: {{ inv.send_note }}</span>{% endif %}{% if inv.check_promised_at and inv.status == 'due' %} · the client said they are paying by check{% endif %}{% if inv.paid_at %} · paid {{ inv.paid_at.strftime('%b %-d') }} ({{ inv.paid_method }}){% endif %}</small></span>
+      <strong>${{ '{:,.2f}'.format(inv.amount) }}</strong>
+      <em class="inv-status">{{ {'pending': 'Not due yet', 'due': 'Due', 'paid': 'Paid'}[inv.status] }}</em>
+      {% if inv.status != 'paid' and ag.is_approved %}<span class="inv-acts">
+        <form method="POST" action="{{ url_for('send_job_invoice', job_id=job.id, invoice_id=inv.id) }}" data-busy="Sending the invoice…"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-small btn-secondary">{{ 'Send it again' if inv.status == 'due' else 'Send it now' }}</button></form>
+        <form method="POST" action="{{ url_for('record_invoice_paid', job_id=job.id, invoice_id=inv.id) }}" class="inv-paid-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><select name="method" aria-label="How it was paid"><option value="check">Check</option><option value="cash">Cash</option><option value="card">Card</option><option value="financing">Financing</option><option value="other">Other</option></select><button class="btn btn-small btn-primary">Mark paid</button></form>
+      </span>{% endif %}</div>{% endfor %}
+      <div class="invoice-total"><span>Still to pay</span><strong>${{ '{:,.2f}'.format(job.balance_left) }}</strong></div></div>{% endif %}
+  {% endif %}
+  <form method="POST" action="{{ url_for('save_job_terms', job_id=job.id) }}" class="terms-form" data-busy="Saving the terms…">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <p class="muted">{{ option.tier }} · {{ option.title }}: the client sees <b>${{ '{:,.2f}'.format(option.client_total) }}</b>{% if ag and ag.extras %} plus the extra line items below{% endif %}.</p>
+    <fieldset><legend>Payment terms</legend>{% for key, row in terms_choices %}<label class="terms-choice"><input type="radio" name="terms_key" value="{{ key }}" {{ 'checked' if (ag and ag.terms_key == key) or (not ag and loop.first) }} required> {{ row.label }}</label>{% endfor %}
+      <label class="terms-milestone">When the middle 33% is due<input type="text" name="milestone" maxlength="200" value="{{ ag.milestone if ag else '' }}" placeholder="after the rough-in inspection"></label></fieldset>
+    <fieldset><legend>How did the client approve?</legend>
+      <label class="terms-choice"><input type="radio" name="approval" value="verbal" {{ 'checked' if ag and ag.approval == 'verbal' }} required> Verbally: no need to approve again (the link just shows what they chose)</label>
+      <label class="terms-choice"><input type="radio" name="approval" value="consent" {{ 'checked' if not ag or ag.approval == 'consent' }}> They need to approve it: the link asks them to</label></fieldset>
+    <fieldset><legend>Extra line items on their approval quote</legend><div class="extra-rows" data-extra-rows>
+      {% for e in (ag.extras if ag else []) %}<div class="extra-row"><input name="extra_text[]" value="{{ e.text }}" aria-label="Line item"><label>$<input type="number" name="extra_amount[]" min="0" step="0.01" value="{{ '%.2f'|format(e.amount) }}" aria-label="Price (0 = included)"></label></div>{% endfor %}
+      <div class="extra-row"><input name="extra_text[]" placeholder="Also move the thermostat wire" aria-label="Line item"><label>$<input type="number" name="extra_amount[]" min="0" step="0.01" value="0" aria-label="Price (0 = included)"></label></div></div>
+      <button type="button" class="btn btn-ghost btn-small" data-extra-add>＋ Another line</button><small class="muted">$0 = included at no charge.</small></fieldset>
+    <label class="terms-notes">Notes for the client<textarea name="notes" rows="2" placeholder="Anything they should know">{{ ag.notes if ag else '' }}</textarea></label>
+    <button class="btn btn-primary">{{ 'Save the terms' if ag else 'Save terms & make the link' }}</button>
+    {% if ag and ag.live_invoices %}<small class="muted">Changing the option, the terms, the approval or the extra lines voids the unpaid invoices and makes new ones.</small>{% endif %}
+  </form>
+</section>
+<script>
+(function () {
+  var box = document.getElementById('terms'); if (!box) return;
+  var copy = box.querySelector('[data-copy-link]');
+  if (copy) copy.addEventListener('click', function () {
+    var field = box.querySelector('[data-copy-source]'); field.select();
+    (navigator.clipboard ? navigator.clipboard.writeText(field.value) : Promise.reject()).then(function () { copy.textContent = 'Copied ✓'; }, function () { document.execCommand('copy'); copy.textContent = 'Copied ✓'; });
+  });
+  var add = box.querySelector('[data-extra-add]'), rows = box.querySelector('[data-extra-rows]');
+  if (add) add.addEventListener('click', function () { var row = rows.lastElementChild.cloneNode(true); row.querySelectorAll('input').forEach(function (i) { i.value = i.type === 'number' ? '0' : ''; }); rows.appendChild(row); row.querySelector('input').focus(); });
+  function milestone() { var on = box.querySelector('input[name=terms_key][value="33_33_33"]').checked; var m = box.querySelector('.terms-milestone'); m.hidden = !on; m.querySelector('input').required = on; }
+  box.querySelectorAll('input[name=terms_key]').forEach(function (r) { r.addEventListener('change', milestone); }); milestone();
+})();
+</script>
+{% endif %}

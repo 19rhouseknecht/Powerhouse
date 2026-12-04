@@ -14,6 +14,7 @@
     {% if local_cooper_token_active %}<form method="POST" action="{{ url_for('revoke_local_cooper_token') }}" onsubmit="return confirm('Disconnect every Local Cooper Updater using the current token?');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-danger">Revoke updater access</button></form>{% endif %}
   </div>
 </section>
+{% include '_settings_billing.html' %}
 <section class="panel section-panel quote-pricing-panel" id="quote-pricing"><div class="section-title"><div><span class="eyebrow">Quoting</span><h2>Quote pricing</h2>
   <p class="muted">Every price a client sees on a quote (Total investment) has this tax folded in. The proposal never mentions tax. A quote keeps the rate it was confirmed with.</p></div></div>
   <form method="POST" action="{{ url_for('update_quote_tax') }}" class="ai-model-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

@@ -2074,3 +2074,43 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .job-stage .archive-why { display:block; max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .status-mark.status-archived,.job-status-mark.status-archived { background:#78716c; }
 .status-pill.status-archived { background:rgba(120,113,108,.18); color:#d6d3d1; }
+/* 1.57.0: payment terms, invoices, the client's link, Invoices & payments settings, Residential / Commercial */
+.owes-pill { display:inline-block; margin-left:6px; padding:2px 9px; border-radius:99px; background:rgba(245,158,11,.16); color:#fbbf24; font-size:12px; font-weight:800; text-decoration:none; }
+.owes-line { margin:4px 0 0; color:#fbbf24; }
+.job-terms .terms-link { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; margin-bottom:10px; }
+.job-terms .terms-link > div { flex:1 1 320px; display:grid; gap:4px; }
+.job-terms .terms-link small { color:#a8a29e; }
+.job-terms .terms-link input { width:100%; padding:8px 10px; font:inherit; font-size:13px; }
+.job-terms .terms-state { margin:6px 0 12px; }
+.terms-warn { color:#fbbf24; }
+.invoice-list { display:grid; gap:6px; margin-bottom:14px; }
+.invoice-row { display:grid; grid-template-columns:1fr auto auto; gap:6px 12px; align-items:center; padding:10px 12px; border:1px solid #383431; border-radius:8px; }
+.invoice-row small { display:block; color:#a8a29e; font-size:12px; }
+.invoice-row .inv-status { font-style:normal; font-size:12px; font-weight:800; color:#a8a29e; }
+.invoice-row.inv-due .inv-status { color:#fbbf24; } .invoice-row.inv-paid .inv-status { color:#34d399; }
+.invoice-row .inv-acts { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:8px; }
+.invoice-row .inv-acts form { display:flex; gap:6px; margin:0; }
+.invoice-total { display:flex; justify-content:space-between; padding:6px 12px; font-weight:800; }
+.terms-form { display:grid; gap:12px; }
+.terms-form fieldset { border:1px solid #383431; border-radius:8px; padding:10px 12px; display:grid; gap:6px; }
+.terms-form legend { padding:0 6px; font-weight:800; font-size:13px; }
+.terms-choice { display:flex; gap:8px; align-items:flex-start; font-weight:600; }
+.terms-milestone { display:grid; gap:4px; font-size:13px; }
+.terms-form label { font-size:13px; }
+.extra-rows { display:grid; gap:6px; }
+.extra-row { display:grid; grid-template-columns:1fr 130px; gap:8px; }
+.extra-row label { display:flex; align-items:center; gap:4px; }
+.extra-row input { width:100%; }
+.billing-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:14px; }
+.billing-card { border:1px solid #383431; border-radius:9px; padding:14px; display:grid; gap:10px; align-content:start; }
+.billing-card h3 { margin:0; font-size:15px; }
+.billing-form { display:grid; gap:8px; } .billing-form label { display:grid; gap:4px; font-size:13px; font-weight:700; }
+.billing-inline { display:flex; gap:6px; flex-wrap:wrap; }
+.billing-steps { margin:0; padding-left:18px; font-size:13px; display:grid; gap:4px; }
+.billing-steps code, .billing-form code { word-break:break-all; font-size:12px; }
+.billing-card a { color: var(--accent-hover); font-weight:700; }
+.terms-notes { display:grid; gap:6px; font-weight:700; font-size:13px; } .terms-notes textarea { width:100%; }
+.quote-kind-switch { display:inline-flex; border:1px solid #4a4541; border-radius:99px; overflow:hidden; }
+.quote-kind-switch button { padding:7px 14px; border:0; background:transparent; color:inherit; font:inherit; font-weight:700; cursor:pointer; }
+.quote-kind-switch button.active { background:var(--accent); color:#fff; }
+@media (max-width:620px) { .invoice-row { grid-template-columns:1fr auto; } .extra-row { grid-template-columns:1fr; } }

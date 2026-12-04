@@ -1,0 +1,31 @@
+{% set b = billing_view %}
+<section class="panel section-panel billing-settings" id="billing">
+  <div class="section-title"><div><span class="eyebrow">Invoices &amp; payments</span><h2>Email (Gmail) and card payments (Stripe)</h2>
+    <p class="muted">Invoices and approval links are emailed to clients from your Google Workspace mailbox. Card payments go through your Stripe account. Keys are stored encrypted and never shown again.</p></div>
+    <span class="status-pill {{ 'status-active' if b.gmail_ready else 'status-completed' }}">{{ 'Gmail: ' + b.gmail_address if b.gmail_ready else 'Gmail not connected' }}</span></div>
+  <div class="billing-grid">
+    <div class="billing-card"><h3>Gmail (Google Workspace)</h3>
+      {% if b.gmail_ready %}<p>✓ Connected: invoices go out from <b>{{ b.gmail_address }}</b>.</p>
+        <form method="POST" action="{{ url_for('billing_test_email') }}" class="billing-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="email" name="to" placeholder="you@yourcompany.com" required aria-label="Send a test email to"><button class="btn btn-small btn-secondary">Send a test email</button></form>
+        <form method="POST" action="{{ url_for('billing_google_disconnect') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-small btn-ghost">Disconnect Gmail</button></form>
+      {% else %}<ol class="billing-steps"><li>In <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud console</a>, make a project and turn on the <b>Gmail API</b>.</li>
+        <li>OAuth consent screen: User type <b>Internal</b> (your Workspace only).</li>
+        <li>Credentials → Create credentials → OAuth client ID → <b>Web application</b>. Authorized redirect URI:<br><code>{{ b.callback }}</code></li>
+        <li>Paste the Client ID and secret here and press Connect Gmail; sign in with the mailbox invoices should come from.</li></ol>{% endif %}
+      <form method="POST" action="{{ url_for('billing_google_keys') }}" class="billing-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Client ID<input name="client_id" value="{{ b.google_client_id }}" autocomplete="off" required></label>
+        <label>Client secret<input name="client_secret" type="password" autocomplete="off" placeholder="{{ 'Saved (paste a new one to change it)' if b.google_client_id else '' }}"></label>
+        <button class="btn btn-primary">{{ 'Connect Gmail again' if b.gmail_ready else 'Connect Gmail' }}</button></form></div>
+    <div class="billing-card"><h3>Stripe (credit cards)</h3>
+      {% if b.stripe_ready %}<p>✓ Set up{% if b.stripe_account %}: <b>{{ b.stripe_account }}</b>{% endif %} ({{ 'test mode: no real money' if b.stripe_mode == 'test' else 'live' }}). Clients see Pay by credit card.</p>{% else %}<p>Paste your Stripe secret key (Stripe Dashboard → Developers → API keys). Until then clients only see Pay by check.</p>{% endif %}
+      <form method="POST" action="{{ url_for('billing_stripe_keys') }}" class="billing-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Secret key<input name="secret_key" type="password" autocomplete="off" placeholder="{{ 'Saved (paste a new one to change it)' if b.stripe_ready else 'sk_live_…' }}"></label>
+        <label>Webhook signing secret <small class="muted">(optional, recommended)</small><input name="webhook_secret" type="password" autocomplete="off" placeholder="{{ 'Saved' if b.stripe_hook else 'whsec_…' }}"><small class="muted">Stripe → Developers → Webhooks → Add endpoint <code>{{ b.webhook_url }}</code>, event <code>checkout.session.completed</code>. Payments are also checked when the client comes back from Stripe.</small></label>
+        <button class="btn btn-primary">Save Stripe</button></form>
+      {% if b.stripe_ready %}<form method="POST" action="{{ url_for('billing_stripe_remove') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-small btn-ghost">Remove Stripe</button></form>{% endif %}</div>
+    <div class="billing-card"><h3>Paying by check</h3>
+      <form method="POST" action="{{ url_for('billing_details') }}" class="billing-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>What clients are told<textarea name="check_instructions" rows="3" placeholder="{{ b.check_default }}">{{ b.check_instructions }}</textarea></label>
+        <button class="btn btn-secondary">Save</button></form></div>
+  </div>
+</section>
