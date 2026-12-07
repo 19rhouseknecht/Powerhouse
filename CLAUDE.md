@@ -77,7 +77,7 @@ Pricing Sheet item while it has none, so that part is never asked about again. *
 done is by human it should just do it not run it through ai")**: nothing the office does by hand runs the AI. Mike is asked only
 by the Ask Mike for times button (`data-labor-ask`), never on page load, at most `MIKE_LABOR_TIMEOUT` s, no retries. "Type it in"
 takes a labor time (`typed_labor_<i>`); a labor time typed there or changed on an option's line is kept on the Pricing Sheet item
-for good. Every OpenAI client is `_limited_openai` (`AI_DEFAULT_TIMEOUT`, no retries unless a call says otherwise).
+for good. **1.58.3**: "Type it in" also takes where to get it (`typed_link_<i>`, optional): a link becomes the item's `product_url` and the line's source (`set_line_source`), a few words go to the item's notes and the line's `source_note`. Every OpenAI client is `_limited_openai` (`AI_DEFAULT_TIMEOUT`, no retries unless a call says otherwise).
 
 ## Archived jobs (1.56.0)
 A job is archived with a reason (`archive_job`, `JOB_ARCHIVE_REASONS` + optional words; `Job.archived_at`, `archive_reason`,

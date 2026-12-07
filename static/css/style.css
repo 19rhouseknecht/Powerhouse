@@ -2166,3 +2166,11 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .server-error-list strong { display: block; overflow-wrap: anywhere; }
 .server-error-list small { color: var(--muted); overflow-wrap: anywhere; }
 .server-error-list pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; max-height: 320px; overflow: auto; background: var(--bg); padding: 8px; border-radius: 6px; }
+
+/* 1.58.3 — Type it in: every box stays inside its column; two columns on a phone */
+.type-it-in-grid input { width: 100%; min-width: 0; box-sizing: border-box; }
+.type-it-in-grid .wide { grid-column: 1 / -1; }
+.type-it-in-grid .label-note { font-weight: 400; }
+@media (max-width: 640px) { .type-it-in-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.type-it-in-grid .type-it-in-save { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
+.type-it-in-grid .type-it-in-save input { width: auto; }

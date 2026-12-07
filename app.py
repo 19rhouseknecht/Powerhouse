@@ -8817,7 +8817,7 @@ def _note_line_source(line, item):
     """Remember where a line's price came from: Cooper's page and part number (or the Pricing Sheet), the price then, and when."""
     line.source_item_id = item.id
     line.source_url = (item.product_url or "")[:400]
-    line.source_note = (f"Cooper {item.cooper_part_number}" if item.cooper_part_number else "Pricing Sheet")[:255]
+    line.source_note = (f"Cooper {item.cooper_part_number}" if item.cooper_part_number else "" if item.product_url else "Pricing Sheet")[:255]
     line.source_price = item.price
     line.source_at = datetime.utcnow()
 
@@ -10338,6 +10338,8 @@ def type_missing_item(quote_id):
     unit = (request.form.get(f"typed_unit_{index}", "").strip() or "ea")[:40]
     price = _num(request.form.get(f"typed_price_{index}"))
     labor = _num(request.form.get(f"typed_labor_{index}"))          # hours per unit, typed by the office (blank: none yet)
+    where = " ".join(request.form.get(f"typed_link_{index}", "").split())[:400]     # a link or a few words: where to get it
+    is_link = bool(re.match(r"https?://", where, re.IGNORECASE))
     if not lines or not name:
         flash("That item is no longer waiting for a price.", "error")
         return redirect(back)
@@ -10350,6 +10352,10 @@ def type_missing_item(quote_id):
             item = PriceItem(name=name, lookup_key=lookup, category="Added on quotes", unit=unit, price=price, labor_hours_per_unit=labor or 0,
                              notes=f"Typed in on the quote for job #{quote.job.job_number}")
             db.session.add(item); db.session.flush()
+        if where and is_link:
+            item.product_url = where                              # the item's own link from now on
+        elif where:
+            item.notes = f"Where to get it: {where}"[:255]
         elif labor is not None:
             item.labor_hours_per_unit = labor                     # what the office typed is the item's labor from now on
     rate = quote.labor_rate
@@ -10367,6 +10373,9 @@ def type_missing_item(quote_id):
             line.labor_rate_snapshot = rate; line.unit_price = price + (labor or 0) * rate
         else:
             line.service_name = name
+        if where and price is not None:
+            db.session.flush()                                    # the item's own source first, then what was typed
+            set_line_source(line, where, line.material_unit_price if line.material_unit_price is not None else price)
     db.session.flush()
     for said in put_options_in_price_order(quote):
         quote.messages.append(QuoteMessage(role="assistant", content=said))
