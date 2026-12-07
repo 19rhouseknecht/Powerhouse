@@ -2174,3 +2174,8 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 @media (max-width: 640px) { .type-it-in-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .type-it-in-grid .type-it-in-save { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
 .type-it-in-grid .type-it-in-save input { width: auto; }
+/* 1.58.4 — likely matches still being looked for (the page did not wait for them) */
+.sheet-picks-pending { margin: 6px 0; font-size: .9rem; color: #9fb3c8; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sheet-picks-pending small { color: #7b8ea3; }
+.spinner-dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin-dot .8s linear infinite; }
+@keyframes spin-dot { to { transform: rotate(360deg); } }

@@ -504,3 +504,5 @@
 :where(html[data-theme="modern"]) .watch-list li.watch-terms { border-left-color: #42f3b8; }
 :where(html[data-theme="modern"]) .watch-kind { background: #f0eef6; color: #1b1825; }
 :where(html[data-theme="modern"]) .pick-list { box-shadow: 0 12px 28px rgba(30, 22, 70, 0.122); }
+:where(html[data-theme="modern"]) .sheet-picks-pending { color: #2f4255; }
+:where(html[data-theme="modern"]) .sheet-picks-pending small { color: #676185; }
