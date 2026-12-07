@@ -32,6 +32,11 @@
         </div>
         <div class="needs-price-foot">{% if row.material is not none %}<small class="needs-price-guess">Caden's guess: ${{ '%.2f'|format(row.material) }}/{{ row.unit }}{% if row.reason %} ({{ row.reason }}){% endif %}. Only a hint: a price must come from the Pricing Sheet.</small>{% endif %}
           <a class="needs-price-add" href="{{ url_for('pricing_sheet', add=row.name, next=request.path ~ '#needs-price') }}#add-item">Not on the Pricing Sheet? Add it there ↗</a></div>
+        {% if api_ready %}<div class="web-price" data-web-price data-index="{{ row_index }}" data-key="{{ row.key }}" data-name="{{ row.name }}" data-found="{{ web_prices.get(row.key, {})|tojson|forceescape }}">
+          <button type="button" class="btn btn-small btn-secondary" data-web-go>🌐 Find a price online</button><span class="web-price-said" data-web-said aria-live="polite"></span>
+          <input type="hidden" name="typed_image_{{ row_index }}" value="" data-web-image>
+          <div data-web-result></div>
+        </div>{% endif %}
         <details class="type-it-in"><summary>Can't find it? Type it in</summary>
           <div class="type-it-in-grid">
             <label class="wide">Name<input name="typed_name_{{ row_index }}" value="{{ row.name }}" maxlength="180"></label>
@@ -43,9 +48,75 @@
           </div></details>
       </div>{% endfor %}
     </div>
-    <div class="needs-price-actions">{% set all_parts = [] %}{% for row in pricing_rows %}{% for c in row.candidates %}{% if c.part %}{% set _ = all_parts.append(c.id|string) %}{% endif %}{% endfor %}{% endfor %}{% if is_admin() and all_parts %}<button type="button" class="btn btn-secondary" data-cooper-update="{{ all_parts|unique|join(',') }}">⟳ Update all matches from Cooper</button><span class="cooper-refresh-said" data-cooper-said aria-live="polite"></span>{% endif %}<small>Use this prices an item from the Pricing Sheet right away. Nothing on this panel types a price or creates a Pricing Sheet item.</small></div>
+    <div class="needs-price-actions">{% if api_ready and pricing_rows|length > 1 %}<button type="button" class="btn btn-secondary" data-web-all>🌐 Find prices online for all {{ pricing_rows|length }}</button>{% endif %}{% set all_parts = [] %}{% for row in pricing_rows %}{% for c in row.candidates %}{% if c.part %}{% set _ = all_parts.append(c.id|string) %}{% endif %}{% endfor %}{% endfor %}{% if is_admin() and all_parts %}<button type="button" class="btn btn-secondary" data-cooper-update="{{ all_parts|unique|join(',') }}">⟳ Update all matches from Cooper</button><span class="cooper-refresh-said" data-cooper-said aria-live="polite"></span>{% endif %}<small>Use this prices an item from the Pricing Sheet right away. Nothing on this panel types a price or creates a Pricing Sheet item.</small></div>
   </form>
 </section>
+<script>
+(function () {           /* 1.60.0: Find a price online: one AI web search per item (only when pressed), shown with its picture and a link to the
+                            store's page; Use this price saves it through Type it in (on the Pricing Sheet for next time, with the link and picture) */
+  var url = {{ url_for('quote_web_price', quote_id=quote.id)|tojson }}, csrf = {{ csrf_token()|tojson }};
+  function money(n) { return '$' + Number(n).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
+  function draw(box, find) {
+    var out = box.querySelector('[data-web-result]'), said = box.querySelector('[data-web-said]');
+    out.replaceChildren();
+    if (!find || !Object.keys(find).length) return;
+    if (!find.found) { said.textContent = find.note || 'Nothing with a price was found online.'; return; }
+    said.textContent = '';
+    var card = document.createElement('div'); card.className = 'web-find';
+    if (find.image) {
+      var pic = document.createElement('img'); pic.className = 'web-find-pic'; pic.src = find.image; pic.alt = ''; pic.loading = 'lazy'; pic.referrerPolicy = 'no-referrer';
+      pic.addEventListener('error', function () { pic.remove(); });
+      card.append(pic);
+    }
+    var words = document.createElement('div'); words.className = 'web-find-words';
+    var name = document.createElement('b'); name.textContent = find.name;
+    var line = document.createElement('span'); line.textContent = money(find.price) + ' / ' + (find.unit || 'ea') + ' at ' + find.store + (find.part ? ' · #' + find.part : '');
+    var link = document.createElement('a'); link.href = find.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.className = 'web-find-link';
+    link.textContent = 'View it at ' + find.store + ' ↗';
+    var check = document.createElement('small');
+    check.className = find.seen === true ? 'web-seen' : 'web-unseen';
+    check.textContent = find.seen === true ? '✓ Price seen on the store’s page' : find.seen === false ? 'The price wasn’t on the page when checked: open the link to be sure' : 'The store wouldn’t show its page to the site: open the link to be sure';
+    words.append(name, line, link, check);
+    if (find.note) { var note = document.createElement('small'); note.className = 'muted'; note.textContent = find.note; words.append(note); }
+    var use = document.createElement('button'); use.type = 'button'; use.className = 'btn btn-small btn-primary'; use.textContent = 'Use this price';
+    use.title = 'Prices it on the quote and saves the item (with its link and picture) on the Pricing Sheet for next time';
+    use.addEventListener('click', function () {
+      var cardEl = box.closest('.needs-price-card'), i = box.getAttribute('data-index');
+      function put(field, value) { var f = cardEl.querySelector('[name="' + field + '_' + i + '"]'); if (f) f.value = value; }
+      put('typed_name', find.name); put('typed_price', Number(find.price).toFixed(2)); put('typed_unit', find.unit || 'ea'); put('typed_link', find.url);
+      box.querySelector('[data-web-image]').value = find.image || '';
+      var save = cardEl.querySelector('[name="typed_save_' + i + '"]'); if (save) save.checked = true;
+      cardEl.querySelector('button[name="typed"]').click();
+    });
+    card.append(words, use); out.append(card);
+  }
+  function ask(box) {
+    var go = box.querySelector('[data-web-go]'), said = box.querySelector('[data-web-said]');
+    go.disabled = true; said.innerHTML = '<span class="spinner-dot" aria-hidden="true"></span> Searching the web for a price (up to a minute or so)…';
+    var body = new FormData(); body.append('csrf_token', csrf); body.append('key', box.getAttribute('data-key')); body.append('name', box.getAttribute('data-name'));
+    return fetch(url, {method: 'POST', body: body, headers: {'Accept': 'application/json'}, credentials: 'same-origin'})
+      .then(function (r) { return r.json().then(function (d) { return [r.ok, d]; }); })
+      .then(function (res) { go.disabled = false; go.textContent = '🌐 Search again'; if (!res[0]) { said.textContent = res[1].error || 'The search failed.'; return; } draw(box, res[1]); })
+      .catch(function () { go.disabled = false; said.textContent = 'The search didn’t answer. Try again.'; });
+  }
+  var boxes = Array.prototype.slice.call(document.querySelectorAll('[data-web-price]'));
+  boxes.forEach(function (box) {
+    var kept = {}; try { kept = JSON.parse(box.getAttribute('data-found') || '{}'); } catch (e) {}
+    if (kept && kept.found !== undefined) { draw(box, kept); box.querySelector('[data-web-go]').textContent = '🌐 Search again'; }
+    box.querySelector('[data-web-go]').addEventListener('click', function () { ask(box); });
+  });
+  var all = document.querySelector('[data-web-all]');
+  if (all) all.addEventListener('click', function () {
+    all.disabled = true;
+    var todo = boxes.filter(function (b) { return !b.querySelector('.web-find'); }), n = 0;
+    (function next() {
+      if (n >= todo.length) { all.disabled = false; all.textContent = '🌐 Done: ' + todo.length + ' searched'; return; }
+      all.textContent = '🌐 Searching ' + (n + 1) + ' of ' + todo.length + '…';
+      ask(todo[n++]).then(next);
+    })();
+  });
+})();
+</script>
 <script>
 (function () {           /* 1.58.4: the likely matches the page did not wait for are asked for after it opens, a few seconds at a time */
   var section = document.querySelector('[data-matches-url]');
