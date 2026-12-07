@@ -514,3 +514,8 @@
 :where(html[data-theme="modern"]) .web-find-pic { background: #16141f; }
 :where(html[data-theme="modern"]) .web-seen { color: #28cf92; }
 :where(html[data-theme="modern"]) .web-unseen { color: #dfa100; }
+:where(html[data-theme="modern"]) .line-markup-said { color: #003f85; }
+:where(html[data-theme="modern"]) .info-quote-line { border: 1px dashed #e3ebf2; }
+:where(html[data-theme="modern"]) .info-quote-line small { color: #524d6b; }
+:where(html[data-theme="modern"]) .manual-line-editor section.info-quote-line { border-color: #e3ebf2; }
+:where(html[data-theme="modern"]) .manual-line-editor section.info-quote-line > small { color: #524d6b; }

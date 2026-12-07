@@ -13,6 +13,12 @@
   <section class="panel form-section"><div class="form-section-number">3</div><div class="form-section-content"><div class="section-title"><div><h2>Tools & equipment</h2><p class="muted">Select from the Tools library. Rental costs are automatically included in this Service price.</p></div><button class="btn btn-secondary btn-small" type="button" data-add-row="tools">＋ Add tool</button></div><div class="repeater" id="tools-rows">
     {% if service and service.tools %}{% for tool in service.tools %}{% include '_tool_row.html' %}{% endfor %}{% else %}{% include '_tool_row.html' %}{% endif %}
   </div></div></section>
+  {% set sent_info = form.getlist('info_line[]') if form.getlist is defined and form.get('info_sent') else (service.info_lines if service else []) %}
+  <section class="panel form-section info-lines-section"><div class="form-section-number">ℹ</div><div class="form-section-content"><div class="section-title"><div><h2>Information lines</h2><p class="muted">Lines with no cost, for the quote: what's included, what's not, notes the client should read. They're listed on every quote that uses this Service.</p></div></div>
+    <input type="hidden" name="info_sent" value="1">
+    <div class="info-lines" data-info-lines>{% for text in sent_info %}<div class="info-line-row"><input name="info_line[]" value="{{ text }}" maxlength="300" aria-label="Information line"><button type="button" class="btn btn-ghost btn-small" data-info-remove aria-label="Remove this line">✕</button></div>{% endfor %}</div>
+    <button class="btn btn-secondary btn-small" type="button" data-info-add>＋ Add an information line</button>
+  </div></section>
   <section class="panel form-section"><div class="form-section-number">4</div><div class="form-section-content"><h2>Service drawing</h2><p class="muted">Upload the field example for this quantity. PNG, JPG, WEBP, GIF, or PDF; up to 12 MB.</p><label class="upload-box"><input type="file" name="drawing" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"><span>▧</span><strong>{{ 'Replace current drawing' if service and service.drawing_filename else 'Choose a drawing' }}</strong><small data-file-name>{{ service.drawing_filename if service and service.drawing_filename else 'or drag a file here' }}</small></label></div></section>
   {% set sent_titles = form.getlist('step_title[]') if form.getlist is defined and not service else [] %}{% set sent_bodies = form.getlist('step_body[]') if form.getlist is defined else [] %}
   {% set steps_on = (form.get('has_steps') == 'on') if form.getlist is defined and form.get('name') is not none else (service.has_steps if service else false) %}
@@ -31,6 +37,22 @@
   </div></section>
   <div class="form-actions"><a class="btn btn-secondary" href="{{ url_for('service_detail', service_id=service.id) if service else url_for('services') }}">Cancel</a><button class="btn btn-primary" type="submit">{{ 'Save changes' if service else 'Create service' }}</button></div>
 </form>
+<script>
+(function () {           /* information lines: add and remove rows (no cost; saved with the Service) */
+  var list = document.querySelector('[data-info-lines]'), add = document.querySelector('[data-info-add]');
+  if (!list || !add) return;
+  function row(text) {
+    var div = document.createElement('div'); div.className = 'info-line-row';
+    var input = document.createElement('input'); input.name = 'info_line[]'; input.maxLength = 300; input.value = text || '';
+    input.placeholder = 'Permit and inspection included'; input.setAttribute('aria-label', 'Information line');
+    var x = document.createElement('button'); x.type = 'button'; x.className = 'btn btn-ghost btn-small'; x.setAttribute('data-info-remove', ''); x.setAttribute('aria-label', 'Remove this line'); x.textContent = '✕';
+    div.appendChild(input); div.appendChild(x); list.appendChild(div); return input;
+  }
+  add.addEventListener('click', function () { row('').focus(); });
+  list.addEventListener('click', function (e) { var b = e.target.closest('[data-info-remove]'); if (b) b.parentNode.remove(); });
+  list.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.name === 'info_line[]') { e.preventDefault(); row('').focus(); } });
+})();
+</script>
 <script src="{{ url_for('static', filename='js/image-crop.js', v=asset_version) }}"></script>
 <template id="step-row-template">{% with key='KEY', number='N', step=none, title='', body='' %}{% include '_step_row.html' %}{% endwith %}</template>
 <template id="item-row-template">{% include '_item_row.html' %}</template><template id="tool-row-template">{% include '_tool_row.html' %}</template>

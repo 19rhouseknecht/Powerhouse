@@ -134,6 +134,7 @@ class Service(db.Model):
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     has_steps = db.Column(db.Boolean, nullable=False, default=False)          # "This service has step-by-step instructions"
     drawing_spots_json = db.Column(db.Text, nullable=False, default="")       # where each part is on the drawing: {spot_key: [{x, y}]} in % of the picture
+    info_json = db.Column(db.Text, nullable=False, default="")                # 1.61.0: information lines, no cost: ["Permit and inspection included", …]
     items = db.relationship("ServiceItem", backref=db.backref("service", lazy="joined"), cascade="all, delete-orphan", order_by="ServiceItem.position", lazy="selectin")
     tools = db.relationship("ServiceTool", backref="service", cascade="all, delete-orphan", order_by="ServiceTool.position", lazy="selectin")
     steps = db.relationship("ServiceStep", backref="service", cascade="all, delete-orphan", order_by="ServiceStep.position")
@@ -149,6 +150,14 @@ class Service(db.Model):
         except ValueError:
             return {}
         return value if isinstance(value, dict) else {}
+
+    @property
+    def info_lines(self):
+        try:
+            value = json.loads(self.info_json or "[]")
+        except ValueError:
+            return []
+        return [str(v) for v in value if str(v).strip()] if isinstance(value, list) else []
 
     @property
     def drawing_is_picture(self):
@@ -1498,6 +1507,23 @@ class QuoteOption(db.Model):
     def has_missing_price(self):
         return any(line.is_missing for line in self.lines)
 
+    @property
+    def info_rows(self):
+        """1.61.0: the information lines of this option's Services (no cost), each once, never one the bullets already say:
+        [{"text", "service"}]."""
+        said = {canonical_item_name(b) for b in self.bullets}
+        found = []
+        for line in self.lines:
+            for text in line.info_lines:
+                key = canonical_item_name(text)
+                if key and key not in said:
+                    said.add(key); found.append({"text": text, "service": line.service_name})
+        return found
+
+    @property
+    def info_lines(self):
+        return [row["text"] for row in self.info_rows]
+
 
 class QuoteOptionService(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -1519,6 +1545,7 @@ class QuoteOptionService(db.Model):
     source_price = db.Column(db.Float, nullable=True)                         # the price it had there, then
     source_at = db.Column(db.DateTime, nullable=True)                         # when it was taken
     source_item_id = db.Column(db.Integer, nullable=True)                     # the Pricing Sheet item the source was read from
+    markup_pct = db.Column(db.Float, nullable=False, default=0)               # 1.61.0: mark-up % on this line's part cost × quantity only, never labor
     service = db.relationship("Service")
     price_item = db.relationship("PriceItem", back_populates="quote_lines")
     parts = db.relationship("QuoteLinePart", cascade="all, delete-orphan", order_by="QuoteLinePart.position", lazy="selectin")
@@ -1570,13 +1597,33 @@ class QuoteOptionService(db.Model):
     @property
     def total(self):
         if self.material_unit_price is None:
-            return (self.multiplier or 0) * (self.unit_price or 0)
+            return self.material_total
         return self.material_total + self.labor_total
 
     @property
-    def material_total(self):
+    def part_cost(self):
+        """The parts at cost: quantity × the part's unit price, before this line's mark-up."""
         unit_material = self.unit_price if self.material_unit_price is None else self.material_unit_price
         return (self.multiplier or 0) * (unit_material or 0)
+
+    @property
+    def unit_total(self):
+        """What one unit of this line comes to, mark-up included (the draft's "2 × $…")."""
+        return self.total / self.multiplier if self.multiplier else (self.unit_price or 0)
+
+    @property
+    def markup_amount(self):
+        """1.61.0: the line's mark-up, on the part cost × quantity only (labor is never marked up)."""
+        return self.part_cost * max(self.markup_pct or 0, 0) / 100
+
+    @property
+    def material_total(self):
+        return self.part_cost + self.markup_amount
+
+    @property
+    def info_lines(self):
+        """A Service line's information lines (no cost): what the Service lists for the quote and the client."""
+        return self.service.info_lines if self.service_id and self.service else []
 
     @property
     def labor_hours(self):
@@ -2988,7 +3035,7 @@ def duplicate_service(service_id):
     copy = Service(name=copy_name(source.name), category=source.category, description=source.description,
                    example_quantity=source.example_quantity, estimated_labor_hours=source.estimated_labor_hours,
                    has_steps=source.has_steps, drawing_filename=_copy_service_file(source.drawing_filename),
-                   drawing_spots_json=source.drawing_spots_json if source.drawing_filename else "")
+                   drawing_spots_json=source.drawing_spots_json if source.drawing_filename else "", info_json=source.info_json or "")
     db.session.add(copy)
     for item in source.items:
         row = ServiceItem(name=item.name, quantity=item.quantity, unit=item.unit, unit_price=item.unit_price, notes=item.notes, position=item.position)
@@ -3912,6 +3959,7 @@ def edit_quote_option(option_id):
     materials = request.form.getlist("line_material[]")
     labor_hours = request.form.getlist("line_labor_hours[]")
     sources = request.form.getlist("line_source[]")
+    markups = request.form.getlist("line_markup[]")
     delete_line_ids = set(request.form.getlist("delete_line_ids"))
     option_lines = {str(line.id): line for line in option.lines}
     commercial = quote.kind == "commercial"
@@ -3933,6 +3981,8 @@ def edit_quote_option(option_id):
             line.labor_hours_per_unit = hours
             line.labor_rate_snapshot = quote.labor_rate
             line.unit_price = material + (hours * line.labor_rate_snapshot)
+            if index < len(markups):
+                line.markup_pct = clean_markup(markups[index])
             line.manually_edited = True
             if index < len(sources):
                 set_line_source(line, sources[index], material)
@@ -3947,7 +3997,8 @@ def edit_quote_option(option_id):
             if new_quantity <= 0 or new_material < 0 or new_labor < 0:
                 raise ValueError
             rate = get_labor_rate()
-            line = QuoteOptionService(service_name=new_name, example_quantity="Pricing pending", multiplier=new_quantity, unit_price=0, manually_edited=True, position=len(option.lines))
+            line = QuoteOptionService(service_name=new_name, example_quantity="Pricing pending", multiplier=new_quantity, unit_price=0, manually_edited=True, position=len(option.lines),
+                                      markup_pct=clean_markup(request.form.get("new_line_markup", "")))
             option.lines.append(line)               # listed under Needs a price, to be matched to the Pricing Sheet
             if commercial and (new_material > 0 or new_labor > 0):
                 line.material_unit_price = new_material; line.labor_hours_per_unit = new_labor; line.labor_rate_snapshot = quote.labor_rate
@@ -3959,12 +4010,27 @@ def edit_quote_option(option_id):
                     price_line_from_item(line, match[0][1])
     except (ValueError, IndexError):
         db.session.rollback()
-        flash("Quantities must be greater than zero, and material prices and labor hours cannot be negative.", "error")
+        flash("Quantities must be greater than zero; material prices, labor hours and mark-ups cannot be negative (a mark-up is at most %g%%)." % MARKUP_MAX, "error")
         return redirect(url_for("quote_assistant", job_id=quote.job_id))
     quote.messages.append(QuoteMessage(role="user", content=f'Manual option edit: {option.tier} is now titled "{option.title}" with updated wording, quantities, material pricing, and labor. Preserve these decisions if the quote is reworked.'))
     db.session.commit()
     flash(f"Saved the {option.tier} option.", "success")
     return redirect(url_for("quote_assistant", job_id=quote.job_id) + f"#option-{option.id}")
+
+
+MARKUP_MAX = 1000          # 1.61.0: a line's mark-up %, on the part cost only
+app.jinja_env.globals["MARKUP_MAX"] = MARKUP_MAX
+
+
+def clean_markup(value):
+    """A typed mark-up %: blank is 0; negative, over MARKUP_MAX or not a number is refused (ValueError)."""
+    text = str(value or "").strip().rstrip("%").strip()
+    if not text:
+        return 0.0
+    pct = float(text)
+    if pct != pct or pct < 0 or pct > MARKUP_MAX:
+        raise ValueError
+    return round(pct, 4)
 
 
 @app.route("/quotes/<int:quote_id>/repair-missing", methods=["POST"])
@@ -4389,6 +4455,7 @@ def capture_manual_quote_edits(quote):
                 "labor_hours_per_unit": line.labor_hours_per_unit,
                 "labor_rate_snapshot": line.labor_rate_snapshot,
                 "manual_priced": line.manual_priced,
+                "markup_pct": line.markup_pct or 0,
                 "position": line.position,
             } for line in option.lines if line.manually_edited],
         }
@@ -4441,6 +4508,7 @@ def restore_manual_quote_edits(quote, snapshots):
             line.material_unit_price = saved["material_unit_price"]
             line.labor_hours_per_unit = saved["labor_hours_per_unit"]
             line.labor_rate_snapshot = saved["labor_rate_snapshot"]
+            line.markup_pct = saved.get("markup_pct") or 0
             line.manual_priced = saved["manual_priced"] or (saved["service_id"] is None and saved["price_item_id"] is None)
             line.manually_edited = True
 
@@ -11128,6 +11196,9 @@ def save_service_steps(service):
     return None
 
 
+INFO_LINES_MAX = 40        # 1.61.0: a Service's information lines (no cost)
+
+
 def populate_service_from_form(service):
     name = request.form.get("name", "").strip()
     if not name:
@@ -11156,6 +11227,8 @@ def populate_service_from_form(service):
         drawing.save(os.path.join(upload_dir, unique_name))
         service.drawing_filename = unique_name
 
+    if request.form.get("info_sent"):
+        service.info_json = json.dumps([t.strip()[:300] for t in request.form.getlist("info_line[]") if t.strip()][:INFO_LINES_MAX])
     error = save_service_steps(service)
     if error:
         return error
@@ -13200,6 +13273,8 @@ with app.app_context():
     add_column_if_missing("role", "view_sales", "BOOLEAN NOT NULL DEFAULT 1")
     add_column_if_missing("quote_option_service", "price_item_id", "INTEGER")
     add_column_if_missing("quote_option_service", "material_unit_price", "FLOAT")
+    add_column_if_missing("quote_option_service", "markup_pct", "FLOAT NOT NULL DEFAULT 0")
+    add_column_if_missing("service", "info_json", "TEXT NOT NULL DEFAULT ''")
     add_column_if_missing("quote_option_service", "labor_hours_per_unit", "FLOAT NOT NULL DEFAULT 0")
     add_column_if_missing("quote_option_service", "labor_rate_snapshot", "FLOAT NOT NULL DEFAULT 0")
     add_column_if_missing("quote_option_service", "manual_priced", "BOOLEAN NOT NULL DEFAULT 0")
