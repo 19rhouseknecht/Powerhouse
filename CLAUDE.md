@@ -132,3 +132,11 @@ every other page that saves waits up to 30 s and then fails (500). Caden's heart
 session holds it (`session_is_writing`) and wait at most `SIDE_WRITE_WAIT_MS`. Commit before any AI call, network call or long
 loop. `tests/test_every_page.py` opens every GET address (admin and crew, real ids and missing ones) and fails on any 500:
 keep it passing; a new page is covered by itself.
+**A quote opens at once (1.58.4, the user, Dec 7, 2026: "it should just be pulling from the database, it should be instant")**: the
+quote page never waits on the Pricing Sheet search. `build_missing_quote_groups(quote, seconds=MATCHES_PAGE_SECONDS)` looks for
+likely matches (`sheet_matches`) for at most that long; the rest are `matches_pending` and the open page asks for them
+(`quote_likely_matches`, `MATCHES_ASK_SECONDS` a time, then reloads unless something was typed). What is found is kept on the
+quote (`Quote.sheet_matches_json`, `kept_sheet_matches`, `MATCHES_KEEP_HOURS`), written with one UPDATE after the search, only by
+the page and its asks. The full Services list is on the page once (`#all-services-options`), never per unpriced item; name
+comparisons go through `similar()` (cheap bounds first). Never put a Pricing Sheet search, network call or AI call back on a
+page load. `tests/test_quote_opens_fast.py`.

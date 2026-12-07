@@ -1271,6 +1271,7 @@ class Quote(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     confirmed_at = db.Column(db.DateTime, nullable=True)
     pricing_needed_json = db.Column(db.Text, nullable=False, default="")    # Caden's suggested prices for unpriced items
+    sheet_matches_json = db.Column(db.Text, nullable=False, default="")     # 1.58.4: likely Pricing Sheet matches found for its unpriced items, kept
     labor_suggest_json = db.Column(db.Text, nullable=False, default="")     # Mike's suggested labor times: {price_item_id: {hours, reason}}
     scope_json = db.Column(db.Text, nullable=False, default="")             # how Caden worked the job out: {site, assumptions, tiers: [{tier, intent, components}]}
     review_json = db.Column(db.Text, nullable=False, default="")            # Caleb's peer review of the draft: {approved, summary, findings, rounds, fixed}
@@ -3363,7 +3364,7 @@ def quote_assistant(job_id):
         start_caden(quote, answer_quote_message)
         return redirect(url_for("quote_assistant", job_id=job.id) + "#caden")
 
-    missing_groups = build_missing_quote_groups(quote) if quote.options else []
+    missing_groups = build_missing_quote_groups(quote, seconds=MATCHES_PAGE_SECONDS) if quote.options else []
     pricing_rows = pricing_needed_rows(quote, missing_groups) if quote.options else []
     shown = {c["id"] for row in pricing_rows for c in row["candidates"] if not c["image"]}
     shown |= {line.price_item_id for option in quote.options for line in option.lines if line.price_item_id and line.price_item and not line.price_item.image_path}
@@ -3374,6 +3375,17 @@ def quote_assistant(job_id):
                            lighting_room=quote.lighting_room, lighting_types=lighting.ROOM_TYPES, lighting_fields=lighting.FIELDS, lighting_shapes=lighting.SHAPES,
                            lighting_plans=lighting_plans_for(quote)[1], lights_missing=lights_without_lumens() if quote.lighting_room or request.args.get("lighting") else [],
                            sheet_categories=[row[0] for row in db.session.query(PriceItem.category).filter(PriceItem.category != UNCONFIRMED).distinct().order_by(PriceItem.category)])
+
+
+@app.route("/quotes/<int:quote_id>/likely-matches", methods=["POST"])
+@login_required
+def quote_likely_matches(quote_id):
+    """The open quote page asks for the likely matches it did not wait for (1.58.4): a few seconds' worth per ask, kept on
+    the quote; {"left": how many still to look for}. The page reloads its Needs a price list when none are left."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    groups = build_missing_quote_groups(quote, seconds=MATCHES_ASK_SECONDS) if quote.options else []
+    return jsonify({"left": sum(1 for group in groups if group.get("matches_pending"))})
 
 
 @app.route("/quotes/<int:quote_id>/caden-stop", methods=["POST"])
@@ -3499,30 +3511,90 @@ def manual_quote_file(outcome_id):
     return send_from_directory(os.path.join(basedir, "static", "uploads", "agents", str(caden.id)), outcome.stored_name, as_attachment=request.args.get("download") == "1")
 
 
-def build_missing_quote_groups(quote):
+MATCHES_KEEP_HOURS = 12         # likely matches kept on a quote are looked for again after this
+MATCHES_PAGE_SECONDS = 1        # a quote page spends at most this long looking for likely matches; the page asks for the rest
+MATCHES_ASK_SECONDS = 8         # each time the open page asks for more (quote_likely_matches)
+
+
+def kept_sheet_matches(quote):
+    """{group key: {"ids": [...], "at": unix time}} kept on the quote, the stale ones left out."""
+    try:
+        kept = json.loads(quote.sheet_matches_json or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(kept, dict):
+        return {}
+    fresh = time.time() - MATCHES_KEEP_HOURS * 3600
+    return {key: row for key, row in kept.items() if isinstance(row, dict) and isinstance(row.get("ids"), list) and (row.get("at") or 0) > fresh}
+
+
+def find_group_matches(quote, groups, seconds):
+    """Look for likely Pricing Sheet matches for the groups not found yet, for at most `seconds` (one search at least), and keep
+    what was found on the quote (one quick UPDATE, never holding the database while searching). Fills each group's
+    suggested_items; a group not searched yet keeps matches_pending. Returns how many are still pending."""
+    kept = kept_sheet_matches(quote)
+    wanted = {i for key, row in kept.items() for i in row["ids"]}
+    items = {item.id: item for item in PriceItem.query.filter(PriceItem.id.in_(wanted), PriceItem.active.is_(True)).all()} if wanted else {}
+    started, found = time.monotonic(), {}
+    for group in groups:
+        row = kept.get(group["key"])
+        if row is not None:
+            group["suggested_items"], group["matches_pending"] = [items[i] for i in row["ids"] if i in items], False
+        elif seconds is not None and found and time.monotonic() - started >= seconds:
+            group["suggested_items"], group["matches_pending"] = [], True          # out of time: the page asks for it
+        else:
+            group["suggested_items"], group["matches_pending"] = [item for score, item in sheet_matches(group["name"], limit=5)], False
+            found[group["key"]] = {"ids": [item.id for item in group["suggested_items"]], "at": time.time()}
+    if found and seconds is not None:                                           # only the page and its asks keep them (others may hold unsaved work)
+        keys = {group["key"] for group in groups}
+        kept = {key: row for key, row in kept.items() if key in keys}           # priced items drop off
+        kept.update(found)
+        db.session.commit()                                                     # nothing held while it searched
+        try:
+            db.session.execute(db.text("UPDATE quote SET sheet_matches_json = :v WHERE id = :i"), {"v": json.dumps(kept), "i": quote.id})
+            db.session.commit()
+            db.session.expire(quote, ["sheet_matches_json"])
+        except Exception:  # noqa: BLE001
+            db.session.rollback()
+            app.logger.warning("Keeping likely matches on quote %s failed", quote.id)
+    return sum(1 for group in groups if group.get("matches_pending"))
+
+
+def similar(a, b, cut):
+    """SequenceMatcher(a, b).ratio() when it can reach `cut`, else 0.0: the cheap upper bounds are checked first (same answer)."""
+    matcher = SequenceMatcher(None, a, b)
+    if matcher.real_quick_ratio() < cut or matcher.quick_ratio() < cut:
+        return 0.0
+    return matcher.ratio()
+
+
+def build_missing_quote_groups(quote, seconds=None):
     """The unpriced lines on a draft, grouped by name, each with likely Services and Pricing Sheet items. The Pricing Sheet
     can hold Cooper's whole catalog, so items come from sheet_matches (a narrowed search), never a scan of every item;
-    the page searches the rest as you type."""
+    the page searches the rest as you type. 1.58.4: matches found are kept on the quote, and with `seconds` the search
+    stops after that long (the groups left get matches_pending; the page asks for them: quote_likely_matches)."""
     grouped = {}
     services = Service.query.order_by(Service.name).all()
+    names = {item.id: normalize_item_name(item.name) for item in services}
     for option in quote.options:
         for line in option.lines:
             if not line.is_missing:
                 continue
             key = normalize_item_name(line.service_name) or f"line-{line.id}"
-            matching_key = next((existing_key for existing_key in grouped if not existing_key.startswith("line-") and SequenceMatcher(None, existing_key, key).ratio() >= .88), key)
+            matching_key = key if key in grouped else next((existing_key for existing_key in grouped if not existing_key.startswith("line-") and similar(existing_key, key, .88) >= .88), key)
             group = grouped.setdefault(matching_key, {"key": matching_key, "name": line.service_name, "lines": [], "tiers": []})
             group["lines"].append(line)
             if option.tier not in group["tiers"]:
                 group["tiers"].append(option.tier)
     for group in grouped.values():
         target = normalize_item_name(group["name"])
-        service_scores = [(SequenceMatcher(None, target, normalize_item_name(item.name)).ratio(), item) for item in services]
+        service_scores = [(similar(target, names[item.id], .22), item) for item in services]
         group["suggested_services"] = [item for score, item in sorted(service_scores, key=lambda pair: (-pair[0], pair[1].name))[:5] if score >= .22]
-        group["suggested_items"] = [item for score, item in sheet_matches(group["name"], limit=5)]
         suggested_service_ids = {item.id for item in group["suggested_services"]}
         group["other_services"] = [item for item in services if item.id not in suggested_service_ids]
-    return list(grouped.values())
+    groups = list(grouped.values())
+    find_group_matches(quote, groups, seconds)
+    return groups
 
 
 def build_ai_pricing_repair(quote, repair_instructions, only_missing_key=""):
@@ -10020,14 +10092,14 @@ def pricing_needed_rows(quote, groups=None):
     rows = []
     for group in (build_missing_quote_groups(quote) if groups is None else groups):
         key = normalize_item_name(group["name"])
-        suggestion = saved.get(key) or next((row for other, row in saved.items()
-                                              if SequenceMatcher(None, other, key).ratio() >= .82), {})
+        suggestion = saved.get(key) or next((row for other, row in saved.items() if similar(other, key, .82) >= .82), {})
         quantities = sorted({line.multiplier for line in group["lines"]})
         candidates = [{"id": item.id, "name": item.name, "price": item.price, "unit": item.unit, "labor": item.labor_hours_per_unit,
                        "unconfirmed": item.category == UNCONFIRMED, "part": item.cooper_part_number,
                        "image": url_for("static", filename=item.image_path) if item.image_path else ""}
                       for item in (group.get("suggested_items") or [])[:3]]
         rows.append({"key": group["key"], "name": group["name"], "tiers": group["tiers"], "lines": len(group["lines"]), "candidates": candidates,
+                     "pending": bool(group.get("matches_pending")),
                      "quantities": quantities, "quantity_text": " / ".join("%g" % q for q in quantities), "unit": suggestion.get("unit") or "ea",
                      "material": suggestion.get("suggested_material_price"), "labor": suggestion.get("suggested_labor_hours"),
                      "reason": suggestion.get("reason") or ""})
@@ -12703,7 +12775,7 @@ with app.app_context():
         ("job", "jobber_request_id", "VARCHAR(80) NOT NULL DEFAULT ''"), ("job", "jobber_raw", "TEXT NOT NULL DEFAULT ''"),
         ("job", "jobber_synced_at", "DATETIME"), ("job", "archived_at", "DATETIME"),
         ("job", "archive_reason", "VARCHAR(400) NOT NULL DEFAULT ''"), ("job", "archived_by_user_id", "INTEGER"),
-        ("quote", "pricing_needed_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "labor_suggest_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "scope_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "review_json", "TEXT NOT NULL DEFAULT ''"),
+        ("quote", "pricing_needed_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "sheet_matches_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "labor_suggest_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "scope_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "review_json", "TEXT NOT NULL DEFAULT ''"),
         ("quote", "tax_rate_snapshot", "FLOAT"), ("quote", "observations_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_item", "picture_asked_at", "DATETIME"),
         ("price_item", "lumens", "FLOAT"), ("price_item", "lumens_source", "VARCHAR(20) NOT NULL DEFAULT ''"),
