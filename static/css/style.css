@@ -2186,3 +2186,14 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .cooper-search-go { margin-top: 6px; }
 .cooper-search-said { display: flex; align-items: center; gap: 8px; margin: 6px 0; color: #9fb3c8; }
 .cooper-search-results:empty { display: none; }
+/* 1.60.0 — a price found online: its picture, the store's link, Use this price */
+.web-price { margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+.web-price > [data-web-go] { align-self: flex-start; }
+.web-price-said { color: #9fb3c8; font-size: .9rem; display: flex; align-items: center; gap: 8px; }
+.web-find { display: flex; align-items: center; gap: 12px; padding: 10px; border: 1px solid #334155; border-radius: 10px; background: #0f172a; flex-wrap: wrap; }
+.web-find-pic { width: 64px; height: 64px; object-fit: contain; background: #fff; border-radius: 8px; flex: none; }
+.web-find-words { display: flex; flex-direction: column; gap: 2px; flex: 1 1 220px; min-width: 0; }
+.web-find-words b { overflow-wrap: anywhere; }
+.web-find-link { font-weight: 600; }
+.web-seen { color: #34d399; }
+.web-unseen { color: #fbbf24; }

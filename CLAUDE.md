@@ -154,3 +154,12 @@ never re-priced or doubled; a new one is added Unconfirmed through `add_catalog_
 their pictures, then finished. The page polls `cooper_search_status` and offers Use this on each. A search nobody picks up fails
 after 10 minutes so it never holds the queue. Needs a price: each item has a red Remove · not needed button (`remove=<i>` to
 `use_quote_prices`; `skip_<i>` still works). `tests/test_quote_cooper_search.py`.
+
+## A price from the internet (1.60.0, the user, Dec 7, 2026: "can the ai just get a price from the internet of a part matching whats typed in? ... we can save that item", "show a little image of what it found and a link to where its from")
+Needs a price → **Find a price online** (each item; "for all" runs them one at a time from the browser): ONE AI call with web search
+(`find_price_online`, `WEB_PRICE_SCHEMA`, `WEB_PRICE_TIMEOUT`, no retries), only when pressed, after a commit. The page it names is
+opened by the site (`fetch_public`: public https only, `WEB_CHECK_TIMEOUT`, `WEB_TRANSPORT` in tests): `seen` True (the price is
+on it) · False · None (the store won't show it to a program); a missing picture is read from the page (`page_picture`). The find
+is kept on the quote (`Quote.web_prices_json`) and drawn with its picture and a link to the store. Nothing is priced until **Use
+this price**, which fills and submits Type it in (`typed_image_<i>`: the picture is fetched after the commit and kept as
+`image_source` 'web'). `tests/test_quote_web_price.py`.

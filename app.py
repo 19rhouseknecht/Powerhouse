@@ -17,7 +17,9 @@ import scheduling
 import billing
 from difflib import SequenceMatcher
 from functools import wraps
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urljoin, urlsplit
+import ipaddress
+from html import unescape
 from datetime import datetime, date, timedelta, timezone
 
 from markupsafe import Markup, escape
@@ -1273,6 +1275,7 @@ class Quote(db.Model):
     confirmed_at = db.Column(db.DateTime, nullable=True)
     pricing_needed_json = db.Column(db.Text, nullable=False, default="")    # Caden's suggested prices for unpriced items
     sheet_matches_json = db.Column(db.Text, nullable=False, default="")     # 1.58.4: likely Pricing Sheet matches found for its unpriced items, kept
+    web_prices_json = db.Column(db.Text, nullable=False, default="")        # 1.60.0: prices found online for its unpriced items {key: find}
     labor_suggest_json = db.Column(db.Text, nullable=False, default="")     # Mike's suggested labor times: {price_item_id: {hours, reason}}
     scope_json = db.Column(db.Text, nullable=False, default="")             # how Caden worked the job out: {site, assumptions, tiers: [{tier, intent, components}]}
     review_json = db.Column(db.Text, nullable=False, default="")            # Caleb's peer review of the draft: {approved, summary, findings, rounds, fixed}
@@ -3371,11 +3374,161 @@ def quote_assistant(job_id):
     shown |= {line.price_item_id for option in quote.options for line in option.lines if line.price_item_id and line.price_item and not line.price_item.image_path}
     picture_watch = ask_cooper_for_pictures(PriceItem.query.filter(PriceItem.id.in_(shown)).all()) if shown else ""
     return render_template("quote_assistant.html", job=job, quote=quote, api_ready=bool(os.environ.get("OPENAI_API_KEY")), missing_groups=missing_groups,
+                           web_prices=quote_web_prices(quote),
                            caden_working=caden_busy(quote), picture_watch=picture_watch, zero_labor=zero_labor_items(quote),
                            pricing_rows=pricing_rows,
                            lighting_room=quote.lighting_room, lighting_types=lighting.ROOM_TYPES, lighting_fields=lighting.FIELDS, lighting_shapes=lighting.SHAPES,
                            lighting_plans=lighting_plans_for(quote)[1], lights_missing=lights_without_lumens() if quote.lighting_room or request.args.get("lighting") else [],
                            sheet_categories=[row[0] for row in db.session.query(PriceItem.category).filter(PriceItem.category != UNCONFIRMED).distinct().order_by(PriceItem.category)])
+
+
+# ---------------- A price from the internet (1.60.0) ----------------
+# The user (Dec 7, 2026): "for each quote item that it doesnt have on file ... can the ai just get a price from the internet of a part
+# matching whats typed in? ... ill just be okay with that and we can save that item", "it should also show a little image of what it
+# found and a link to where its from so you can click it". Only when a person presses Find a price online (one AI call with web
+# search, at most WEB_PRICE_TIMEOUT s, no retries); the page the AI names is then opened by the site itself to see the price is
+# really there (`seen`: True · False · None when the store would not show the page to a program). Nothing is priced or saved until
+# the person presses Use this price, which goes through Type it in (the item, its link and its picture kept on the Pricing Sheet).
+WEB_PRICE_TIMEOUT = 90
+WEB_CHECK_TIMEOUT = 8
+WEB_PICTURE_MAX = 3 * 1024 * 1024
+WEB_TRANSPORT = None              # tests: a function(url) -> (status, bytes, content type)
+WEB_PRICE_SCHEMA = {"type": "object", "additionalProperties": False,
+                    "required": ["found", "product_name", "price", "unit", "store", "url", "image_url", "part_number", "note"],
+                    "properties": {"found": {"type": "boolean"}, "product_name": {"type": "string"}, "price": {"type": "number", "minimum": 0},
+                                   "unit": {"type": "string"}, "store": {"type": "string"}, "url": {"type": "string"},
+                                   "image_url": {"type": "string"}, "part_number": {"type": "string"}, "note": {"type": "string"}}}
+
+
+def quote_web_prices(quote):
+    try:
+        value = json.loads(quote.web_prices_json or "{}")
+        return value if isinstance(value, dict) else {}
+    except ValueError:
+        return {}
+
+
+def public_https(url):
+    """A web address the site may open: https, a real host name (never an IP address, localhost or a local name)."""
+    try:
+        parts = urlsplit(str(url or "").strip())
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not host or "." not in host or host.endswith((".local", ".internal", ".localhost")) or host == "localhost":
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        return True
+
+
+def fetch_public(url, limit=2_000_000):
+    """(status, bytes, content type) of a public https page or picture, or None. Never raises; a few seconds at most."""
+    if not public_https(url):
+        return None
+    try:
+        if WEB_TRANSPORT is not None:
+            return WEB_TRANSPORT(url)
+        with httpx.Client(timeout=WEB_CHECK_TIMEOUT, follow_redirects=True, max_redirects=4,
+                          headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/151 Safari/537.36",
+                                   "Accept-Language": "en-US,en;q=0.9"}) as client:
+            with client.stream("GET", url) as response:
+                if not public_https(str(response.url)):
+                    return None
+                body = b""
+                for chunk in response.iter_bytes():
+                    body += chunk
+                    if len(body) > limit:
+                        break
+                return response.status_code, body[:limit], response.headers.get("content-type", "")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def price_on_page(html, price):
+    """Is this price written on the page (189.97, 189.97 with a comma, $189.97)?"""
+    text = html.decode("utf-8", "replace") if isinstance(html, bytes) else str(html)
+    return any(form in text for form in {f"{price:.2f}", f"{price:,.2f}"})
+
+
+def page_picture(html, base):
+    """The product picture a page names for sharing (og:image / twitter:image), as a full address, or ''."""
+    text = html.decode("utf-8", "replace") if isinstance(html, bytes) else str(html)
+    found = re.search(r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)(?::src)?["\'][^>]*content=["\']([^"\']+)', text, re.IGNORECASE) \
+        or re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]*(?:property|name)=["\'](?:og:image|twitter:image)', text, re.IGNORECASE)
+    return urljoin(base, unescape(found.group(1))) if found else ""
+
+
+def find_price_online(name, job=None):
+    """One AI call with web search: a product page selling this part, its price per unit, store, picture and part number. Then the
+    page is opened to see the price is really on it. Returns the find (found False with a note when nothing fits). Raises when the
+    assistant isn't connected."""
+    if OpenAI is None or not os.environ.get("OPENAI_API_KEY"):
+        raise RuntimeError("Finding a price online needs the AI connection (Settings → AI).")
+    instructions = ("You find the current price of one part for Power House Electrical Solutions, an electrical contractor in "
+                    "central Pennsylvania. Search the web for a product page that sells exactly this part (or the closest standard "
+                    "match: same kind, size, rating and material), preferring electrical suppliers and home centers (Cooper "
+                    "Electric, Graybar, Platt, Grainger, Zoro, Home Depot, Lowe's, Amazon, the maker's store). Return ONE product page "
+                    "you actually found in the search, its listed price for one unit as sold (unit: ea, ft, box, roll, pack...), the "
+                    "store's name, the product picture's address when the page or search shows one, and the maker's part number. "
+                    "Never invent a price, a page or a picture: when no page you found shows a price, set found to false and say why "
+                    "in note. Keep note to one short sentence about how well it matches (size, brand, or a substitute).")
+    asked = f"Part: {name}" + (f"\nJob (for context only): {job.title} — {(job.description or '')[:300]}" if job is not None else "")
+    response = OpenAI(max_retries=0).responses.create(model=os.environ.get("OPENAI_MODEL", "gpt-5-mini"), instructions=instructions, input=asked,
+                                                      tools=[{"type": "web_search"}], timeout=WEB_PRICE_TIMEOUT,
+                                                      text={"format": {"type": "json_schema", "name": "powerhouse_web_price", "schema": WEB_PRICE_SCHEMA, "strict": True}})
+    try:
+        find = json.loads(response.output_text or "{}")
+    except ValueError:
+        find = {}
+    url = str(find.get("url") or "").strip()
+    try:
+        price = round(float(find.get("price") or 0), 2)
+    except (TypeError, ValueError):
+        price = 0.0
+    if not find.get("found") or price <= 0 or not public_https(url):
+        return {"found": False, "note": str(find.get("note") or "No store page with a price was found for it.")[:300], "at": time.time()}
+    result = {"found": True, "name": " ".join(str(find.get("product_name") or name).split())[:180], "price": price,
+              "unit": normalize_pricing_unit(find.get("unit")) or "ea", "store": str(find.get("store") or urlsplit(url).hostname)[:80],
+              "url": url[:400], "image": "", "part": str(find.get("part_number") or "")[:100], "note": str(find.get("note") or "")[:300],
+              "seen": None, "at": time.time()}
+    image = str(find.get("image_url") or "").strip()
+    page = fetch_public(url)
+    if page and page[0] == 200 and "html" in (page[2] or "html"):
+        result["seen"] = price_on_page(page[1], price)
+        image = image if public_https(image) else page_picture(page[1], url)
+    result["image"] = image[:600] if public_https(image) else ""
+    return result
+
+
+@app.route("/quotes/<int:quote_id>/web-price", methods=["POST"])
+@login_required
+def quote_web_price(quote_id):
+    """Find a price online for one item that needs a price (the person pressed it). Kept on the quote; {find}."""
+    check_csrf()
+    if not current_user.can("view_quoting"):
+        abort(403)
+    quote = db.get_or_404(Quote, quote_id)
+    key = request.form.get("key", "").strip()[:200]
+    name = " ".join(request.form.get("name", "").split())[:180]
+    if quote.status != "draft" or not key or not name:
+        return jsonify({"error": "That item is no longer waiting for a price."}), 400
+    job = quote.job
+    db.session.commit()                                       # never hold the database while the AI searches
+    try:
+        find = find_price_online(name, job)
+    except Exception as error:  # noqa: BLE001
+        app.logger.warning("Finding a price online for %r failed: %s", name, error)
+        words = str(error) if isinstance(error, RuntimeError) else "The search didn't answer in time. Try again, or search Cooper."
+        return jsonify({"error": words[:300]}), 503
+    quote = db.session.get(Quote, quote_id)
+    kept = quote_web_prices(quote)
+    kept[key] = find
+    quote.web_prices_json = json.dumps(kept)
+    db.session.commit()
+    return jsonify(find)
 
 
 @app.route("/quotes/<int:quote_id>/likely-matches", methods=["POST"])
@@ -10638,6 +10791,7 @@ def type_missing_item(quote_id):
     price = _num(request.form.get(f"typed_price_{index}"))
     labor = _num(request.form.get(f"typed_labor_{index}"))          # hours per unit, typed by the office (blank: none yet)
     where = " ".join(request.form.get(f"typed_link_{index}", "").split())[:400]     # a link or a few words: where to get it
+    picture = request.form.get(f"typed_image_{index}", "").strip()[:600]             # 1.60.0: the picture of a price found online
     is_link = bool(re.match(r"https?://", where, re.IGNORECASE))
     if not lines or not name:
         flash("That item is no longer waiting for a price.", "error")
@@ -10685,6 +10839,10 @@ def type_missing_item(quote_id):
                 + (f", quantity {qty:g}" if qty else "") + (f", {labor:g} hr labor each." if labor else ". No labor time yet: type it in the option's lines."))
     quote.messages.append(QuoteMessage(role="assistant", content=said))
     db.session.commit()
+    if item is not None and picture and not item.image_path:            # after saving: a picture never holds the database
+        got = fetch_public(picture, WEB_PICTURE_MAX + 1)
+        if got and got[0] == 200 and not save_price_item_image(item, got[1], "web"):
+            db.session.commit()
     flash(said, "success")
     return redirect(back)
 
@@ -13002,7 +13160,7 @@ with app.app_context():
         ("job", "jobber_request_id", "VARCHAR(80) NOT NULL DEFAULT ''"), ("job", "jobber_raw", "TEXT NOT NULL DEFAULT ''"),
         ("job", "jobber_synced_at", "DATETIME"), ("job", "archived_at", "DATETIME"),
         ("job", "archive_reason", "VARCHAR(400) NOT NULL DEFAULT ''"), ("job", "archived_by_user_id", "INTEGER"),
-        ("quote", "pricing_needed_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "sheet_matches_json", "TEXT NOT NULL DEFAULT ''"), ("price_sync_run", "search_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "labor_suggest_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "scope_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "review_json", "TEXT NOT NULL DEFAULT ''"),
+        ("quote", "pricing_needed_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "sheet_matches_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "web_prices_json", "TEXT NOT NULL DEFAULT ''"), ("price_sync_run", "search_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "labor_suggest_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "scope_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "review_json", "TEXT NOT NULL DEFAULT ''"),
         ("quote", "tax_rate_snapshot", "FLOAT"), ("quote", "observations_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_item", "picture_asked_at", "DATETIME"),
         ("price_item", "lumens", "FLOAT"), ("price_item", "lumens_source", "VARCHAR(20) NOT NULL DEFAULT ''"),
