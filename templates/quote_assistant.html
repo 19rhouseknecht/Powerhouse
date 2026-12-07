@@ -12,14 +12,14 @@
 <aside class="quote-draft">
   <div class="quote-draft-heading"><div><span class="eyebrow">Live draft</span><h2>{{ quote.option_count }} service options</h2></div>{% if quote.options|length == quote.option_count %}<form method="POST" action="{{ url_for('confirm_quote', quote_id=quote.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-primary" {{ 'disabled' if quote.has_missing_pricing else '' }}>{{ 'Fix missing pricing first' if quote.has_missing_pricing else 'Confirm & save' }}</button></form>{% endif %}</div>
 {% if pricing_rows %}<section class="needs-price" id="needs-price" aria-labelledby="needs-price-title"{% if pricing_rows|selectattr('pending')|list %} data-matches-url="{{ url_for('quote_likely_matches', quote_id=quote.id) }}"{% endif %}>
-  <div class="needs-price-head"><span class="needs-price-icon" aria-hidden="true">$</span><div><h3 id="needs-price-title">{{ pricing_rows|length }} item{{ 's need' if pricing_rows|length != 1 else ' needs' }} a price from the Pricing Sheet</h3><p>Every price on a quote comes from the Pricing Sheet. Match each item to a Pricing Sheet item (or a Service): pick a likely match, or search for it. If it isn't on the Pricing Sheet yet, add it there first, then match it. Tick Not needed for anything the quote already covers.</p></div></div>
+  <div class="needs-price-head"><span class="needs-price-icon" aria-hidden="true">$</span><div><h3 id="needs-price-title">{{ pricing_rows|length }} item{{ 's need' if pricing_rows|length != 1 else ' needs' }} a price from the Pricing Sheet</h3><p>Every price on a quote comes from the Pricing Sheet. Match each item to a Pricing Sheet item (or a Service): pick a likely match, or search for it. Search by name, size (16x16x8) or part number; if it isn't on the Pricing Sheet, press Search Cooper and use it straight from Cooper's results. Press Remove · not needed on anything the quote already covers.</p></div></div>
   <form method="POST" action="{{ url_for('use_quote_prices', quote_id=quote.id) }}" class="needs-price-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="count" value="{{ pricing_rows|length }}">
     <div class="needs-price-list">
       {% for row in pricing_rows %}{% set row_index = loop.index0 %}<div class="needs-price-card">
         <input type="hidden" name="key_{{ loop.index0 }}" value="{{ row.key }}"><input type="hidden" name="name_{{ loop.index0 }}" value="{{ row.name }}">
         <div class="needs-price-top"><div><strong>{{ row.name }}</strong><small>{{ row.tiers|join(', ') }}{% if row.quantity_text %} · qty {{ row.quantity_text }}{% endif %}</small></div>
-          <label class="needs-price-save" title="Already covered: remove it from the quote"><input type="checkbox" name="skip_{{ loop.index0 }}" value="1" data-not-needed><span>Not needed</span></label></div>
+          <button class="btn btn-small btn-danger needs-price-remove" name="remove" value="{{ loop.index0 }}" formnovalidate data-busy="Removing it…" title="The quote already covers it, or it isn't needed: take it off every option">✕ Remove · not needed</button></div>
         {% if row.candidates %}<div class="sheet-picks"><small class="sheet-picks-label">Likely matches on the Pricing Sheet:{% if is_admin() and row.candidates|selectattr('part')|list %} <button type="button" class="btn btn-ghost btn-small cooper-refresh" data-cooper-update="{{ row.candidates|selectattr('part')|map(attribute='id')|join(',') }}" title="Get these items' pictures and prices from Cooper">⟳ Update from Cooper</button><span class="cooper-refresh-said" data-cooper-said aria-live="polite"></span>{% endif %}</small>{% for c in row.candidates %}<span class="sheet-pick has-pic">{% if c.image %}<img class="pick-thumb" src="{{ c.image }}" alt="" loading="lazy">{% else %}<span class="pick-thumb pick-thumb-none" data-pic-for="{{ c.id }}" title="No picture yet{{ ': asked for from Cooper' if c.part }}">▢</span>{% endif %}<span><b>{{ c.name }}</b> · ${{ '{:,.2f}'.format(c.price) }}/{{ c.unit }}{% if c.labor %} + {{ '%g'|format(c.labor) }} hr{% endif %}{% if c.unconfirmed %} <em class="unconfirmed-tag">Unconfirmed</em>{% endif %}{% if c.part %} <small class="muted">Cooper #{{ c.part }}</small>{% endif %}</span><button class="btn btn-small btn-secondary" formaction="{{ url_for('use_sheet_item', quote_id=quote.id) }}" formnovalidate data-busy="Pricing it from the Pricing Sheet…" name="pick" value="{{ row_index }}:{{ c.id }}">Use this</button></span>{% endfor %}</div>{% endif %}
         {% if row.pending %}<p class="sheet-picks-pending" data-matches-pending><span class="spinner-dot" aria-hidden="true"></span> Looking for likely matches on the Pricing Sheet… <small>You can search below or Type it in meanwhile.</small></p>{% endif %}
         {% if row.candidates %}<div class="more-like" data-more-like data-index="{{ row_index }}" data-name="{{ row.name }}" data-shown="{{ row.candidates|map(attribute='id')|join(',') }}" data-can-cooper="{{ '1' if is_admin() else '' }}">
@@ -27,7 +27,7 @@
           <div class="more-like-cooper" data-more-cooper hidden><button type="button" class="btn btn-ghost btn-small more-cooper-go" data-more-cooper-go>⟳ Update these from Cooper</button><span class="cooper-refresh-said" data-more-said aria-live="polite"></span></div></div>{% endif %}
         <div class="sheet-search" data-sheet-search data-index="{{ row_index }}">
           <small class="sheet-search-label">{{ 'Not it at all? Search the Pricing Sheet:' if row.candidates else 'Search the Pricing Sheet:' }}</small>
-          <input type="search" placeholder="Find it on the Pricing Sheet (name, part number) or in Services…" aria-label="Find {{ row.name }} on the Pricing Sheet" data-find="{{ url_for('find_pricing_items') }}" value="">
+          <input type="search" placeholder="Find it: name, size (16x16x8), part number, or a Service…" aria-label="Find {{ row.name }} on the Pricing Sheet" data-find="{{ url_for('find_pricing_items', cooper=1) }}" value="">
           <div class="sheet-results" data-results></div>
         </div>
         <div class="needs-price-foot">{% if row.material is not none %}<small class="needs-price-guess">Caden's guess: ${{ '%.2f'|format(row.material) }}/{{ row.unit }}{% if row.reason %} ({{ row.reason }}){% endif %}. Only a hint: a price must come from the Pricing Sheet.</small>{% endif %}
@@ -43,7 +43,7 @@
           </div></details>
       </div>{% endfor %}
     </div>
-    <div class="needs-price-actions"><button class="btn btn-secondary">Remove the ones marked Not needed</button>{% set all_parts = [] %}{% for row in pricing_rows %}{% for c in row.candidates %}{% if c.part %}{% set _ = all_parts.append(c.id|string) %}{% endif %}{% endfor %}{% endfor %}{% if is_admin() and all_parts %}<button type="button" class="btn btn-secondary" data-cooper-update="{{ all_parts|unique|join(',') }}">⟳ Update all matches from Cooper</button><span class="cooper-refresh-said" data-cooper-said aria-live="polite"></span>{% endif %}<small>Use this prices an item from the Pricing Sheet right away. Nothing on this panel types a price or creates a Pricing Sheet item.</small></div>
+    <div class="needs-price-actions">{% set all_parts = [] %}{% for row in pricing_rows %}{% for c in row.candidates %}{% if c.part %}{% set _ = all_parts.append(c.id|string) %}{% endif %}{% endfor %}{% endfor %}{% if is_admin() and all_parts %}<button type="button" class="btn btn-secondary" data-cooper-update="{{ all_parts|unique|join(',') }}">⟳ Update all matches from Cooper</button><span class="cooper-refresh-said" data-cooper-said aria-live="polite"></span>{% endif %}<small>Use this prices an item from the Pricing Sheet right away. Nothing on this panel types a price or creates a Pricing Sheet item.</small></div>
   </form>
 </section>
 <script>
@@ -147,38 +147,80 @@
     var again = reopen[box.getAttribute('data-name')] || 0;
     (function replay(n) { if (n > 0) more().then(function () { replay(n - 1); }); })(again);
   });
+  var cooperStart = {{ url_for('start_cooper_search')|tojson }}, csrf = {{ csrf_token()|tojson }};
+  function resultRow(r, index, useUrl) {             /* one Pricing Sheet item, Service or Cooper product, with Use this */
+    var row = document.createElement('span'); row.className = 'sheet-pick has-pic';
+    var pic = document.createElement(r.image ? 'img' : 'span'); pic.className = 'pick-thumb' + (r.image ? '' : ' pick-thumb-none');
+    if (r.image) { pic.src = r.image; pic.alt = ''; pic.loading = 'lazy'; } else { pic.setAttribute('data-pic-for', r.id); pic.textContent = '▢'; }
+    row.append(pic);
+    var words = document.createElement('span');
+    var name = document.createElement('b'); name.textContent = r.name;
+    if (r.no_price) {                      /* on the Pricing Sheet without a price: say so, and where to set it */
+      words.append(name, document.createTextNode(' · No price yet · ' + r.kind + (r.part ? ' · ' + r.part : '')));
+      var set = document.createElement('a'); set.className = 'btn btn-small btn-ghost'; set.href = r.profile; set.target = '_blank'; set.rel = 'noopener';
+      set.textContent = 'Set its price ↗'; set.title = 'Give it a price on the Pricing Sheet, then search again and Use this';
+      row.classList.add('is-unpriced'); row.append(words, set); return row;
+    }
+    words.append(name, document.createTextNode(' · $' + Number(r.price).toFixed(2) + (r.unit ? ' / ' + r.unit : '') + ' · ' + r.kind + (r.part ? ' · ' + r.part : '')));
+    var use = document.createElement('button'); use.className = 'btn btn-small btn-secondary'; use.textContent = 'Use this';
+    use.name = 'pick'; use.value = index + ':' + r.id; use.formAction = useUrl; use.setAttribute('data-busy', 'Pricing it…'); use.formNoValidate = true;
+    row.append(words, use); return row;
+  }
+  /* 1.59.0: Search Cooper for what was typed: the office listener runs Cooper's own search (the office's prices); every product
+     shown comes back as a Pricing Sheet item to Use, without leaving the quote */
+  function cooperSearch(q, place, index, useUrl) {
+    place.replaceChildren();
+    var said = document.createElement('small'); said.className = 'cooper-search-said'; said.setAttribute('aria-live', 'polite');
+    var list = document.createElement('div'); list.className = 'sheet-picks cooper-search-results';
+    said.innerHTML = '<span class="spinner-dot" aria-hidden="true"></span> Asking Cooper for “' + q.replace(/[&<>"]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }) + '” through the office computer…';
+    place.append(said, list);
+    var body = new FormData(); body.append('csrf_token', csrf); body.append('q', q);
+    fetch(cooperStart, {method: 'POST', body: body, headers: {'Accept': 'application/json'}, credentials: 'same-origin'})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.status_url) { said.textContent = d.error || 'Cooper could not be asked just now.'; return; }
+        var started = Date.now(), shown = '';
+        (function poll() {
+          fetch(d.status_url, {headers: {'Accept': 'application/json'}, credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (st) {
+            var key = JSON.stringify(st.results);
+            if (key !== shown) { shown = key; list.replaceChildren(); st.results.forEach(function (r) { list.append(resultRow(r, index, useUrl)); }); }
+            if (st.status === 'complete') {
+              said.textContent = st.results.length ? 'Cooper shows ' + st.results.length + ' for “' + st.q + '”. Use this prices the item and puts it on the Pricing Sheet for next time.'
+                                                   : 'Cooper found nothing priced for “' + st.q + '”. Try fewer or different words, or Type it in.';
+              return;
+            }
+            if (st.status === 'failed') { said.textContent = st.error || 'The Cooper search stopped.'; return; }
+            if (st.waiting) said.textContent = st.waiting;
+            else if (st.status === 'running') said.textContent = st.results.length ? 'Getting the pictures…' : 'Cooper is searching (signed in, your prices)…';
+            if (Date.now() - started < 10 * 60 * 1000) setTimeout(poll, 2000);
+            else said.textContent = 'Cooper hasn’t answered. Is the office listener running?';
+          }).catch(function () { setTimeout(poll, 4000); });
+        })();
+      })
+      .catch(function () { said.textContent = 'Cooper could not be asked just now.'; });
+  }
   document.querySelectorAll('[data-sheet-search]').forEach(function (box) {
     var input = box.querySelector('input'), out = box.querySelector('[data-results]'), timer = null, index = box.getAttribute('data-index');
     var useUrl = {{ url_for('use_sheet_item', quote_id=quote.id)|tojson }};
+    var cooperBox = document.createElement('div'); cooperBox.className = 'cooper-search'; out.after(cooperBox);
     input.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
     input.addEventListener('input', function () {
       clearTimeout(timer);
       var q = input.value.trim();
       if (q.length < 2) { out.replaceChildren(); return; }
       timer = setTimeout(function () {
-        fetch(input.getAttribute('data-find') + '?q=' + encodeURIComponent(q), {headers: {'Accept': 'application/json'}})
+        var find = input.getAttribute('data-find');
+        fetch(find + (find.indexOf('?') < 0 ? '?' : '&') + 'q=' + encodeURIComponent(q), {headers: {'Accept': 'application/json'}})
           .then(function (r) { return r.json(); })
           .then(function (data) {
             out.replaceChildren();
-            if (!data.results || !data.results.length) { var none = document.createElement('small'); none.className = 'muted'; none.textContent = 'Nothing on the Pricing Sheet or in Services matches. Add it on the Pricing Sheet, then match it.'; out.append(none); return; }
-            data.results.forEach(function (r) {
-              var row = document.createElement('span'); row.className = 'sheet-pick has-pic';
-              var pic = document.createElement(r.image ? 'img' : 'span'); pic.className = 'pick-thumb' + (r.image ? '' : ' pick-thumb-none');
-              if (r.image) { pic.src = r.image; pic.alt = ''; pic.loading = 'lazy'; } else { pic.setAttribute('data-pic-for', r.id); pic.textContent = '▢'; }
-              row.append(pic);
-              var words = document.createElement('span');
-              var name = document.createElement('b'); name.textContent = r.name;
-              if (r.no_price) {                      /* on the Pricing Sheet without a price: say so, and where to set it */
-                words.append(name, document.createTextNode(' · No price yet · ' + r.kind + (r.part ? ' · ' + r.part : '')));
-                var set = document.createElement('a'); set.className = 'btn btn-small btn-ghost'; set.href = r.profile; set.target = '_blank'; set.rel = 'noopener';
-                set.textContent = 'Set its price ↗'; set.title = 'Give it a price on the Pricing Sheet, then search again and Use this';
-                row.classList.add('is-unpriced'); row.append(words, set); out.append(row); return;
-              }
-              words.append(name, document.createTextNode(' · $' + Number(r.price).toFixed(2) + (r.unit ? ' / ' + r.unit : '') + ' · ' + r.kind + (r.part ? ' · ' + r.part : '')));
-              var use = document.createElement('button'); use.className = 'btn btn-small btn-secondary'; use.textContent = 'Use this';
-              use.name = 'pick'; use.value = index + ':' + r.id; use.formAction = useUrl; use.setAttribute('data-busy', 'Pricing it from the Pricing Sheet…'); use.formNoValidate = true;
-              row.append(words, use); out.append(row);
-            });
+            if (!data.results || !data.results.length) { var none = document.createElement('small'); none.className = 'muted'; none.textContent = 'Nothing on the Pricing Sheet or in Services matches “' + q + '”.'; out.append(none); }
+            (data.results || []).forEach(function (r) { out.append(resultRow(r, index, useUrl)); });
+            var ask = document.createElement('button'); ask.type = 'button'; ask.className = 'btn btn-small btn-secondary cooper-search-go';
+            ask.textContent = '⌕ Search Cooper for “' + q + '”'; ask.setAttribute('data-cooper-search', q);
+            ask.title = 'Cooper’s own search, signed in with your prices; the results come back here to Use';
+            ask.addEventListener('click', function () { cooperSearch(q, cooperBox, index, useUrl); });
+            out.append(ask);
           });
       }, 250);
     });

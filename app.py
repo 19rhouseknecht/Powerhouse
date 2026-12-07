@@ -305,6 +305,7 @@ class PriceSyncRun(db.Model):
     mode = db.Column(db.String(20), nullable=False, default="")             # '' prices · 'catalog' add Cooper's items
     limit_items = db.Column(db.Integer, nullable=False, default=0)          # catalog: new items this run may add (0 = no limit)
     cart_json = db.Column(db.Text, nullable=False, default="")              # cart: {job_id, order_id, cart_name, items: [...]}
+    search_json = db.Column(db.Text, nullable=False, default="")            # 1.59.0 search: {q, item_ids, found, skipped, asked_by}
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
     @property
@@ -3981,6 +3982,60 @@ def use_service_for_missing(quote, key, service):
 SEARCH_CANDIDATES = 1500
 
 
+def search_terms(text):
+    """What was typed, as search words (1.59.0): "16x16x8" (or "16 x 16 x 8", "16 by 16 by 8") is ONE size, other words are
+    kept as typed. Returns [(kind, value)]: ("size", [16, 16, 8]) or ("word", "enclosures")."""
+    text = " ".join(str(text or "").split())[:120]
+    text = re.sub(r"(\d)\s*(?:x|×|by)\s*(?=\d)", r"\1x", text, flags=re.IGNORECASE)          # "16 x 16" -> "16x16"
+    terms = []
+    for word in text.split(" ")[:8]:
+        word = word.strip(",;()")
+        if not word:
+            continue
+        size = re.fullmatch(r"(\d+(?:\.\d+)?)(?:x(\d+(?:\.\d+)?))(?:x(\d+(?:\.\d+)?))?", word, re.IGNORECASE)
+        terms.append(("size", [n for n in size.groups() if n]) if size else ("word", word))
+    return terms
+
+
+def word_stem(word):
+    """A plural's stem, so "enclosures" finds "enclosure" and "boxes" finds "box"; short words are kept as typed."""
+    low = word.lower()
+    if len(low) > 4 and low.endswith(("ches", "shes", "xes", "sses")):
+        return word[:-2]
+    if len(low) > 3 and low.endswith("s") and not low.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+def size_pattern(numbers):
+    """A size as a regular expression that reads Cooper's ways of writing it: 16x16x8, 16 x 16 x 8, 16in. x 16in. x 8in.,
+    16" x 16" x 8", 16.00 X 16.00 X 8.00 (never 160x16 or 16x160)."""
+    def number(n):
+        whole, _, part = n.partition(".")
+        part = part.rstrip("0")
+        return r"(?<![\d.])" + re.escape(whole) + (r"\." + re.escape(part) + "0*" if part else r"(?:\.0+)?") + r"(?![\d])"
+    gap = r"\s*(?:in\.?|inch(?:es)?|\"|''|”|-?in)?\s*(?:x|×|by)\s*"
+    return re.compile(gap.join(number(n) for n in numbers), re.IGNORECASE)
+
+
+def sheet_search_filter(term, columns):
+    """One typed term as an SQL condition over the given text columns (any of them may hold it)."""
+    kind, value = term
+    if kind == "size":
+        like = "%" + "%x%".join(value) + "%"                     # loose in SQL; size_pattern decides
+        return db.or_(*[column.ilike(like) for column in columns])
+    likes = {f"%{value}%", f"%{word_stem(value)}%"}
+    ors = [column.ilike(like) for column in columns for like in likes]
+    part = canonical_part_number(value)
+    if any(column is PriceItem.cooper_part_number for column in columns) and len(part) >= 4 and re.search(r"\d", part) and re.search(r"[a-z]", part):
+        # a part number typed with or without dashes
+        squashed = db.func.lower(PriceItem.cooper_part_number)
+        for ch in ("-", " ", "/", ".", "_"):
+            squashed = db.func.replace(squashed, ch, "")
+        ors.append(squashed.like(f"%{part}%"))
+    return db.or_(*ors)
+
+
 def rank_sheet_search(typed, items):
     """Best first for what was typed: the exact name (or Cooper part number), then names that start with it, then names that
     hold it, then the most of its words; confirmed items before Unconfirmed, priced before $0, shorter names first."""
@@ -3988,9 +4043,16 @@ def rank_sheet_search(typed, items):
     words = wanted.split()
     part = canonical_part_number(typed)
 
+    sizes = [size_pattern(value) for kind, value in search_terms(typed) if kind == "size"]
+    stems = [canonical_item_name(word_stem(value)) for kind, value in search_terms(typed) if kind == "word"]
+
     def score(item):
         name = canonical_item_name(item.name)
         points = 0
+        if sizes:
+            text = f"{item.name} {item.specs_json or ''}"
+            points += sum(400 for pattern in sizes if pattern.search(text))    # the size really is the one typed
+        points += 10 * sum(1 for w in stems if w and w in name)
         if wanted and name == wanted:
             points += 1000
         elif wanted and name.startswith(wanted):
@@ -4015,32 +4077,43 @@ def find_pricing_items():
     """Pricing Sheet items (Unconfirmed included) and Services matching what was typed, for matching an item on a quote.
     Ranked (rank_sheet_search), so the item whose exact name was typed is first however many others share its words; items
     without a price are listed too (marked) so a typed name is never "not found"."""
-    words = [w for w in re.split(r"\s+", request.args.get("q", "").strip()) if w][:6]
+    words = [w for w in re.split(r"\s+", request.args.get("q", "").strip()) if w][:8]
     if not words or not any(current_user.can(p) for p in ("view_quoting", "view_jobs", "view_services", "view_pricing")):
         return jsonify({"results": []})
     only_items = request.args.get("items") == "1" or not current_user.can("view_quoting")      # a job's materials: Pricing Sheet items only
     typed = " ".join(words)
-    base = PriceItem.query.filter(PriceItem.active.is_(True), PriceItem.category != UNCONFIRMED)    # confirmed items only
+    catalog = request.args.get("cooper") == "1" and current_user.can("view_quoting")          # 1.59.0: the quote's own search
+    base = PriceItem.query.filter(PriceItem.active.is_(True))
+    if not catalog:
+        base = base.filter(PriceItem.category != UNCONFIRMED)    # confirmed items only, except where a person picks for a quote
+    terms = search_terms(typed)
+    columns = [PriceItem.name, PriceItem.cooper_part_number, PriceItem.category, PriceItem.specs_json]
     items = base
     services = Service.query
-    for word in words:
-        like = f"%{word}%"
-        items = items.filter(db.or_(PriceItem.name.ilike(like), PriceItem.cooper_part_number.ilike(like), PriceItem.category.ilike(like)))
-        services = services.filter(db.or_(Service.name.ilike(like), Service.category.ilike(like)))
+    for term in terms:
+        items = items.filter(sheet_search_filter(term, columns))
+        services = services.filter(sheet_search_filter(term, [Service.name, Service.category]) if term[0] == "word" else db.false())
     only_services = request.args.get("services") == "1" and current_user.can("view_quoting")
     found = [] if only_items else [{"id": f"s{s.id}", "name": s.name, "kind": "Service", "price": round(s.example_total, 2), "unit": s.example_quantity,
                                     "image": url_for("static", filename="uploads/services/" + s.drawing_filename) if s.drawing_is_picture else ""}
                                    for s in services.order_by(Service.name).limit(15 if only_services else 5).all()]
     if only_services:
         return jsonify({"results": found})
+    part = canonical_part_number(typed)
     exact = base.filter(db.or_(db.func.lower(PriceItem.name) == typed.lower(), PriceItem.name.ilike(f"{typed}%"),
-                               db.func.lower(PriceItem.cooper_part_number) == typed.lower())).limit(50).all()
+                               db.func.lower(PriceItem.cooper_part_number) == typed.lower(),
+                               PriceItem.id.in_(db.session.query(SupplierPartNumber.price_item_id).filter(db.func.lower(SupplierPartNumber.part_number) == typed.lower())))
+                        ).limit(50).all() if part else []
     pool = items.order_by(db.func.length(PriceItem.name)).limit(SEARCH_CANDIDATES).all()
-    if not pool and len(words) > 1:                          # no item holds every word: the ones holding the most of them
-        hits = sum(db.case((PriceItem.name.ilike(f"%{w}%"), 1), else_=0) for w in words)
-        pool = base.filter(db.or_(*[PriceItem.name.ilike(f"%{w}%") for w in words])).order_by(hits.desc()).limit(SEARCH_CANDIDATES).all()
+    if not pool and len(terms) > 1:                          # no item holds every word: the ones holding the most of them
+        conditions = [sheet_search_filter(term, columns) for term in terms]
+        hits = sum(db.case((condition, 1), else_=0) for condition in conditions)
+        pool = base.filter(db.or_(*conditions)).order_by(hits.desc(), db.func.length(PriceItem.name)).limit(SEARCH_CANDIDATES).all()
+    sizes = [size_pattern(value) for kind, value in terms if kind == "size"]
+    if sizes:                                                 # the size really is the one typed (SQL only narrowed it)
+        pool = [item for item in pool if all(pattern.search(f"{item.name} {item.specs_json or ''}") for pattern in sizes)]
     rows = rank_sheet_search(typed, list(dict.fromkeys(exact + pool)))[:20]
-    found += [{"id": str(i.id), "name": i.name, "kind": "Pricing Sheet" + (" (Unconfirmed)" if i.category == UNCONFIRMED else ""),
+    found += [{"id": str(i.id), "name": i.name, "kind": ("Cooper's catalog, not confirmed yet" if catalog else "Pricing Sheet (Unconfirmed)") if i.category == UNCONFIRMED else "Pricing Sheet",
                "price": round(i.price, 2), "unit": i.unit, "part": i.cooper_part_number, "no_price": not i.price or i.price <= 0,
                "profile": url_for("price_item_profile", item_id=i.id),
                "image": url_for("static", filename=i.image_path) if i.image_path else ""} for i in rows]
@@ -4122,9 +4195,10 @@ def use_quote_prices(quote_id):
         flash("Only a draft quote can be changed here.", "error")
         return redirect(url_for("quote_presentation", quote_id=quote.id))
     removed = []
+    one = request.form.get("remove", "")                    # 1.59.0: the item's own red Remove · not needed button
     for index in range(int(request.form.get("count", "0") or 0)):
         key = request.form.get(f"key_{index}", "").strip()
-        if not key or not request.form.get(f"skip_{index}"):
+        if not key or not (request.form.get(f"skip_{index}") or one == str(index)):
             continue
         for option in quote.options:
             for line in list(option.lines):
@@ -4137,7 +4211,7 @@ def use_quote_prices(quote_id):
         quote.messages.append(QuoteMessage(role="assistant", content="Not needed (already covered), removed from the quote: " + "; ".join(removed) + "."))
         flash("Removed: " + "; ".join(removed) + ".", "success")
     else:
-        flash("Tick Not needed on the items the quote already covers, or match each item to a Pricing Sheet item.", "error")
+        flash("Press Remove · not needed on an item the quote already covers, or match each item to a Pricing Sheet item.", "error")
     db.session.commit()
     return redirect(url_for("quote_assistant", job_id=quote.job_id) + ("#needs-price" if quote.has_missing_pricing else ""))
 
@@ -6824,6 +6898,13 @@ def expire_stale_cooper_runs():
         run.status = "failed"
         run.error_message = "The office Cooper listener stopped responding for more than 30 minutes."
         append_sync_log(run, run.error_message)
+    unanswered = PriceSyncRun.query.filter(PriceSyncRun.mode == "search", PriceSyncRun.status == "queued",      # a search nobody picked up
+                                           PriceSyncRun.updated_at < datetime.utcnow() - timedelta(minutes=10)).all()
+    for run in unanswered:                                       # never holds the queue for other Cooper jobs
+        run.status = "failed"
+        run.error_message = "Nobody picked up the Cooper search: the office listener wasn't running."
+        append_sync_log(run, run.error_message)
+    stale += unanswered
     if stale:
         db.session.commit()
 
@@ -6873,7 +6954,7 @@ def local_cooper_next_command():
     running = PriceSyncRun.query.filter_by(status="running").order_by(PriceSyncRun.updated_at.desc()).first()
     if running:
         return jsonify({"command": None, "state": "busy", "batch_id": running.batch_id})
-    run = PriceSyncRun.query.filter_by(status="queued").order_by(PriceSyncRun.id).first()
+    run = PriceSyncRun.query.filter_by(status="queued").order_by(PriceSyncRun.mode != "search", PriceSyncRun.id).first()   # a person waiting on a search goes first
     if run is None:
         return jsonify({"command": None, "state": "idle"})
     run.status = "running"; run.current = 0
@@ -6896,6 +6977,16 @@ def local_cooper_next_command():
         if order:
             order.cart_status = "running"; db.session.commit()
         return jsonify({"state": "running", "command": {"id": run.batch_id, "mode": "cart", "cart_name": data.get("cart_name"), "items": data.get("items") or []}})
+    if run.mode == "search":
+        version = re.search(r"Updater/([\d.]+)", request.headers.get("User-Agent", ""))
+        put_listener_version(version.group(1) if version else "1")
+        if not version or tuple(int(x) for x in version.group(1).split(".")[:2]) < COOPER_SEARCH_VERSION:
+            run.status = "failed"
+            run.error_message = "The office listener is too old to search Cooper: download v%d.%d or newer from Settings → Local Cooper Updater." % COOPER_SEARCH_VERSION
+            append_sync_log(run, run.error_message); db.session.commit()
+            return jsonify({"command": None, "state": "idle"})
+        return jsonify({"state": "running", "command": {"id": run.batch_id, "mode": "search", "q": cooper_search_state(run).get("q", ""),
+                                                         "limit": COOPER_SEARCH_MAX, "items": []}})
     if run.mode == "catalog":
         version = re.search(r"Updater/([\d.]+)", request.headers.get("User-Agent", ""))
         put_listener_version(version.group(1) if version else "1")
@@ -7145,6 +7236,142 @@ def start_cooper_catalog():
     db.session.commit()
     return jsonify({"batch_id": batch.id, "status_url": url_for("cooper_sync_status", batch_id=batch.id),
                     "preview_url": url_for("pricing_sheet", category=UNCONFIRMED)})
+
+
+# ---------------- Search Cooper from the quote (1.59.0) ----------------
+# The user (Dec 7, 2026): "how can i avoid this process and just stay in the power house flow quote page the whole time?" A search
+# typed on the quote is run on Cooper's own site by the office listener (signed in, the office's prices); every product it shows
+# comes back as a Pricing Sheet item (new ones Unconfirmed, as the catalog adds them; existing ones as they are) with its picture,
+# and the page offers Use this on each, which prices the line and confirms the item. Nothing is priced or confirmed by itself.
+COOPER_SEARCH_MAX = 30            # products kept from one search
+COOPER_SEARCH_PICKUP = 120        # seconds a search waits to be picked up before the page says the listener isn't answering
+COOPER_SEARCH_VERSION = (2, 11)
+
+
+def cooper_search_state(run):
+    try:
+        value = json.loads(run.search_json or "{}")
+        return value if isinstance(value, dict) else {}
+    except ValueError:
+        return {}
+
+
+def item_for_cooper_part(part):
+    """The Pricing Sheet item with this Cooper part number (as typed on the item, or among its supplier part numbers), else None."""
+    key = part.strip().lower()
+    if not key:
+        return None
+    item = PriceItem.query.filter(db.func.lower(PriceItem.cooper_part_number) == key).order_by(PriceItem.active.desc(), PriceItem.id).first()
+    if item is None:
+        link = SupplierPartNumber.query.filter(db.func.lower(SupplierPartNumber.part_number) == key).first()
+        item = link.price_item if link else None
+    return item
+
+
+@app.route("/quoting/cooper-search", methods=["POST"])
+@login_required
+def start_cooper_search():
+    """Search Cooper for what was typed (the quote's Find it box): queued for the office listener, ahead of anything else waiting."""
+    check_csrf()
+    if not current_user.can("view_quoting"):
+        abort(403)
+    q = " ".join(request.form.get("q", "").split())[:80]
+    if len(q) < 2:
+        return jsonify({"error": "Type what to look for on Cooper first."}), 400
+    expire_stale_cooper_runs()
+    for run in PriceSyncRun.query.filter(PriceSyncRun.mode == "search", PriceSyncRun.status.in_(("queued", "running"))).all():
+        if cooper_search_state(run).get("q", "").lower() == q.lower():           # asked already: watch that one
+            return jsonify({"status_url": url_for("cooper_search_status", batch_id=run.batch_id)})
+    batch = PriceSyncBatch(supplier="cooper", created_by=current_user)
+    db.session.add(batch); db.session.flush()
+    db.session.add(PriceSyncRun(batch=batch, mode="search", total=0, search_json=json.dumps({"q": q, "item_ids": []}),
+                                activity_log=json.dumps([f"Search Cooper for “{q}”: waiting for the office listener."])))
+    db.session.commit()
+    return jsonify({"status_url": url_for("cooper_search_status", batch_id=batch.id)})
+
+
+@app.route("/quoting/cooper-search/<int:batch_id>.json")
+@login_required
+def cooper_search_status(batch_id):
+    """How a Cooper search is going and what it found, as Pricing Sheet items the quote can Use."""
+    if not current_user.can("view_quoting"):
+        abort(403)
+    batch = db.get_or_404(PriceSyncBatch, batch_id)
+    run = batch.run
+    if run is None or run.mode != "search":
+        abort(404)
+    state = cooper_search_state(run)
+    waiting = ""
+    if run.status == "queued":
+        busy = PriceSyncRun.query.filter(PriceSyncRun.status == "running", PriceSyncRun.id != run.id).first()
+        age = (datetime.utcnow() - (run.updated_at or datetime.utcnow())).total_seconds()
+        if busy is not None:
+            waiting = {"catalog": "The office listener is reading Cooper's catalog; your search is next in line.",
+                       "cart": "The office listener is filling a Cooper cart; your search is next in line."}.get(busy.mode, "The office listener is busy with a price check; your search is next in line.")
+        elif age > COOPER_SEARCH_PICKUP:
+            waiting = "The office listener hasn't picked it up. Is it running on the office computer (Settings → Local Cooper Updater)?"
+    ids = [i for i in state.get("item_ids") or [] if isinstance(i, int)]
+    items = {item.id: item for item in PriceItem.query.filter(PriceItem.id.in_(ids or [0])).all()}
+    results = [{"id": str(item.id), "name": item.name, "price": round(item.price, 2), "unit": item.unit, "part": item.cooper_part_number,
+                "kind": "From Cooper" + (", new to the Pricing Sheet" if item.category == UNCONFIRMED else ", already on the Pricing Sheet"),
+                "no_price": not item.price or item.price <= 0, "profile": url_for("price_item_profile", item_id=item.id),
+                "image": url_for("static", filename=item.image_path) if item.image_path else ""}
+               for item in (items.get(i) for i in ids) if item is not None and item.active]
+    try:
+        said = (json.loads(run.activity_log or "[]") or [""])[-1]
+    except ValueError:
+        said = ""
+    return jsonify({"status": run.status, "q": state.get("q", ""), "results": results, "waiting": waiting, "said": said,
+                    "error": run.error_message if run.status == "failed" else "", "found": state.get("found", len(results))})
+
+
+@app.route("/api/local-cooper/commands/<int:batch_id>/search", methods=["POST"])
+@local_cooper_api_required
+def local_cooper_search(batch_id):
+    """What Cooper's search showed: every product becomes (or is found as) a Pricing Sheet item; the reply names each one's id so
+    the listener can send its picture. A second post with finished ends the search."""
+    batch = db.get_or_404(PriceSyncBatch, batch_id); run = batch.run
+    if run is None or run.mode != "search" or run.status not in ("queued", "running"):
+        return jsonify({"error": "This search is no longer active."}), 409
+    payload = request.get_json(silent=True) or {}
+    products = payload.get("products") or []
+    if not isinstance(products, list) or len(products) > 100:
+        return jsonify({"error": "Send up to 100 products."}), 400
+    state = cooper_search_state(run)
+    ids, parts, added = list(state.get("item_ids") or []), {}, 0
+    for product in products[:COOPER_SEARCH_MAX]:
+        if not isinstance(product, dict):
+            continue
+        part = str(product.get("part_number") or "").strip()[:100]
+        item = item_for_cooper_part(part)
+        if item is None:
+            item = add_catalog_product(product, set())
+            if item is not None:
+                db.session.flush(); added += 1
+        if item is None or not item.active:
+            continue
+        url = str(product.get("product_url") or "").strip()[:400]
+        if url.startswith("http") and not item.product_url:
+            item.product_url = url                                 # where it came from: Cooper's own page
+        parts[part] = item.id
+        if item.id not in ids:
+            ids.append(item.id)
+    state.update({"item_ids": ids, "found": len(ids), "added": state.get("added", 0) + added})
+    if isinstance(payload.get("skipped"), int):
+        state["skipped"] = payload["skipped"]
+    run.search_json = json.dumps(state); run.status = "running"; run.current = len(ids)
+    message = str(payload.get("message") or "").strip()
+    if products:
+        append_sync_log(run, f"Cooper showed {len(ids)} product{'s' if len(ids) != 1 else ''}" + (f" ({added} new to the Pricing Sheet)" if added else "") + ".")
+    if message:
+        append_sync_log(run, message[:300])
+    if payload.get("finished"):
+        run.status = "complete"
+        if not ids:
+            append_sync_log(run, f"Cooper found nothing for “{state.get('q', '')}”.")
+    run.updated_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify({"items": parts, "found": len(ids)}), 201
 
 
 @app.route("/api/local-cooper/commands/<int:batch_id>/catalog", methods=["POST"])
@@ -12775,7 +13002,7 @@ with app.app_context():
         ("job", "jobber_request_id", "VARCHAR(80) NOT NULL DEFAULT ''"), ("job", "jobber_raw", "TEXT NOT NULL DEFAULT ''"),
         ("job", "jobber_synced_at", "DATETIME"), ("job", "archived_at", "DATETIME"),
         ("job", "archive_reason", "VARCHAR(400) NOT NULL DEFAULT ''"), ("job", "archived_by_user_id", "INTEGER"),
-        ("quote", "pricing_needed_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "sheet_matches_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "labor_suggest_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "scope_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "review_json", "TEXT NOT NULL DEFAULT ''"),
+        ("quote", "pricing_needed_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "sheet_matches_json", "TEXT NOT NULL DEFAULT ''"), ("price_sync_run", "search_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "labor_suggest_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "scope_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "review_json", "TEXT NOT NULL DEFAULT ''"),
         ("quote", "tax_rate_snapshot", "FLOAT"), ("quote", "observations_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_item", "picture_asked_at", "DATETIME"),
         ("price_item", "lumens", "FLOAT"), ("price_item", "lumens_source", "VARCHAR(20) NOT NULL DEFAULT ''"),

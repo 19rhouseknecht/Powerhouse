@@ -166,3 +166,6 @@ html[data-theme="modern"] .step-progress-seg.is-done { background: #b9a8ff; }
 /* the round + : violet with a white plus */
 html[data-theme="modern"] .quick-fab { color: #fff; box-shadow: 0 12px 30px -8px rgba(106, 76, 245, .7); }
 html[data-theme="modern"] .quick-menu { box-shadow: 0 18px 50px -12px rgba(23, 16, 60, .3); }
+/* 1.59.0 — Needs a price: the red Remove · not needed button stays solid red in Modern */
+html[data-theme="modern"] .needs-price-remove, html[data-theme="modern"] .needs-price-remove:hover { background: #dc2626; border-color: #dc2626; color: #fff; }
+html[data-theme="modern"] .needs-price-remove:hover { background: #b91c1c; border-color: #b91c1c; }
