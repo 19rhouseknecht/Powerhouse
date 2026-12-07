@@ -48,7 +48,7 @@ import time
 import traceback
 from getpass import getpass
 
-LISTENER_VERSION = "2.10"
+LISTENER_VERSION = "2.11"
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 CONFIG_PATH = SCRIPT_DIRECTORY / "cooper_updater_config.json"
 PROFILE_DIRECTORY = SCRIPT_DIRECTORY / "cooper_chrome_profile"
@@ -739,6 +739,84 @@ def card_to_product(card: dict, category: str):
             "source_quantity": quantity, "source_unit": unit, "source_uom": card["uom"], "category": category}
 
 
+READ_SEARCH = """() => Array.from(document.querySelectorAll('#productSearchResults div.productCard[data-product-id], #productSearchResults div.product[data-product-id]')).map(card => {
+  const price = card.querySelector('span.pricerPerQty, span.pricePerQty, [data-analytics-price]');
+  const named = card.querySelector('[data-analytics-description]');
+  const title = card.querySelector('h2, h3, h4, .product-title, .productTitle, a[title]');
+  const link = Array.from(card.querySelectorAll('a[href]')).map(a => a.href).find(h => h.includes('/product/') && !h.includes('/category/') && !h.includes('search')) || '';
+  const img = card.querySelector('img');
+  return {id: (card.getAttribute('data-product-id') || '').trim(),
+          price: price ? (price.getAttribute('data-analytics-price') || '').trim() : '',
+          name: named ? named.getAttribute('data-analytics-description') : (title ? (title.getAttribute('title') || title.textContent || '').trim() : ''),
+          uom: Array.from(card.querySelectorAll('small.priceUOM')).map(e => e.textContent.trim()).filter(Boolean).join(' '),
+          link: link, img: img ? Object.fromEntries(Array.from(img.attributes).map(a => [a.name, a.value])) : {}};
+})"""
+
+
+async def search_cooper(config: dict, query: str, send, send_picture=None, limit: int = 30, headless: bool = False) -> dict:
+    """1.59.0 / v2.11: Cooper's own search for what was typed on a quote, signed in (the office's prices). Every product on the first
+    page goes to the website at once (send(products, skipped, message, finished) -> {"items": {part: item id}}), then each one's
+    picture (send_picture(item_id, part, bytes)), then send([], ..., finished=True)."""
+    from playwright.async_api import async_playwright
+    global HEADLESS, HUMAN_LOCK
+    HEADLESS, HUMAN_LOCK = headless, None
+    async with async_playwright() as playwright:
+        options = {"user_data_dir": str(PROFILE_DIRECTORY), "headless": headless, "no_viewport": not headless}
+        if BROWSER_CHANNEL:
+            options["channel"] = BROWSER_CHANNEL
+        if os.environ.get("COOPER_BROWSER_PATH"):
+            options["executable_path"] = os.environ["COOPER_BROWSER_PATH"]
+        context = await playwright.chromium.launch_persistent_context(**options)
+        try:
+            page = context.pages[0] if context.pages else await context.new_page()
+            await page.goto(COOPER_HOME, wait_until="domcontentloaded", timeout=60_000)
+            await wait_for_verification(page, headless)
+            await accept_cookies(page, wait_seconds=4)
+            await login_to_cooper(page, config)
+            await context.route("**/*", block_extras)
+            await page.goto(f"{COOPER_HOME.rstrip('/')}/product/search?q={quote_plus(query)}", wait_until="domcontentloaded", timeout=60_000)
+            await wait_for_verification(page, headless)
+            await accept_cookies(page)
+            cards = []
+            try:
+                await page.locator("#productSearchResults div.productCard[data-product-id], #productSearchResults div.product[data-product-id]").first.wait_for(state="attached", timeout=15_000)
+                priced, steady = -1, 0
+                for _ in range(50):                     # up to 10 seconds for the prices (they come a moment after the page)
+                    cards = [card for card in await page.evaluate(READ_SEARCH) if card["id"]]
+                    if cards and all(card["price"] for card in cards):
+                        break
+                    now = sum(1 for card in cards if card["price"])
+                    steady = steady + 1 if now == priced and now else 0
+                    if steady >= 10:                    # prices stopped arriving: the rest are "call for price"
+                        break
+                    priced = now
+                    await page.wait_for_timeout(200)
+            except Exception:  # noqa: BLE001 — no results is an answer too
+                cards = []
+            products, skipped = [], 0
+            for card in cards[:limit]:
+                product = card_to_product(card, "")
+                if product is None:
+                    skipped += 1                        # no price on the card (call for price): not offered
+                    continue
+                product.update({"product_url": card.get("link") or "", "image_url": picture_url(card.get("img") or {}, page.url)})
+                products.append(product)
+            log(f"Cooper search “{query}”: {len(products)} product(s)" + (f", {skipped} without a price" if skipped else "") + ".")
+            reply = send([{k: v for k, v in p.items() if k != "image_url"} for p in products], skipped,
+                         f"Cooper showed {len(products)} product(s) for “{query}”." if products else f"Cooper found nothing priced for “{query}”.", False) or {}
+            ids = reply.get("items") or {}
+            for product in products:
+                item_id = ids.get(product["part_number"])
+                if item_id and product.get("image_url") and send_picture:
+                    data = await fetch_picture(context, product["image_url"], page.url)
+                    if data:
+                        send_picture(item_id, product["part_number"], data)
+            send([], skipped, "", True)
+            return {"found": len(products), "skipped": skipped}
+        finally:
+            await context.close()
+
+
 async def crawl_catalog(config: dict, known_parts: set, skip: set, send, tabs: int = 3, headless: bool = False) -> dict:
     """Walk Cooper's categories and send every product whose part number is not known yet.
     send(products, categories_done, categories_total, message, finished) posts a batch to the website and returns its reply;
@@ -1262,6 +1340,26 @@ def main() -> None:
 
                 done = asyncio.run(fill_cart(config, command, report, headless=args.headless))
                 log(f"Cart #{command_id} finished: {done['added']} added, {done['errors']} not added, " + ("saved." if done["saved"] else "NOT saved."))
+                if args.once:
+                    return
+                continue
+            if command.get("mode") == "search":
+                query = str(command.get("q") or "").strip()
+                log(f"Received search #{command_id}: “{query}” on Cooper.")
+
+                def send_search(products, skipped, message, finished):
+                    return api_request(config, f"/api/local-cooper/commands/{command_id}/search", method="POST",
+                                       payload={"products": products, "skipped": skipped, "message": message, "finished": finished})
+
+                def send_search_picture(item_id, part, data):
+                    try:
+                        api_request(config, f"/api/local-cooper/commands/{command_id}/image", method="POST",
+                                    payload={"item_id": item_id, "part_number": part, "data": base64.b64encode(data).decode("ascii")})
+                    except RuntimeError as error:
+                        log(f"Picture for {part} not saved: {error}")
+
+                found = asyncio.run(search_cooper(config, query, send_search, send_search_picture, limit=int(command.get("limit") or 30), headless=args.headless))
+                log(f"Search #{command_id} done: {found['found']} product(s) sent.")
                 if args.once:
                     return
                 continue

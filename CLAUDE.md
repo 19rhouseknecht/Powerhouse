@@ -63,7 +63,7 @@ unit); the office picks every part's Pricing Sheet item itself (Needs a price: l
 (`powerhouse_quote_plan`, `STEP_TIMEOUTS` 60 s, effort low, `max_retries=0`, a timeout goes straight to OPENAI_MODEL); the prompt
 carries the job, site visit, generator work and the Services library, NEVER the Pricing Sheet; any item/price Caden returns is
 dropped; parts are never matched automatically (no `price_missing_from_sheet` on a build); quoting never touches Unconfirmed
-items (`sheet_matches`, `find_pricing_items`). No parts-list step, no Caleb review, no wording pass (the old helpers remain,
+items by itself (`sheet_matches`; `find_pricing_items` only with `cooper=1`, the person's own search on the quote, see 1.59.0). No parts-list step, no Caleb review, no wording pass (the old helpers remain,
 unused). Lighting: the app lays out the lights (`apply_lighting_plan`, `lighting_wiring`, wire and connectors). A build reports its
 stage for the live view (`caden_stage`, `Quote.ai_stage`, `caden_status`), beats (`caden_beat`), and only the newest build writes
 (`Quote.ai_run`, `check_caden_run`). Test fakes answer by `text.format.name` and read `REQUIRED_TIERS_IN_ORDER` from the prompt.
@@ -140,3 +140,17 @@ quote (`Quote.sheet_matches_json`, `kept_sheet_matches`, `MATCHES_KEEP_HOURS`), 
 the page and its asks. The full Services list is on the page once (`#all-services-options`), never per unpriced item; name
 comparisons go through `similar()` (cheap bounds first). Never put a Pricing Sheet search, network call or AI call back on a
 page load. `tests/test_quote_opens_fast.py`.
+
+## Finding a part from the quote page (1.59.0, the user, Dec 7, 2026: "how can i avoid this process and just stay in the power house flow quote page the whole time?")
+The quote's Find it box (`find_pricing_items?cooper=1`) reads what was typed through `search_terms`: a size (16x16x8, 16 x 16 x 8,
+16 by 16 by 8) is one term matched by `size_pattern` (16 in. x 16 in. x 8 in., 16.00 X 16.00 X 8.00; never 16x16x6 or 160x16x8),
+words also match their plural's stem (`word_stem`), a part number matches with or without dashes, and `specs_json` is searched too.
+It shows Cooper's catalog items on the Pricing Sheet (Unconfirmed, "not confirmed yet", ranked after confirmed ones); Use this
+confirms one (`confirm_sheet_item`). Every other search (a job's materials, services) is unchanged. **Search Cooper** queues a
+`PriceSyncRun` mode 'search' (`start_cooper_search`, `search_json`), handed to the office listener before anything else waiting
+(listener v2.11+, `COOPER_SEARCH_VERSION`; older ones fail with "download v2.11"); the listener runs Cooper's own search signed in
+(`search_cooper`, `READ_SEARCH`), posts the products (`local_cooper_search`: an existing item by its part number is used as it is,
+never re-priced or doubled; a new one is added Unconfirmed through `add_catalog_product`, with Cooper's page as `product_url`), then
+their pictures, then finished. The page polls `cooper_search_status` and offers Use this on each. A search nobody picks up fails
+after 10 minutes so it never holds the queue. Needs a price: each item has a red Remove · not needed button (`remove=<i>` to
+`use_quote_prices`; `skip_<i>` still works). `tests/test_quote_cooper_search.py`.

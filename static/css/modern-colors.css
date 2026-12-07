@@ -506,3 +506,6 @@
 :where(html[data-theme="modern"]) .pick-list { box-shadow: 0 12px 28px rgba(30, 22, 70, 0.122); }
 :where(html[data-theme="modern"]) .sheet-picks-pending { color: #2f4255; }
 :where(html[data-theme="modern"]) .sheet-picks-pending small { color: #676185; }
+:where(html[data-theme="modern"]) .needs-price-remove, :where(html[data-theme="modern"]) .needs-price-remove:hover { background: #de1e1e; border-color: #de1e1e; color: #16141f; }
+:where(html[data-theme="modern"]) .needs-price-remove:hover { background: #e74242; border-color: #e74242; }
+:where(html[data-theme="modern"]) .cooper-search-said { color: #2f4255; }
