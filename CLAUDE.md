@@ -163,3 +163,12 @@ on it) · False · None (the store won't show it to a program); a missing pictur
 is kept on the quote (`Quote.web_prices_json`) and drawn with its picture and a link to the store. Nothing is priced until **Use
 this price**, which fills and submits Type it in (`typed_image_<i>`: the picture is fetched after the commit and kept as
 `image_source` 'web'). `tests/test_quote_web_price.py`.
+
+## A mark-up on a line, information lines on a Service (1.61.0, the user, Dec 7, 2026: "a mark up percentage which would only apply to the part cost * quantity. it would not mark up the labor time", "informational line items. so things that dont really have any cost")
+Each quote line has `QuoteOptionService.markup_pct` (the option editor's `line_markup[]` / `new_line_markup`, `clean_markup`: blank 0, never
+negative or over `MARKUP_MAX`). It marks up only the parts: `part_cost` (quantity × the part's unit price) + `markup_amount` = `material_total`;
+`labor_total` is never marked up; `total` = `material_total` + `labor_total`, so the option, the client total and the agreement follow. `unit_price`
+stays the unmarked figure. A Service's information lines are `Service.info_json` (the Service form's `info_line[]`, saved only when the form
+carries `info_sent`; `INFO_LINES_MAX`): no cost, ever. A quote shows them through `QuoteOption.info_rows` / `info_lines` (each once, never one the
+bullets already say) on the draft and as `<li class="info-line">` for the client (presentation, client page) before the warranty. Duplicating
+a Service copies them. `tests/test_quote_markup_info.py`.

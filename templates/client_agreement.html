@@ -47,7 +47,7 @@
   <h1>{{ job.title }}</h1>
   {% if option %}<h2>{{ option.tier }}{% if option.title %}: {{ option.title }}{% endif %}</h2>
   {% if option.description %}<p>{{ option.description }}</p>{% endif %}
-  <ul>{% for bullet in option.bullets if 'craftsmanship warrant' not in bullet|lower %}<li>{{ bullet|presentation_scope }}</li>{% endfor %}<li class="warranty">{{ WARRANTY_LINE }}</li></ul>{% endif %}
+  <ul>{% for bullet in option.bullets if 'craftsmanship warrant' not in bullet|lower %}<li>{{ bullet|presentation_scope }}</li>{% endfor %}{% for text in option.info_lines %}<li class="info-line">{{ text }}</li>{% endfor %}<li class="warranty">{{ WARRANTY_LINE }}</li></ul>{% endif %}
   <div class="rows">
     <div class="row"><span>{{ option.tier if option else 'Your option' }}</span><strong>${{ '{:,.2f}'.format(ag.option_total) }}</strong></div>
     {% for e in ag.extras %}<div class="row"><span>{{ e.text }}</span><strong>{{ 'Included' if not e.amount else '$' + '{:,.2f}'.format(e.amount) }}</strong></div>{% endfor %}
