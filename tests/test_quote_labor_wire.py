@@ -156,11 +156,14 @@ with sync_playwright() as pw:
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(base + "/login"); page.fill("input[name=username]", "owner"); page.fill("input[name=password]", "a-long-password-1"); page.click("form button")
     page.goto(base + url)
+    page.wait_for_timeout(600)
+    check("Like the other bulbs" not in page.locator("body").inner_text(), "Mike is not asked by himself when the page opens (1.58.2)")
+    page.click("[data-labor-ask]")
     page.wait_for_function("Array.prototype.some.call(document.querySelectorAll('[data-line-mike]'), function (el) { return el.textContent.indexOf('Like the other bulbs') >= 0; })", timeout=8000)
     note = page.locator("[data-line-mike]", has_text="Like the other bulbs").first
     labor_input = page.locator("[data-line-labor=\"%s\"]" % note.get_attribute("data-line-mike"))
     check(labor_input.input_value() == "0.3" and page.locator("[data-labor-go]").count() == 0 and "Mike filled in the labor time" in page.locator("[data-labor-said]").inner_text(),
-          "Mike's time fills in on the line by itself, with why: no Accept button")
+          "Ask Mike for times: his time fills in on the line, with why: no Accept button")
     with app.app_context():
         run = m.PriceSyncRun.query.filter_by(mode="pictures", status="queued").first()
         check(run is not None and ids["romex"] in run.item_ids, "the page asked for the wire's picture")

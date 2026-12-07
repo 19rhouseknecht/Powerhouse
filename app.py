@@ -36,9 +36,22 @@ from bs4 import BeautifulSoup
 from cryptography.fernet import Fernet, InvalidToken
 
 try:
-    from openai import OpenAI
+    from openai import OpenAI as _OpenAIClient
 except ImportError:
-    OpenAI = None
+    _OpenAIClient = None
+
+AI_DEFAULT_TIMEOUT = 180          # seconds: no AI call may tie up the site longer, unless it says its own (shorter) limit
+
+
+def _limited_openai(**kwargs):
+    """The OpenAI client, never waiting forever: the library's own default is 10 minutes with 2 retries, long enough to
+    tie up a web worker (and every save waiting behind it) for half an hour."""
+    kwargs.setdefault("timeout", AI_DEFAULT_TIMEOUT)
+    kwargs.setdefault("max_retries", 0)
+    return _OpenAIClient(**kwargs)
+
+
+OpenAI = _limited_openai if _OpenAIClient is not None else None
 
 basedir = os.path.abspath(os.path.dirname(__file__))
 
@@ -3687,6 +3700,7 @@ def edit_quote_option(option_id):
             quantity = float(quantities[index]); material = float(materials[index]); hours = float(labor_hours[index])
             if quantity <= 0 or material < 0 or hours < 0:
                 raise ValueError
+            hours_changed = abs((line.labor_hours_per_unit or 0) - hours) > 1e-9
             line.service_name = names[index].strip() or line.service_name
             line.multiplier = quantity
             line.material_unit_price = material
@@ -3699,8 +3713,8 @@ def edit_quote_option(option_id):
             if commercial and line.is_missing and (material > 0 or hours > 0):
                 line.manual_priced = True          # commercial lines are mostly priced by hand: a typed price prices it
             # a residential line with no Pricing Sheet item or Service stays "needs a price": typed figures never price it
-            if line.price_item and not line.price_item.labor_hours_per_unit and hours > 0:
-                line.price_item.labor_hours_per_unit = hours
+            if line.price_item and hours > 0 and (hours_changed or not line.price_item.labor_hours_per_unit):
+                line.price_item.labor_hours_per_unit = hours          # typed labor is kept on the Pricing Sheet item: never typed again
         new_name = request.form.get("new_line_name", "").strip()
         if new_name:
             new_quantity = float(request.form.get("new_line_quantity", "1")); new_material = float(request.form.get("new_line_material", "0")); new_labor = float(request.form.get("new_line_labor_hours", "0"))
@@ -10099,6 +10113,9 @@ def zero_labor_items(quote):
     return sorted(found.values(), key=lambda row: row["item"].name.lower())
 
 
+MIKE_LABOR_TIMEOUT = 60          # seconds; no retries: Mike is asked only when someone presses Ask Mike, and never ties up the site
+
+
 def mike_labor_suggestions(items):
     """Mike's labor time for Pricing Sheet items that have none: {price_item_id: {hours, reason}}, from his labor references
     (his time sheet), the labor already on the Pricing Sheet and the Services. Raises when the assistant is not connected."""
@@ -10120,8 +10137,9 @@ on the Pricing Sheet for similar items. reason: one short sentence saying where 
 the similar item). These are suggestions the office accepts or edits.
 
 LABOR ALREADY ON THE PRICING SHEET: {json.dumps(known)}"""
-    response = OpenAI().responses.create(model=os.environ.get("OPENAI_MODEL", "gpt-5-mini"), instructions=instructions, input=json.dumps(asked),
-                                         text={"format": {"type": "json_schema", "name": "labor_suggestions", "schema": schema, "strict": True}})
+    response = OpenAI(max_retries=0).responses.create(model=os.environ.get("OPENAI_MODEL", "gpt-5-mini"), instructions=instructions,
+                                                      input=json.dumps(asked), timeout=MIKE_LABOR_TIMEOUT,
+                                                      text={"format": {"type": "json_schema", "name": "labor_suggestions", "schema": schema, "strict": True}})
     wanted = {item.id for item in items}
     result = {}
     for row in json.loads(response.output_text).get("suggestions", []):
@@ -10319,6 +10337,7 @@ def type_missing_item(quote_id):
     qty = _num(request.form.get(f"typed_qty_{index}"))
     unit = (request.form.get(f"typed_unit_{index}", "").strip() or "ea")[:40]
     price = _num(request.form.get(f"typed_price_{index}"))
+    labor = _num(request.form.get(f"typed_labor_{index}"))          # hours per unit, typed by the office (blank: none yet)
     if not lines or not name:
         flash("That item is no longer waiting for a price.", "error")
         return redirect(back)
@@ -10328,19 +10347,24 @@ def type_missing_item(quote_id):
         lookup = normalize_item_name(name)
         item = PriceItem.query.filter_by(lookup_key=lookup).first()
         if item is None:
-            item = PriceItem(name=name, lookup_key=lookup, category="Added on quotes", unit=unit, price=price, labor_hours_per_unit=0,
+            item = PriceItem(name=name, lookup_key=lookup, category="Added on quotes", unit=unit, price=price, labor_hours_per_unit=labor or 0,
                              notes=f"Typed in on the quote for job #{quote.job.job_number}")
             db.session.add(item); db.session.flush()
+        elif labor is not None:
+            item.labor_hours_per_unit = labor                     # what the office typed is the item's labor from now on
+    rate = quote.labor_rate
     for line in lines:
         if qty:
             line.multiplier = qty
         if item is not None:
             price_line_from_item(line, item)
+            if labor is not None:
+                line.labor_hours_per_unit = labor; line.labor_rate_snapshot = rate
+                line.unit_price = (line.material_unit_price or 0) + labor * rate
         elif price is not None:
-            rate = get_labor_rate()
             line.service = None; line.price_item = None; line.manual_priced = True; line.service_name = name
-            line.example_quantity = f"1 {unit}"; line.material_unit_price = price; line.labor_hours_per_unit = 0
-            line.labor_rate_snapshot = rate; line.unit_price = price
+            line.example_quantity = f"1 {unit}"; line.material_unit_price = price; line.labor_hours_per_unit = labor or 0
+            line.labor_rate_snapshot = rate; line.unit_price = price + (labor or 0) * rate
         else:
             line.service_name = name
     db.session.flush()
@@ -10350,7 +10374,7 @@ def type_missing_item(quote_id):
         said = f"{asked} is now \"{name}\"{f' × {qty:g}' if qty else ''}: it still needs a price (search for it, or type a price)."
     else:
         said = (f"Typed in: {asked} → {name} at ${price:,.2f}/{unit}" + (" (added to the Pricing Sheet)" if item is not None else " (on this quote only)")
-                + (f", quantity {qty:g}" if qty else "") + ". Its labor time can be set under No labor time yet.")
+                + (f", quantity {qty:g}" if qty else "") + (f", {labor:g} hr labor each." if labor else ". No labor time yet: type it in the option's lines."))
     quote.messages.append(QuoteMessage(role="assistant", content=said))
     db.session.commit()
     flash(said, "success")
