@@ -6,7 +6,7 @@
       <span class="eyebrow">{{ item.category }}{% if item.category == unconfirmed_label %} · from Cooper's catalog, not confirmed yet{% endif %}</span>
       <h2>{{ item.name }}</h2>
       <p class="pp-price">${{ '{:,.2f}'.format(item.price) }} <small>per {{ item.unit }}</small>{% if item.labor_hours_per_unit %} · {{ '%g'|format(item.labor_hours_per_unit) }} labor hr per {{ item.unit }}{% endif %}</p>
-      {% if item.product_url %}<a href="{{ item.product_url }}" target="_blank" rel="noopener" class="pp-link">Cooper's product page ↗</a>{% endif %}
+      {% if item.product_url %}<a href="{{ item.product_url }}" target="_blank" rel="noopener" class="pp-link">{{ "Cooper's product page" if 'cooper' in item.product_url|lower else 'Where to get it: ' ~ (item.product_url.split('/')[2] if '//' in item.product_url else 'link') }} ↗</a>{% endif %}
     </div>
   </header>
   <dl class="pp-facts">
