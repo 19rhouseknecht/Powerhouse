@@ -73,7 +73,11 @@ A draft's options are always in edit mode (no "Edit this option manually"; `edit
 `#option-<id>`). Every option lists `WARRANTY_LINE` ("Lifetime craftsmanship warranty") for the client; it is never a cost or a
 stored line. The presentation shows NO pictures of materials. Labor: no Accept; Mike's time goes straight onto the quote's lines
 (`apply_labor_suggestions`, shown in place from `suggest_quote_labor`'s `filled`, `QuoteOptionService.mike_labor`) and onto the
-Pricing Sheet item while it has none, so that part is never asked about again.
+Pricing Sheet item while it has none, so that part is never asked about again. **1.58.2 (the user, Dec 7, 2026: "everything being
+done is by human it should just do it not run it through ai")**: nothing the office does by hand runs the AI. Mike is asked only
+by the Ask Mike for times button (`data-labor-ask`), never on page load, at most `MIKE_LABOR_TIMEOUT` s, no retries. "Type it in"
+takes a labor time (`typed_labor_<i>`); a labor time typed there or changed on an option's line is kept on the Pricing Sheet item
+for good. Every OpenAI client is `_limited_openai` (`AI_DEFAULT_TIMEOUT`, no retries unless a call says otherwise).
 
 ## Archived jobs (1.56.0)
 A job is archived with a reason (`archive_job`, `JOB_ARCHIVE_REASONS` + optional words; `Job.archived_at`, `archive_reason`,
