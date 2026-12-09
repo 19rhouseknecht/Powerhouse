@@ -2157,7 +2157,7 @@ def enforce_role_permissions():
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
         "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
-        "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
+        "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
         "finance_dashboard":"view_finance", "expenses":"view_expenses", "create_expense":"view_expenses", "expense_receipt":"view_expenses",
         "onsite_checklist":"view_sales", "onsite_checklist_job":"view_sales", "save_onsite_checklist":"view_sales", "refresh_inspection_tip":"view_sales", "inspection_photo":"view_sales", "delete_inspection_photo":"view_sales", "sales_reviews":"view_sales",
@@ -6272,17 +6272,11 @@ RECEIPT_PICTURES = {".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif"}
 
 def todays_jobs(user):
     """The jobs this person is on today, most likely first: their running time-clock job, today's visits, their work days."""
-    today, found = date.today(), []
+    found = []
     clock = ClockSession.query.filter_by(user_id=user.id, clock_out=None).order_by(ClockSession.clock_in.desc()).first()
     if clock:
         found += [v.job for v in clock.visits if not v.ended_at]
-    for visit in JobScheduleVisit.query.filter(JobScheduleVisit.start_at >= datetime.combine(today - timedelta(days=1), datetime.min.time()),
-                                               JobScheduleVisit.start_at < datetime.combine(today + timedelta(days=2), datetime.min.time())).all():
-        if visit.start_at and to_local(visit.start_at).date() == today and user.id in visit.user_ids:
-            found.append(visit.job)
-    for job in Job.query.filter(Job.assigned_user_id == user.id, Job.work_start_date.isnot(None), ~Job.status.in_(["completed", "declined"]), Job.archived_at.is_(None)).all():
-        if job.work_start_date <= today < job.work_start_date + timedelta(days=max(job.duration_days or 1, 1)):
-            found.append(job)
+    found += [row["job"] for row in scheduled_today(user)]
     seen, ordered = set(), []
     for job in found:
         if job and job.id not in seen:
@@ -6624,10 +6618,101 @@ def job_analytics(job_id):
     return render_template("job_analytics.html", job=job, money=money, chart=donut_svg(slices), rows=rows, loss=loss, whole=whole)
 
 
+SCHEDULE_WHAT = ["Work", "Site review", "Service call", "Quote presentation", "Inspection"]
+SCHEDULE_MAX_DAYS = 20
+OPEN_JOB = (~Job.status.in_(["completed", "declined"]), Job.archived_at.is_(None))
+
+
+def pa_today():
+    """Today in Pennsylvania (the server runs on UTC)."""
+    return to_local(datetime.utcnow()).date()
+
+
+def local_to_utc(when):
+    """A Pennsylvania wall-clock time (naive) as stored UTC (naive), like the time clock and Jobber's visits."""
+    try:
+        from zoneinfo import ZoneInfo
+        return when.replace(tzinfo=ZoneInfo("America/New_York")).astimezone(timezone.utc).replace(tzinfo=None)
+    except Exception:  # noqa: BLE001
+        return when
+
+
+def local_day_window(first, last):
+    """The UTC (start, end) that covers Pennsylvania days first..last."""
+    return local_to_utc(datetime.combine(first, datetime.min.time())), local_to_utc(datetime.combine(last + timedelta(days=1), datetime.min.time()))
+
+
+def clock_text(when):
+    return when.strftime("%-I:%M %p")
+
+
+def visit_when(visit):
+    start = to_local(visit.start_at)
+    end = to_local(visit.end_at) if visit.end_at else None
+    return clock_text(start) + (f"–{clock_text(end)}" if end and end.date() == start.date() else "")
+
+
+def schedule_events(first, last, user=None):
+    """{day: [event]} for Pennsylvania days first..last: visits on the schedule (made here or from Jobber), site reviews,
+    quote presentations and a job's run of work days (not for a job whose visits came from Jobber). user: only theirs."""
+    events = {}
+    def add(day, event):
+        if first <= day <= last:
+            events.setdefault(day, []).append(event)
+    lo, hi = local_day_window(first, last)
+    visits = JobScheduleVisit.query.filter(JobScheduleVisit.start_at >= lo, JobScheduleVisit.start_at < hi).order_by(JobScheduleVisit.start_at).all()
+    jobber_jobs = {job_id for (job_id,) in db.session.query(JobScheduleVisit.job_id).filter(JobScheduleVisit.jobber_id != "").distinct()}
+    for visit in visits:
+        job = visit.job
+        if job is None or (user is not None and user.id not in visit.user_ids and not (job.assigned_user_id == user.id and not visit.user_ids)):
+            continue
+        add(to_local(visit.start_at).date(), {"job": job, "type": "review" if "review" in (visit.title or "").lower() else "work",
+                                              "label": visit.title or "Visit", "time": visit_when(visit) + (" · " + ", ".join(visit.people) if visit.people else ""),
+                                              "visit_id": visit.id, "removable": not visit.jobber_id, "sort": visit.start_at})
+    query = Job.query.filter(db.or_(Job.review_at.between(datetime.combine(first, datetime.min.time()), datetime.combine(last + timedelta(days=1), datetime.min.time())),
+                                    Job.quote_presentation_at.between(datetime.combine(first, datetime.min.time()), datetime.combine(last + timedelta(days=1), datetime.min.time())),
+                                    db.and_(Job.work_start_date.isnot(None), Job.work_start_date <= last, Job.work_start_date >= first - timedelta(days=SCHEDULE_MAX_DAYS * 3))))
+    if user is not None:
+        query = query.filter(Job.assigned_user_id == user.id)
+    for job in query.all():
+        if job.review_at:
+            add(job.review_at.date(), {"job": job, "type": "review", "label": "Site review", "time": clock_text(job.review_at), "sort": job.review_at})
+        if job.quote_presentation_at:
+            add(job.quote_presentation_at.date(), {"job": job, "type": "quote", "label": "Read quote", "time": clock_text(job.quote_presentation_at), "sort": job.quote_presentation_at})
+        if job.work_start_date and job.id not in jobber_jobs:
+            days = max(job.duration_days or 1, 1)
+            start_time = datetime.strptime(job.work_start_time, "%H:%M") if job.work_start_time else None
+            for offset in range(days):
+                work_date = job.work_start_date + timedelta(days=offset)
+                add(work_date, {"job": job, "type": "work", "label": f"Work day {offset + 1}/{days}", "time": clock_text(start_time) if start_time else "",
+                                "sort": datetime.combine(work_date, start_time.time() if start_time else datetime.min.time())})
+    for day_events in events.values():
+        day_events.sort(key=lambda e: (to_local(e["sort"]) if e.get("visit_id") else e["sort"]))
+    return events
+
+
+def scheduled_today(user, day=None):
+    """The jobs on this person's schedule for the day (Pennsylvania), each once, earliest first: [{"job", "what", "time"}].
+    Only open jobs. This is the list a person picks from to start a job visit on the time clock."""
+    day = day or pa_today()
+    found, seen = [], set()
+    for event in schedule_events(day, day, user).get(day, []):
+        job = event["job"]
+        if job.id in seen or job.status in ("completed", "declined") or job.archived_at:
+            continue
+        seen.add(job.id)
+        found.append({"job": job, "what": event["label"], "time": event["time"].split(" · ")[0]})
+    return found
+
+
+def can_schedule():
+    return current_user.can("view_all_schedules")
+
+
 @app.route("/schedule")
 @login_required
 def schedule():
-    today = date.today()
+    today = pa_today()
     try:
         anchor = date.fromisoformat(request.args.get("date", today.isoformat()))
     except ValueError:
@@ -6638,41 +6723,110 @@ def schedule():
     weeks = calendar.Calendar(firstweekday=6).monthdatescalendar(anchor.year, anchor.month)
     week_start = anchor - timedelta(days=(anchor.weekday() + 1) % 7)
     week_days = [week_start + timedelta(days=i) for i in range(7)]
-    events = {}
-    see_all = current_user.can("view_all_schedules")
-    job_query = Job.query
-    if not see_all:                                    # their jobs, plus jobs with a visit they're on
-        mine = {v.job_id for v in JobScheduleVisit.query.filter(JobScheduleVisit.user_ids_json.like(f"%{current_user.id}%")).all()
-                if current_user.id in v.user_ids}
-        job_query = job_query.filter(db.or_(Job.assigned_user_id == current_user.id, Job.id.in_(mine or {0})))
-    for job in job_query.all():
-        if job.schedule_visits:                        # brought over from Jobber: each visit on its own day, at its time, with its crew
-            for visit in job.schedule_visits:
-                if not visit.start_at or not (see_all or job.assigned_user_id == current_user.id or current_user.id in visit.user_ids):
-                    continue
-                start = to_local(visit.start_at)
-                end = to_local(visit.end_at) if visit.end_at else None
-                when = start.strftime("%-I:%M %p") + (f"–{end.strftime('%-I:%M %p')}" if end and end.date() == start.date() else "")
-                events.setdefault(start.date(), []).append({"job": job, "type": "work", "label": visit.title or "Visit",
-                                                            "time": when + (" · " + ", ".join(visit.people) if visit.people else "")})
-            if job.review_at:
-                events.setdefault(job.review_at.date(), []).append({"job": job, "type": "review", "label": "Site review", "time": job.review_at.strftime("%-I:%M %p")})
-            if job.quote_presentation_at:
-                events.setdefault(job.quote_presentation_at.date(), []).append({"job": job, "type": "quote", "label": "Read quote", "time": job.quote_presentation_at.strftime("%-I:%M %p")})
-            continue
-        if job.review_at:
-            events.setdefault(job.review_at.date(), []).append({"job": job, "type": "review", "label": "Site review", "time": job.review_at.strftime("%-I:%M %p")})
-        if job.quote_presentation_at:
-            events.setdefault(job.quote_presentation_at.date(), []).append({"job": job, "type": "quote", "label": "Read quote", "time": job.quote_presentation_at.strftime("%-I:%M %p")})
-        if job.work_start_date:
-            start_time = datetime.strptime(job.work_start_time, "%H:%M").strftime("%-I:%M %p") if job.work_start_time else ""
-            for offset in range(max(job.duration_days or 1, 1)):
-                work_date = job.work_start_date + timedelta(days=offset)
-                events.setdefault(work_date, []).append({"job": job, "type": "work", "label": f"Work day {offset + 1}/{max(job.duration_days or 1, 1)}", "time": start_time})
+    first, last = (weeks[0][0], weeks[-1][-1]) if view == "month" else (week_days[0], week_days[-1]) if view == "week" else (anchor, anchor)
+    events = schedule_events(first, last, None if current_user.can("view_all_schedules") else current_user)
     jump = 1 if view == "day" else 7 if view == "week" else 31
     previous_date = (first_day - timedelta(days=1)) if view == "month" else anchor - timedelta(days=jump)
     next_date = (first_day.replace(day=28) + timedelta(days=4)).replace(day=1) if view == "month" else anchor + timedelta(days=jump)
-    return render_template("schedule.html", weeks=weeks, week_days=week_days, events=events, current_month=first_day, anchor=anchor, previous_date=previous_date, next_date=next_date, today=today, view=view)
+    crew = User.query.order_by(User.username).all() if can_schedule() else []
+    return render_template("schedule.html", weeks=weeks, week_days=week_days, events=events, current_month=first_day, anchor=anchor, previous_date=previous_date,
+                           next_date=next_date, today=today, view=view, crew=crew, schedule_what=SCHEDULE_WHAT, may_schedule=can_schedule())
+
+
+@app.route("/schedule/jobs.json")
+@login_required
+def schedule_jobs():
+    """Open jobs to put on the schedule: what was typed (number, title, client), or those waiting to be scheduled."""
+    if not can_schedule():
+        abort(403)
+    words = request.args.get("q", "").split()[:5]
+    query = Job.query.join(Client).filter(*OPEN_JOB).options(db.noload(Job.schedule_visits), db.defer(Job.jobber_raw))
+    for word in words:
+        like = f"%{word}%"
+        terms = [Job.title.ilike(like), Client.first_name.ilike(like), Client.last_name.ilike(like), Client.company_name.ilike(like), Job.address_line1.ilike(like)]
+        if word.lstrip("#").isdigit():
+            terms.append(Job.job_number == int(word.lstrip("#")))
+        query = query.filter(db.or_(*terms))
+    if not words:
+        waiting = db.case((Job.status == "approved", 0), (Job.work_start_date.is_(None), 1), else_=2)
+        query = query.order_by(waiting, Job.updated_at.desc())
+    else:
+        query = query.order_by(Job.updated_at.desc())
+    rows = [{"id": j.id, "number": j.job_number, "title": j.title, "client": j.client.full_name if j.client else "", "address": j.job_address,
+             "status": JOB_STATUS_LABELS.get(j.status, j.status), "assigned": j.assigned_user_id or ""} for j in query.limit(12).all()]
+    return jsonify({"jobs": rows})
+
+
+def parse_clock(value, default):
+    value = (value or "").strip() or default
+    if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", value):
+        raise ValueError
+    return datetime.strptime(value, "%H:%M").time()
+
+
+@app.route("/schedule/assign", methods=["POST"])
+@login_required
+def schedule_assign():
+    """Put a job on the schedule from the calendar: a day (and the working days after it), a time, who goes. One visit a day."""
+    check_csrf()
+    if not can_schedule():
+        abort(403)
+    job = db.session.get(Job, request.form.get("job_id", type=int) or 0)
+    back = url_for("schedule", view=request.form.get("view", "month"), date=request.form.get("date", ""))
+    try:
+        day = date.fromisoformat(request.form.get("date", ""))
+        start, end = parse_clock(request.form.get("start"), "07:30"), parse_clock(request.form.get("end"), "16:00")
+        days = int(request.form.get("days", "1") or 1)
+    except ValueError:
+        flash("Pick a day and times like 7:30 AM.", "error")
+        return redirect(back)
+    people = [u for u in (db.session.get(User, int(v)) for v in request.form.getlist("user_ids") if str(v).isdigit()) if u]
+    what = " ".join(request.form.get("what", "").split())[:80] or "Work"
+    if job is None or job.archived_at or job.status in ("completed", "declined"):
+        flash("Pick an open job to schedule.", "error"); return redirect(back)
+    if not people:
+        flash("Pick who's going.", "error"); return redirect(back)
+    if end <= start:
+        flash("The end time must be after the start time.", "error"); return redirect(back)
+    days = min(max(days, 1), SCHEDULE_MAX_DAYS)
+    weekend_start = day.weekday() >= 5
+    dates, current = [], day
+    while len(dates) < days:
+        if weekend_start or current.weekday() < 5:          # a run of days skips the weekend unless it starts on one
+            dates.append(current)
+        current += timedelta(days=1)
+    for n, when in enumerate(dates, 1):
+        db.session.add(JobScheduleVisit(job=job, title=what + (f" · day {n}/{len(dates)}" if len(dates) > 1 else ""),
+                                        start_at=local_to_utc(datetime.combine(when, start)), end_at=local_to_utc(datetime.combine(when, end)),
+                                        people_json=json.dumps([p.username for p in people]), user_ids_json=json.dumps([p.id for p in people])))
+    if job.assigned_user_id is None:
+        job.assigned_user = people[0]
+    if job.status == "approved" and what == "Work":
+        job.status = "scheduled"
+    db.session.commit()
+    names = ", ".join(p.username for p in people)
+    flash(f'Scheduled #{job.job_number} "{job.title}" for {names}: {dates[0].strftime("%a %b %-d")}'
+          + (f" – {dates[-1].strftime('%a %b %-d')} ({len(dates)} days)" if len(dates) > 1 else "") + f", {clock_text(datetime.combine(day, start))}.", "success")
+    return redirect(back)
+
+
+@app.route("/schedule/visits/<int:visit_id>/remove", methods=["POST"])
+@login_required
+def remove_schedule_visit(visit_id):
+    """Take a visit made here off the schedule (Jobber's own visits stay: they come from Jobber)."""
+    check_csrf()
+    if not can_schedule():
+        abort(403)
+    visit = db.get_or_404(JobScheduleVisit, visit_id)
+    back = url_for("schedule", view=request.form.get("view", "month"), date=request.form.get("date", ""))
+    if visit.jobber_id:
+        flash("That visit comes from Jobber; change it there.", "error")
+        return redirect(back)
+    job = visit.job
+    db.session.delete(visit)
+    db.session.commit()
+    flash(f'Took "{visit.title}" for #{job.job_number} off the schedule.', "success")
+    return redirect(back)
 
 
 # ---------------- Time tracking ----------------
@@ -6684,14 +6838,9 @@ def time_tracking():
     active_visit = None
     if active_clock:
         active_visit = JobVisit.query.filter_by(clock_session_id=active_clock.id, ended_at=None).first()
-    today = date.today()
-    scheduled_jobs = []
-    for job in Job.query.filter(~Job.status.in_(["completed", "declined"]), Job.archived_at.is_(None)).order_by(Job.title).all():
-        work_today = job.work_start_date and job.work_start_date <= today < job.work_start_date + timedelta(days=max(job.duration_days or 1, 1))
-        if work_today or (job.review_at and job.review_at.date() == today) or (job.quote_presentation_at and job.quote_presentation_at.date() == today):
-            scheduled_jobs.append(job)
-    recent = ClockSession.query.filter_by(user_id=current_user.id).order_by(ClockSession.clock_in.desc()).limit(30).all()
-    return render_template("time_tracking.html", active_clock=active_clock, active_visit=active_visit, scheduled_jobs=scheduled_jobs, jobs=Job.query.filter(~Job.status.in_(["completed", "declined"]), Job.archived_at.is_(None)).order_by(Job.title).all(), sessions=recent, now=datetime.utcnow())
+    recent = ClockSession.query.filter_by(user_id=current_user.id).order_by(ClockSession.clock_in.desc()).limit(14).all()
+    return render_template("time_tracking.html", active_clock=active_clock, active_visit=active_visit, today_jobs=scheduled_today(current_user),
+                           today=pa_today(), sessions=recent, now=datetime.utcnow())
 
 
 @app.route("/time-tracking/clock-in", methods=["POST"])
@@ -6735,9 +6884,10 @@ def start_job_visit():
     elif JobVisit.query.filter_by(clock_session_id=clock.id, ended_at=None).first():
         flash("Stop the current job visit before starting another.", "error")
     else:
-        job = db.session.get(Job, request.form.get("job_id", type=int))
+        job_id = request.form.get("job_id", type=int)
+        job = next((row["job"] for row in scheduled_today(current_user) if row["job"].id == job_id), None)
         if not job:
-            flash("Select a valid job.", "error")
+            flash("You can start a visit only on a job on your schedule today. Ask the office to put it on your schedule.", "error")
         else:
             db.session.add(JobVisit(clock_session=clock, job=job, notes=request.form.get("notes", "").strip(), hourly_rate=current_user.hourly_rate or 0))
             db.session.commit()
@@ -8760,6 +8910,7 @@ def format_duration(seconds):
 
 
 app.jinja_env.filters["duration"] = format_duration
+app.jinja_env.filters["local"] = lambda when: to_local(when) if when else when      # a stored UTC time in Pennsylvania's time
 
 
 def build_training_context(training):

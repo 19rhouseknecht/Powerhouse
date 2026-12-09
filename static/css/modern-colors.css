@@ -527,3 +527,9 @@
 :where(html[data-theme="modern"]) .call-map { border: 1px solid var(--border, #eae8f3); background: #f5f4f9; }
 :where(html[data-theme="modern"]) .call-distance { background: rgba(252, 252, 253, .9); color: #16141f; box-shadow: 0 6px 20px rgba(30, 22, 70, 0.122); }
 :where(html[data-theme="modern"]) .call-distance.is-bad { color: #830101; }
+:where(html[data-theme="modern"]) .day-add:hover { color: #f5f4f9; }
+:where(html[data-theme="modern"]) .event-remove button { background: rgba(30, 22, 70, 0.122); color: #830101; }
+:where(html[data-theme="modern"]) .assign-dialog::backdrop { background: rgba(30, 22, 70, 0.193); }
+:where(html[data-theme="modern"]) .assign-job.is-picked { background: rgba(108, 78, 255, .14); }
+:where(html[data-theme="modern"]) .clock-now.is-in { border-color: #e6faee; }
+:where(html[data-theme="modern"]) .today-job.is-running { border-color: #58ed8f; background: rgba(88, 237, 143, .08); }
