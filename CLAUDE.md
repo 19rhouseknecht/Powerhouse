@@ -172,3 +172,14 @@ stays the unmarked figure. A Service's information lines are `Service.info_json`
 carries `info_sent`; `INFO_LINES_MAX`): no cost, ever. A quote shows them through `QuoteOption.info_rows` / `info_lines` (each once, never one the
 bullets already say) on the draft and as `<li class="info-line">` for the client (presentation, client page) before the warranty. Duplicating
 a Service copies them. `tests/test_quote_markup_info.py`.
+
+## Take a call (1.62.0, the user, Dec 9, 2026: "a sidebar page for our crm who takes calls all day ... it all has to be on one page that isnt scrollable")
+Sidebar → Clients & Jobs → **Take a call** (`take_call`, `/calls`; needs view_clients and view_jobs). ONE screen, no scrolling at a laptop's
+size (`.app-page:has(.call-desk)`; below 900 px wide or 560 px tall it stacks and scrolls): who's calling (type a name, phone or street:
+`client_lookup`; a pick fills phone, email and their address; typing past a pick is a new client), where (Photon suggestions through
+`window.PHPick` from `job_form.js`; a pick gives the point, an address typed by hand is looked up whole), what about (an optional title,
+else the description's first line). The map is a Google Maps embed of the address; how far is `call_distance` (POST, the point →
+`drive_from_shop`, the same estimate as `calculate_estimated_drive_time`; the shop's place is looked up once and kept in the setting
+`dispatch_coords`, `dispatch_coords()`, committed before the lookup). Save makes the client (lead source "Phone call") when new — a
+picked client only gets blanks filled — and a job under them (status new_request, the next job number, who took it in its notes,
+the drive when known), then comes back clear with a link to the job. Opening the page calls no map service. `tests/test_take_call.py`.

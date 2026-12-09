@@ -2209,3 +2209,39 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .info-line-row { display:flex; gap:8px; align-items:center; }
 .info-line-row input { flex:1; }
 .info-line-list { margin:0; padding-left:20px; display:grid; gap:6px; }
+/* 1.62.0: Take a call — one screen, no scrolling */
+.app-page:has(.call-desk) { max-width:none; height:calc(100vh - 64px); padding:14px 18px 16px; box-sizing:border-box; overflow:hidden; display:flex; flex-direction:column; }
+.app-page:has(.call-desk) .flash-stack { margin-bottom:8px; }
+.call-desk { flex:1; min-height:0; display:grid; grid-template-columns:minmax(380px, 1fr) minmax(320px, 1.15fr); gap:16px; }
+.call-form { min-height:0; display:flex; flex-direction:column; gap:10px; }
+.call-head { display:flex; align-items:flex-end; justify-content:space-between; gap:12px; }
+.call-head h1 { margin:2px 0 0; font-size:24px; letter-spacing:-.02em; }
+.call-made { padding:6px 10px; border-radius:7px; background:rgba(34,197,94,.14); color:#86efac; font-size:13px; font-weight:700; text-decoration:none; }
+.call-block { display:flex; flex-direction:column; gap:8px; padding:12px 14px; border:1px solid var(--border, #383431); border-radius:10px; background:var(--panel, #1c1917); }
+.call-block h2 { margin:0; font-size:14px; display:flex; align-items:center; gap:8px; }
+.call-block h2 b { display:inline-grid; place-items:center; width:20px; height:20px; border-radius:50%; background:var(--accent, #d97706); color:#fff; font-size:11px; }
+.call-block label { display:flex; flex-direction:column; gap:4px; color:var(--muted); font-size:11px; font-weight:600; min-width:0; }
+.call-block label small { font-weight:500; }
+.call-pick { position:relative; display:flex; flex-direction:column; gap:4px; }
+.call-pick > label { flex-direction:row; justify-content:space-between; }
+[data-call-who] { color:#93c5fd; }
+[data-call-who].is-existing { color:#86efac; }
+.call-row { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.call-row-4 { grid-template-columns:.8fr 1.4fr .6fr .8fr; }
+.call-about { flex:1; min-height:0; }
+.call-desc { flex:1; min-height:0; }
+.call-desc textarea { flex:1; min-height:60px; resize:none; }
+.call-actions { display:flex; gap:8px; }
+.call-actions .btn-primary { flex:1; min-height:44px; font-size:15px; }
+.call-map { position:relative; min-height:0; border-radius:12px; overflow:hidden; border:1px solid var(--border, #383431); background:#1c1917; }
+.call-map iframe { position:absolute; inset:0; width:100%; height:100%; border:0; display:none; }
+.call-map iframe.is-on { display:block; }
+.call-map-empty { position:absolute; inset:0; display:grid; place-items:center; padding:20px; color:var(--muted); font-size:14px; text-align:center; }
+.call-distance { position:absolute; left:12px; right:84px; bottom:12px; padding:10px 14px; border-radius:9px; background:rgba(12,10,9,.9); color:#fff; font-size:15px; font-weight:700; box-shadow:0 6px 20px rgba(0,0,0,.35); }
+.call-distance.is-bad { color:#fca5a5; font-size:13px; font-weight:600; }
+@media (max-width:900px), (max-height:560px) {
+  .app-page:has(.call-desk) { height:auto; overflow:visible; display:block; }
+  .call-desk { grid-template-columns:1fr; }
+  .call-map { height:320px; }
+  .call-desc textarea { min-height:120px; }
+}
