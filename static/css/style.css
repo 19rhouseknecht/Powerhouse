@@ -2245,3 +2245,55 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
   .call-map { height:320px; }
   .call-desc textarea { min-height:120px; }
 }
+/* 1.63.0: put a job on the schedule from the calendar; the time clock's jobs today */
+.calendar-day { position:relative; cursor:default; }
+.day-add { display:inline-grid; place-items:center; width:22px; height:22px; margin-left:4px; padding:0; border:1px solid var(--border); border-radius:6px; background:transparent; color:var(--muted); font-size:13px; line-height:1; cursor:pointer; vertical-align:middle; }
+.calendar-day .day-add { position:absolute; top:7px; right:7px; opacity:.35; }
+.calendar-day:hover .day-add, .day-add:focus-visible { opacity:1; }
+.day-add:hover { background:var(--accent); border-color:var(--accent); color:#1c1917; }
+.calendar-event-wrap { position:relative; }
+.event-remove { position:absolute; top:2px; right:2px; margin:0; }
+.event-remove button { width:18px; height:18px; padding:0; border:0; border-radius:4px; background:rgba(0,0,0,.35); color:#fca5a5; font-size:10px; cursor:pointer; opacity:0; }
+.calendar-event-wrap:hover .event-remove button, .event-remove button:focus-visible { opacity:1; }
+.mobile-agenda .event-remove button, .week-calendar .event-remove button, .day-calendar .event-remove button { opacity:.8; }
+.assign-dialog { width:min(560px, calc(100vw - 24px)); max-height:calc(100vh - 40px); padding:0; border:1px solid var(--border); border-radius:12px; background:var(--panel); color:var(--text); }
+.assign-dialog::backdrop { background:rgba(0,0,0,.55); }
+.assign-form { display:flex; flex-direction:column; gap:12px; padding:18px; }
+.assign-form header { display:flex; justify-content:space-between; align-items:flex-start; }
+.assign-form h2 { margin:3px 0 0; font-size:19px; }
+.assign-form label { display:flex; flex-direction:column; gap:4px; color:var(--muted); font-size:11px; font-weight:600; }
+.assign-form input, .assign-form select { padding:9px; border:1px solid var(--border); border-radius:7px; background:var(--bg); color:var(--text); }
+.assign-jobs { list-style:none; margin:0; padding:0; display:grid; gap:4px; max-height:220px; overflow-y:auto; }
+.assign-job { width:100%; display:flex; flex-direction:column; gap:2px; padding:8px 10px; border:1px solid var(--border); border-radius:7px; background:transparent; color:var(--text); text-align:left; cursor:pointer; }
+.assign-job strong { font-size:13px; }.assign-job span { font-size:12px; }.assign-job small { color:var(--muted); font-size:11px; }
+.assign-job:hover { border-color:var(--accent); }
+.assign-job.is-picked { border-color:var(--accent); background:rgba(217,119,6,.14); box-shadow:inset 3px 0 0 var(--accent); }
+.assign-none { color:var(--muted); font-size:12px; padding:6px; }
+.assign-row { display:grid; grid-template-columns:1.4fr 1fr 1fr .7fr; gap:8px; }
+.assign-crew { display:flex; flex-wrap:wrap; gap:6px 14px; margin:0; padding:10px; border:1px solid var(--border); border-radius:8px; }
+.assign-crew legend { padding:0 4px; color:var(--muted); font-size:11px; font-weight:600; }
+.assign-crew label { flex-direction:row; align-items:center; gap:6px; color:var(--text); font-size:13px; font-weight:500; }
+.assign-said { margin:0; min-height:1em; color:var(--muted); font-size:12px; }
+.clock-simple { display:grid; grid-template-columns:minmax(260px, .8fr) 1.6fr; gap:16px; margin-bottom:18px; align-items:start; }
+.clock-now { padding:24px; display:flex; flex-direction:column; gap:10px; }
+.clock-now.is-in { border-color:#166534; }
+.clock-big { font-size:34px; font-variant-numeric:tabular-nums; }
+.clock-now p { margin:0; color:var(--muted); }
+.clock-button { min-height:54px; font-size:17px; margin-top:6px; }
+.clock-jobs { padding:20px; display:flex; flex-direction:column; gap:10px; }
+.clock-jobs .section-title { margin-bottom:4px; }
+.today-job { display:flex; justify-content:space-between; align-items:center; gap:14px; padding:14px; border:1px solid var(--border); border-radius:10px; }
+.today-job > div:first-child { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.today-job strong { font-size:16px; }
+.today-job span, .today-when { color:var(--muted); font-size:12px; }
+.today-when { font-weight:700; color:var(--accent-hover); }
+.today-address { font-size:12px; color:var(--accent-hover); text-decoration:none; }
+.today-job-act { display:flex; align-items:center; gap:10px; flex:0 0 auto; }
+.today-job-act form { margin:0; }
+.today-job-act .btn { min-height:44px; padding:0 18px; }
+.today-job-act .live-timer { font-size:20px; }
+.today-job.is-running { border-color:#16a34a; background:rgba(22,163,74,.08); }
+.today-none { padding:18px; border:1px dashed var(--border); border-radius:10px; }
+.today-none p { margin:6px 0 0; color:var(--muted); }
+@media (max-width:760px) { .clock-simple { grid-template-columns:1fr; } .today-job { flex-direction:column; align-items:stretch; } .today-job-act .btn, .today-job-act form { width:100%; } .assign-row { grid-template-columns:1fr 1fr; } }
+.today-job span a { color:var(--accent-hover); text-decoration:none; font-weight:600; }

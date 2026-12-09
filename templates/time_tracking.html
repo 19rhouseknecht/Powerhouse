@@ -1,6 +1,42 @@
 {% extends "base.html" %}{% block title %}Time Clock — Power House{% endblock %}{% block content %}
-<div class="page-heading heading-actions"><div><span class="eyebrow">Time Tracking</span><h1>Time clock</h1><p>Clock paid time once, then classify portions of it as job visits. Everything outside a visit remains general or drive time.</p></div><a class="btn btn-secondary" href="{{ url_for('timesheet') }}">View timesheet</a></div>
-<div class="clock-grid"><section class="panel clock-card"><span class="eyebrow">Your workday</span>{% if active_clock %}<h2 class="live-timer" data-start="{{ active_clock.clock_in.isoformat() }}">{{ active_clock.total_seconds|duration }}</h2><p>Clocked in {{ active_clock.clock_in.strftime('%-I:%M %p') }}</p><form method="POST" action="{{ url_for('clock_out') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-danger btn-wide">Clock out</button></form>{% else %}<h2>Ready to work?</h2><p>Start your paid day before driving, preparing, or beginning a visit.</p><form method="POST" action="{{ url_for('clock_in') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input name="notes" placeholder="Optional start note"><button class="btn btn-primary btn-wide">Clock in</button></form>{% endif %}</section>
-<section class="panel visit-card"><span class="eyebrow">Job visit</span>{% if active_visit %}<h2>{{ active_visit.job.title }}</h2><strong class="live-timer" data-start="{{ active_visit.started_at.isoformat() }}">{{ active_visit.total_seconds|duration }}</strong><p>{{ active_visit.job.client.full_name }} · {{ active_visit.job.job_address }}</p><form method="POST" action="{{ url_for('stop_job_visit') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-primary btn-wide">Stop job visit</button></form>{% elif active_clock %}<h2>Start a job visit</h2><form method="POST" action="{{ url_for('start_job_visit') }}" class="visit-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><select name="job_id" required><option value="">Select a job…</option>{% for job in scheduled_jobs %}<option value="{{ job.id }}">Today · {{ job.client.full_name }} — {{ job.title }}</option>{% endfor %}{% for job in jobs if job not in scheduled_jobs %}<option value="{{ job.id }}">{{ job.client.full_name }} — {{ job.title }}</option>{% endfor %}</select><input name="notes" placeholder="Optional visit note"><button class="btn btn-primary btn-wide">Start visit timer</button></form>{% else %}<h2>No visit running</h2><p>Clock in first. A visit is tracked inside the paid workday so time is never counted twice.</p>{% endif %}</section></div>
-<section class="panel section-panel"><div class="section-title"><div><span class="eyebrow">Recent activity</span><h2>Your latest shifts</h2></div></div><div class="item-table-wrap"><table class="item-table"><thead><tr><th>Date</th><th>Clock</th><th>Job visits</th><th>General</th><th>Total paid</th></tr></thead><tbody>{% for shift in sessions %}<tr><td>{{ shift.clock_in.strftime('%b %-d') }}</td><td>{{ shift.clock_in.strftime('%-I:%M %p') }}–{{ shift.clock_out.strftime('%-I:%M %p') if shift.clock_out else 'Now' }}</td><td>{% for visit in shift.visits %}<small>{{ visit.job.title }} · {{ visit.total_seconds|duration }}</small>{% else %}—{% endfor %}</td><td>{{ shift.general_seconds|duration }}</td><td><strong>{{ shift.total_seconds|duration }}</strong></td></tr>{% else %}<tr><td colspan="5">No time recorded yet.</td></tr>{% endfor %}</tbody></table></div></section>
+<div class="page-heading heading-actions"><div><span class="eyebrow">Time Tracking</span><h1>Time clock</h1><p>Clock in when your day starts. Start a visit when you're at one of your jobs; everything else is general time. Clock out at the end of the day.</p></div><a class="btn btn-secondary" href="{{ url_for('timesheet') }}">View timesheet</a></div>
+<div class="clock-simple">
+  <section class="panel clock-now {{ 'is-in' if active_clock else '' }}">
+    {% if active_clock %}
+      <span class="eyebrow">You're clocked in</span>
+      <strong class="clock-big live-timer" data-start="{{ active_clock.clock_in.isoformat() }}">{{ active_clock.total_seconds|duration }}</strong>
+      <p>Since {{ (active_clock.clock_in|local).strftime('%-I:%M %p') }}{% if active_visit %} · on <b>{{ active_visit.job.title }}</b>{% else %} · general time{% endif %}</p>
+      <form method="POST" action="{{ url_for('clock_out') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-danger btn-wide clock-button">Clock out</button></form>
+    {% else %}
+      <span class="eyebrow">{{ today.strftime('%A, %B %-d') }}</span>
+      <strong class="clock-big">Not clocked in</strong>
+      <p>Clock in before you drive, prep or start work.</p>
+      <form method="POST" action="{{ url_for('clock_in') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-primary btn-wide clock-button">Clock in</button></form>
+    {% endif %}
+  </section>
+
+  <section class="panel clock-jobs">
+    <div class="section-title"><div><span class="eyebrow">Your schedule</span><h2>Your jobs today</h2></div></div>
+    {% if active_visit and active_visit.job.id not in today_jobs|map(attribute='job')|map(attribute='id')|list %}
+      <article class="today-job is-running"><div><strong>{{ active_visit.job.title }}</strong><span>#{{ active_visit.job.job_number }} · {{ active_visit.job.client.full_name }}</span></div>
+        <div class="today-job-act"><span class="live-timer" data-start="{{ active_visit.started_at.isoformat() }}">{{ active_visit.total_seconds|duration }}</span><form method="POST" action="{{ url_for('stop_job_visit') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-primary">Stop visit</button></form></div></article>
+    {% endif %}
+    {% for row in today_jobs %}{% set job = row.job %}{% set running = active_visit and active_visit.job_id == job.id %}
+      <article class="today-job {{ 'is-running' if running else '' }}" data-today-job="{{ job.id }}">
+        <div><small class="today-when">{{ row.time or 'Today' }} · {{ row.what }}</small><strong>{{ job.title }}</strong>
+          <span>#{{ job.job_number }} · {{ job.client.full_name }}{% if job.client.phone %} · <a href="tel:{{ job.client.phone }}">{{ job.client.phone }}</a>{% endif %}</span>
+          {% if job.job_address %}<a class="today-address" href="https://www.google.com/maps/dir/?api=1&destination={{ job.job_address|urlencode }}" target="_blank" rel="noopener">{{ job.job_address }} ↗</a>{% endif %}</div>
+        <div class="today-job-act">
+          {% if running %}<span class="live-timer" data-start="{{ active_visit.started_at.isoformat() }}">{{ active_visit.total_seconds|duration }}</span><form method="POST" action="{{ url_for('stop_job_visit') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-primary">Stop visit</button></form>
+          {% elif not active_clock %}<button class="btn btn-secondary" disabled title="Clock in first">Clock in first</button>
+          {% elif active_visit %}<button class="btn btn-secondary" disabled title="Stop the visit that's running first">Stop the other visit first</button>
+          {% else %}<form method="POST" action="{{ url_for('start_job_visit') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="job_id" value="{{ job.id }}"><button class="btn btn-primary">Start visit</button></form>{% endif %}
+        </div>
+      </article>
+    {% else %}
+      <div class="today-none"><strong>Nothing on your schedule today.</strong><p>The office puts jobs on your schedule from the Schedule page. Your clocked time still counts as general time.</p></div>
+    {% endfor %}
+  </section>
+</div>
+<section class="panel section-panel"><div class="section-title"><div><span class="eyebrow">Recent activity</span><h2>Your latest shifts</h2></div></div><div class="item-table-wrap"><table class="item-table"><thead><tr><th>Date</th><th>Clock</th><th>Job visits</th><th>General</th><th>Total paid</th></tr></thead><tbody>{% for shift in sessions %}<tr><td>{{ (shift.clock_in|local).strftime('%a %b %-d') }}</td><td>{{ (shift.clock_in|local).strftime('%-I:%M %p') }}–{{ (shift.clock_out|local).strftime('%-I:%M %p') if shift.clock_out else 'Now' }}</td><td>{% for visit in shift.visits %}<small>{{ visit.job.title }} · {{ visit.total_seconds|duration }}</small>{% else %}—{% endfor %}</td><td>{{ shift.general_seconds|duration }}</td><td><strong>{{ shift.total_seconds|duration }}</strong></td></tr>{% else %}<tr><td colspan="5">No time recorded yet.</td></tr>{% endfor %}</tbody></table></div></section>
 {% endblock %}

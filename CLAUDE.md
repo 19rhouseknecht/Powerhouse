@@ -183,3 +183,15 @@ else the description's first line). The map is a Google Maps embed of the addres
 `dispatch_coords`, `dispatch_coords()`, committed before the lookup). Save makes the client (lead source "Phone call") when new — a
 picked client only gets blanks filled — and a job under them (status new_request, the next job number, who took it in its notes,
 the drive when known), then comes back clear with a link to the job. Opening the page calls no map service. `tests/test_take_call.py`.
+
+## Scheduling and the time clock, simple (1.63.0, the user, Dec 9, 2026: "from the schedule page you should be able to click on a day on the calander and select a job to assign it ... the job you select for cloking in to a visit should only be your jobs assigned to you for the day")
+**The schedule** draws only the days on screen (`schedule_events(first, last, user)`: visits in that window, reviews, quote presentations,
+a job's run of work days, never a job whose visits came from Jobber; never `Job.query.all()` again). Whoever may see every schedule
+(`view_all_schedules`, `can_schedule()`) gets a ＋ on each day (or clicks an empty spot): Schedule a job (`static/js/schedule.js`) lists jobs
+waiting to be scheduled and searches open jobs (`schedule_jobs`, 12 at most), then what (`SCHEDULE_WHAT`), start/end, working days in a row
+(weekends skipped unless it starts on one, `SCHEDULE_MAX_DAYS`) and who's going → `schedule_assign`: one `JobScheduleVisit` a day with
+`jobber_id` '' (times stored UTC via `local_to_utc`, Pennsylvania's clock), the job assigned to the first person when nobody is, an
+approved job → Work scheduled. ✕ takes a visit made here off (`remove_schedule_visit`); Jobber's own visits stay. **The time clock**
+lists only the person's jobs today (`scheduled_today(user)`: their visits, their assigned work days, reviews and presentations, open jobs
+only; `pa_today()`), each with Start visit / Stop visit; `start_job_visit` refuses any other job. `todays_jobs` (Upload expense) reads the
+same list. Stored UTC times are drawn through the `local` filter (time clock, timesheet). `tests/test_schedule_assign.py`.
