@@ -1438,6 +1438,7 @@ class QuoteOption(db.Model):
     position = db.Column(db.Integer, nullable=False, default=0)
     manually_edited = db.Column(db.Boolean, nullable=False, default=False)
     manual_total_override = db.Column(db.Float, nullable=True)
+    manual_total_base = db.Column(db.Float, nullable=True)          # 1.63.1: what the lines added up to when that price was typed
     lighting_json = db.Column(db.Text, nullable=False, default="")          # this option's lighting layout (room, fixture, positions)
     lines = db.relationship("QuoteOptionService", backref="option", cascade="all, delete-orphan", order_by="QuoteOptionService.position")
 
@@ -1485,10 +1486,23 @@ class QuoteOption(db.Model):
             return []
 
     @property
-    def total(self):
-        if self.manual_total_override is not None:
-            return self.manual_total_override
+    def lines_total(self):
+        """What the option's lines (and travel) add up to."""
         return sum(line.total for line in self.lines) + (self.quote.travel_cost_snapshot or 0)
+
+    @property
+    def price_typed(self):
+        """1.63.1: a final price typed on the saved quote holds only while the lines still add up to what they did then;
+        change a line (labor, a quantity, a part) and the option's total follows the lines again."""
+        if self.manual_total_override is None:
+            return False
+        return self.manual_total_base is None or abs(self.lines_total - self.manual_total_base) < 0.005
+
+    @property
+    def total(self):
+        if self.price_typed:
+            return self.manual_total_override
+        return self.lines_total
 
     @property
     def material_total(self):
@@ -2155,7 +2169,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
-        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -4653,6 +4667,45 @@ def quote_presentation(quote_id):
     return render_template("quote_presentation.html", quote=quote, show_pricing=view == "with-pricing", view=view, show_obs=show_obs)
 
 
+def set_typed_price(option, price):
+    """A final price typed for an option: kept only when it differs from what the lines add up to (the box shows that total,
+    so saving it unchanged is no typed price), with that total, so a later change to a line lets the lines lead again."""
+    lines = round(option.lines_total, 2)
+    if price is None or abs(price - lines) < 0.005:
+        option.manual_total_override = None; option.manual_total_base = None
+    else:
+        option.manual_total_override = price; option.manual_total_base = option.lines_total
+
+
+def typed_price_base_once():
+    """1.63.1: prices typed before 1.63.1 have no base. On a sent quote they keep their number (base = the lines now) unless they
+    equal the lines (then they were never really typed); on a reopened draft they go, so the draft's total is its lines.
+    Runs once (Setting typed_price_base_once)."""
+    if db.session.get(CompanySetting, "typed_price_base_once"):
+        return
+    for option in QuoteOption.query.filter(QuoteOption.manual_total_override.isnot(None), QuoteOption.manual_total_base.is_(None)).all():
+        if option.quote.status == "draft":          # a reopened quote is being reworked from its lines: the old typed price goes
+            option.manual_total_override = None
+            continue
+        set_typed_price(option, option.manual_total_override)
+        if option.manual_total_override is not None:
+            option.manual_total_base = option.lines_total
+    db.session.add(CompanySetting(key="typed_price_base_once", value=datetime.utcnow().isoformat()))
+    db.session.commit()
+
+
+@app.route("/quote-options/<int:option_id>/lines-price", methods=["POST"])
+@login_required
+def use_lines_price(option_id):
+    """Drop a typed final price: the option's total is what its lines add up to."""
+    check_csrf()
+    option = db.get_or_404(QuoteOption, option_id)
+    option.manual_total_override = None; option.manual_total_base = None
+    db.session.commit()
+    flash(f"The {option.tier} option's price is what its lines add up to: ${option.total:,.2f}.", "success")
+    return redirect(url_for("quote_assistant", job_id=option.quote.job_id) + f"#option-{option.id}")
+
+
 @app.route("/quotes/<int:quote_id>/manual-edit", methods=["GET", "POST"])
 @login_required
 def edit_saved_quote(quote_id):
@@ -4681,7 +4734,7 @@ def edit_saved_quote(quote_id):
                 bullet_values = request.form.getlist(f"option_bullets_{option.id}[]")
                 bullets = [line for line in (professionalize_scope_bullet(value) for value in bullet_values) if line]
                 option.bullets_json = json.dumps(bullets)
-                option.manual_total_override = final_price
+                set_typed_price(option, final_price)
                 option.manually_edited = True
             found = [line.strip(" -•") for line in request.form.get("observations_found", "").splitlines() if line.strip(" -•")]
             plan = [line.strip(" -•") for line in request.form.get("observations_plan", "").splitlines() if line.strip(" -•")]
@@ -13564,6 +13617,7 @@ with app.app_context():
     add_column_if_missing("quote_option_service", "manually_edited", "BOOLEAN NOT NULL DEFAULT 0")
     add_column_if_missing("quote_option", "manually_edited", "BOOLEAN NOT NULL DEFAULT 0")
     add_column_if_missing("quote_option", "manual_total_override", "FLOAT")
+    add_column_if_missing("quote_option", "manual_total_base", "FLOAT")
     add_column_if_missing("price_item", "active", "BOOLEAN NOT NULL DEFAULT 1")
     add_column_if_missing("price_item", "labor_hours_per_unit", "FLOAT NOT NULL DEFAULT 0")
     add_column_if_missing("ai_agent", "prompt", "TEXT NOT NULL DEFAULT ''")
@@ -13617,6 +13671,7 @@ with app.app_context():
     db.session.flush()
     two_roles_once()
     maintenance_plans_once()
+    typed_price_base_once()
     admin_role = Role.query.filter_by(name="Admin").first()
     for user in User.query.filter_by(role_id=None).all(): user.role = admin_role
     next_number = 700
