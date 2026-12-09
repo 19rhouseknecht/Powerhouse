@@ -12,9 +12,9 @@ m = make_site()
 os.environ["OPENAI_API_KEY"] = "test-key-not-used"
 app, db = m.app, m.db
 check([len(m.quote_tiers(n)) for n in range(1, 11)] == list(range(1, 11)), "every number from 1 to 10 has its tiers")
-check(m.quote_tiers(3) == ["Economy", "Gold", "Platinum"] and m.quote_tiers(6) == ["Economy", "Basic", "Bronze", "Silver", "Gold", "Platinum"],
-      "3 and 6 keep the tiers they always had")
-check(m.quote_tiers(4) == ["Economy", "Silver", "Gold", "Platinum"] and m.quote_tiers(1) == ["Recommended"] and m.quote_tiers(10)[-1] == "Ultimate",
+check(m.quote_tiers(3) == ["Economy", "Silver", "Gold"] and m.quote_tiers(6) == ["Economy", "Basic", "Bronze", "Silver", "Gold", "Platinum"],
+      "3 options top out at Gold, 6 at Platinum (1.64.0)")
+check(m.quote_tiers(4) == ["Economy", "Bronze", "Silver", "Gold"] and m.quote_tiers(1) == ["Recommended"] and m.quote_tiers(10)[-1] == "Ultimate",
       "and the others read lowest to highest")
 check(m.clean_option_count("25") == 10 and m.clean_option_count("0") == 1 and m.clean_option_count("x", None) is None, "the number is kept between 1 and 10")
 
@@ -55,20 +55,20 @@ with app.app_context():
     q = db.session.get(m.Quote, quote_id)
     check(q.option_count == 4 and "Build exactly 4 options" in q.messages[-1].content, "typing 4 sets the quote to 4 options")
 page = owner.get(url).get_data(as_text=True)
-check("Economy · Silver · Gold · Platinum" in page, "and the page names its four tiers")
+check("Economy · Bronze · Silver · Gold" in page, "and the page names its four tiers")
 owner.post(url, data=dict(CSRF, message="Recessed lights in the kitchen."))
-check(PLANS[0][0] == ["Economy", "Silver", "Gold", "Platinum"] and "Build EXACTLY 4 options" in PLANS[0][1], "Caden is told to build exactly 4, one per tier")
+check(PLANS[0][0] == ["Economy", "Bronze", "Silver", "Gold"] and "Build EXACTLY 4 options" in PLANS[0][1], "Caden is told to build exactly 4, one per tier")
 check(len(PLANS) >= 2 and "4 options" in PLANS[1][2], "when he answers with 3, he is sent back to build all 4")
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
     opts = sorted(q.options, key=lambda o: o.position)
-    check([o.tier for o in opts] == ["Economy", "Silver", "Gold", "Platinum"], "the quote has exactly 4 options, lowest to highest")
+    check([o.tier for o in opts] == ["Economy", "Bronze", "Silver", "Gold"], "the quote has exactly 4 options, lowest to highest")
 owner.post("/quotes/%d/option-count" % quote_id, data=dict(CSRF, option_count="2"))
 owner.post(url, data=dict(CSRF, message="Generator hookup and transfer switch; second option adds an SPD and a pad."))
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
-    check(q.option_count == 2 and [o.tier for o in sorted(q.options, key=lambda o: o.position)] == ["Economy", "Platinum"],
-          "2 options: Caden builds exactly 2 (Economy and Platinum), never six")
+    check(q.option_count == 2 and [o.tier for o in sorted(q.options, key=lambda o: o.position)] == ["Economy", "Gold"],
+          "2 options: Caden builds exactly 2 (Economy and Gold), never six")
 r = owner.post("/quotes/%d/option-count" % quote_id, data=dict(CSRF, option_count="lots"))
 with app.app_context():
     check(db.session.get(m.Quote, quote_id).option_count == 2, "a number that isn't one changes nothing")
