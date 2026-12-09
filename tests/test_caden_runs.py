@@ -57,7 +57,7 @@ with app.app_context():
 owner.post(url, data=dict(CSRF, message="Two options please."))
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
-    check([o.tier for o in sorted(q.options, key=lambda o: o.position)] == ["Economy", "Platinum"] and any(x.content.startswith("Built 2") for x in q.messages),
+    check([o.tier for o in sorted(q.options, key=lambda o: o.position)] == ["Economy", "Gold"] and any(x.content.startswith("Built 2") for x in q.messages),
           "the next build writes exactly the 2 options asked for")
 # the option-count page retires a running build itself
 with app.app_context():

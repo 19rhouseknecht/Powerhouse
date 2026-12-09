@@ -2300,3 +2300,9 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 /* 1.63.1: a typed final price on an option */
 .typed-price-note { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:8px 0; padding:9px 12px; border:1px solid #8a5a19; border-radius:8px; background:rgba(217,119,6,.08); font-size:12px; }
 .typed-price-note .btn { flex:0 0 auto; }
+/* 1.64.0: the manual quote editor names, duplicates and adds options */
+.saved-tier-name { display: grid; gap: 4px; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--tier-color); margin-bottom: 6px; }
+.saved-tier-name small { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.saved-tier-name input { max-width: 220px; font-weight: 700; }
+.saved-option-tools { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.saved-option-add { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 14px 0; }

@@ -1055,23 +1055,41 @@ class QuickQuote(db.Model):
 
 
 QUOTE_TIERS = ["Economy", "Basic", "Bronze", "Silver", "Gold", "Platinum"]
-THREE_OPTION_TIERS = ["Economy", "Gold", "Platinum"]
+THREE_OPTION_TIERS = ["Economy", "Silver", "Gold"]
 
 
 MIN_OPTIONS, MAX_OPTIONS = 1, 10
+app.jinja_env.globals["MAX_OPTIONS"] = MAX_OPTIONS
 # The tier names for any number of options, lowest to highest (3 and 6 are the ones quotes always had)
 TIERS_FOR = {
     1: ["Recommended"],
-    2: ["Economy", "Platinum"],
+    2: ["Economy", "Gold"],
     3: THREE_OPTION_TIERS,
-    4: ["Economy", "Silver", "Gold", "Platinum"],
-    5: ["Economy", "Bronze", "Silver", "Gold", "Platinum"],
+    4: ["Economy", "Bronze", "Silver", "Gold"],
+    5: ["Economy", "Basic", "Bronze", "Silver", "Gold"],
     6: QUOTE_TIERS,
     7: ["Economy", "Basic", "Bronze", "Silver", "Gold", "Diamond", "Platinum"],
     8: ["Economy", "Basic", "Standard", "Bronze", "Silver", "Gold", "Diamond", "Platinum"],
     9: ["Economy", "Basic", "Standard", "Bronze", "Silver", "Gold", "Premium", "Diamond", "Platinum"],
     10: ["Economy", "Basic", "Standard", "Bronze", "Silver", "Gold", "Premium", "Diamond", "Platinum", "Ultimate"],
 }
+# 1.64.0 (the user, Dec 9, 2026: "on a quote less than 6 options platinum should never be the top option"): what 2 to 5 options were
+OLD_TIERS_FOR = {2: ["Economy", "Platinum"], 3: ["Economy", "Gold", "Platinum"], 4: ["Economy", "Silver", "Gold", "Platinum"],
+                 5: ["Economy", "Bronze", "Silver", "Gold", "Platinum"]}
+
+
+def tier_names_once():
+    """Once (Setting tiers_no_platinum_top_once): a draft quote of 2 to 5 options still named as before 1.64.0 (Platinum the top)
+    is renamed to the current tiers, by position. Sent quotes and options renamed by hand are never touched."""
+    if db.session.get(CompanySetting, "tiers_no_platinum_top_once"):
+        return
+    for quote in Quote.query.filter(Quote.status == "draft", Quote.option_count.between(2, 5)).all():
+        options = sorted(quote.options, key=lambda row: row.position)
+        if [o.tier for o in options] == OLD_TIERS_FOR.get(quote.option_count):
+            for option, tier in zip(options, quote_tiers(quote.option_count)):
+                option.tier = tier
+    db.session.add(CompanySetting(key="tiers_no_platinum_top_once", value=datetime.utcnow().isoformat()))
+    db.session.commit()
 
 
 def clean_option_count(value, default=6):
@@ -1129,7 +1147,7 @@ TOP_SELLER_OPPORTUNITIES = [
 DEFAULT_CADEN_PROMPT = """Build homeowner proposals from the supplied Power House Service Library and Pricing Sheet Library.
 
 Create exactly the option count and tier order supplied by the application. Every tier costs more than the tier below it
-(Economy the least, Platinum the most); judge it by the total installed cost (materials plus labor), never by the price of one part. A six-option quote uses Economy, Basic, Bronze, Silver, Gold, Platinum. A three-option quote uses Economy, Gold, Platinum.
+(the first tier the least, the last tier the most); judge it by the total installed cost (materials plus labor), never by the price of one part. A six-option quote uses Economy, Basic, Bronze, Silver, Gold, Platinum. A three-option quote uses Economy, Silver, Gold. Platinum is the top tier only with six or more options.
 
 Every tier must be meaningfully different from the tier immediately below it. As tiers increase, add at least one useful scope item, upgrade product or workmanship quality, improve protection, add convenience, improve appearance, or add longer-term value. Never repeat the same option with only a different title or price. Every option must remain safe and coherent; do not make Basic artificially unsafe or incomplete.
 
@@ -4722,7 +4740,14 @@ def edit_saved_quote(quote_id):
         quote.title = title
         quote.introduction = request.form.get("quote_introduction", "").strip()
         try:
+            names = set()
             for option in quote.options:
+                tier = " ".join(request.form.get(f"option_tier_{option.id}", option.tier).split())[:30]
+                if not tier:
+                    raise ValueError(f"The {option.tier} option needs a name (Economy, Gold, Platinum…).")
+                if tier.lower() in names:
+                    raise ValueError(f"Two options are both named {tier}: give each option its own name.")
+                names.add(tier.lower()); option.tier = tier
                 option_title = request.form.get(f"option_title_{option.id}", "").strip()
                 if not option_title:
                     raise ValueError(f"The {option.tier} option title is required.")
@@ -4744,10 +4769,75 @@ def edit_saved_quote(quote_id):
             db.session.rollback()
             flash(str(exc) or "Enter a valid non-negative final price for every option.", "error")
             return redirect(url_for("edit_saved_quote", quote_id=quote.id))
+        then = request.form.get("then", "")
+        added = None
+        if then == "add" or then.startswith("duplicate-"):
+            if len(quote.options) >= MAX_OPTIONS:
+                db.session.rollback()
+                flash(f"A quote has at most {MAX_OPTIONS} options.", "error")
+                return redirect(url_for("edit_saved_quote", quote_id=quote.id))
+            source = next((o for o in quote.options if then == f"duplicate-{o.id}"), None)
+            if then != "add" and source is None:
+                abort(404)
+            added = duplicate_quote_option(source) if source else add_blank_option(quote)
         db.session.commit()
+        if added:
+            flash(f"Saved your changes and added {added.tier}: change its name, line items and price, then Save.", "success")
+            return redirect(url_for("edit_saved_quote", quote_id=quote.id) + f"#option-{added.id}")
         flash(f"Saved manual wording and pricing for quote version {quote.revision}.", "success")
         return redirect(url_for("quote_presentation", quote_id=quote.id))
     return render_template("quote_manual_edit.html", quote=quote)
+
+
+def unused_tier_name(quote, wanted):
+    """wanted, or wanted 2, wanted 3… : a name no other option on the quote has (30 characters at most)."""
+    taken = {o.tier.lower() for o in quote.options}
+    name, n = wanted[:30], 2
+    while name.lower() in taken:
+        suffix = f" {n}"; name = wanted[:30 - len(suffix)] + suffix; n += 1
+    return name
+
+
+def _copy_row(row, **changes):
+    """A new row of the same table with every column copied but its id and the ones given."""
+    cls = type(row)
+    values = {c.key: getattr(row, c.key) for c in cls.__mapper__.column_attrs if c.key != "id"}
+    values.update(changes)
+    return cls(**values)
+
+
+def _place_option(quote, option, after=None):
+    """Put option right after `after` (else at the top) and number every option's position again; option_count follows."""
+    ordered = [o for o in sorted(quote.options, key=lambda o: o.position) if o is not option]
+    ordered.insert(ordered.index(after) + 1 if after in ordered else len(ordered), option)
+    for position, row in enumerate(ordered):
+        row.position = position
+    if option not in quote.options:
+        quote.options.append(option)
+    quote.option_count = len(ordered)
+
+
+def duplicate_quote_option(source):
+    """1.64.0: a copy of an option (name, wording, presented line items, its priced lines and their parts, a typed price),
+    placed right above it, named "<tier> 2", to change by hand."""
+    quote = source.quote
+    copy = _copy_row(source, quote_id=None, tier=unused_tier_name(quote, source.tier), manually_edited=True)
+    for line in source.lines:
+        new_line = _copy_row(line, option_id=None)
+        for part in line.parts:
+            new_line.parts.append(_copy_row(part, line_id=None))
+        copy.lines.append(new_line)
+    _place_option(quote, copy, after=source)
+    db.session.flush()
+    return copy
+
+
+def add_blank_option(quote):
+    """1.64.0: an empty option at the top of the quote (no lines, no line items), to fill in by hand."""
+    option = QuoteOption(tier=unused_tier_name(quote, "New option"), title="New option", description="", bullets_json="[]", manually_edited=True)
+    _place_option(quote, option)
+    db.session.flush()
+    return option
 
 
 BEAUTIFY_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["lines"],
@@ -9471,8 +9561,8 @@ REVIEW_QUESTIONS = """Ask yourself what the owner would ask on reading it:
 - Are the quantities real counts? Parts for every light or device follow the count (2 bulbs each on 12 lights is 24), cable in feet.
 - Is anything priced twice, or a line that is really a summary of the scope?
 - Does each higher tier really add something, and is every tier complete and safe on its own?
-- Does each tier cost more than the one below it (estimated_total, materials plus labor)? Basic/Economy is always the least and
-  Platinum the most. If not, say which tier is out of order and what to change (a cheaper part below, an upgrade above).
+- Does each tier cost more than the one below it (estimated_total, materials plus labor)? The first tier is always the least and
+  the last tier the most. If not, say which tier is out of order and what to change (a cheaper part below, an upgrade above).
 - Does every client-facing line read naturally to a homeowner (no "installation of and install", no jargon, no doubled words)?
 - Is any labor missing (a part with 0 hr that obviously takes time)? Name it so Mike can time it."""
 
@@ -10414,7 +10504,7 @@ app.jinja_env.globals["tiers_out_of_order"] = tiers_out_of_order
 
 
 def put_options_in_price_order(quote):
-    """Economy always costs the least and Platinum the most: when every option is priced and they are out of order, the
+    """The first tier always costs the least and the last tier the most: when every option is priced and they are out of order, the
     options are re-ordered by total so the cheaper scope carries the lower tier name. Returns a sentence when it moved them."""
     if not tiers_out_of_order(quote):
         return []
@@ -13640,13 +13730,9 @@ with app.app_context():
     # Quoting looks only at confirmed, priced items: an index keeps those searches quick however big Cooper's catalog gets
     db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_price_item_quoting ON price_item (active, category, price)"))
     db.session.commit()
-    # Keep existing scopes and prices in their original positions while moving
-    # every quote to the current Economy-through-Platinum tier standard.
-    for existing_quote in Quote.query.all():
-        expected_tiers = quote_tiers(existing_quote.option_count)
-        for position, option in enumerate(sorted(existing_quote.options, key=lambda row: row.position)):
-            if position < len(expected_tiers):
-                option.tier = expected_tiers[position]
+    # 1.64.0: tier names are no longer reset at every start (the office may rename an option or add one by hand). Once, a draft
+    # of 2 to 5 options still on the old names (Platinum on top) takes the new ones; a sent quote keeps what the client saw.
+    tier_names_once()
     for service_tool in ServiceTool.query.filter_by(tool_id=None).order_by(ServiceTool.id).all():
         lookup_key = normalize_item_name(service_tool.name)
         catalog_tool = ToolCatalog.query.filter_by(lookup_key=lookup_key).first() if lookup_key else None
@@ -13731,7 +13817,10 @@ with app.app_context():
         ).replace(
             "A six-option quote uses Basic, Bronze, Silver, Gold, Diamond, Platinum. A three-option quote uses Basic, Gold, Platinum.",
             "A six-option quote uses Economy, Basic, Bronze, Silver, Gold, Platinum. A three-option quote uses Economy, Gold, Platinum."
-        ).replace("still build all six options", "still build every selected option").replace(
+        ).replace(
+            "A three-option quote uses Economy, Gold, Platinum.",
+            "A three-option quote uses Economy, Silver, Gold. Platinum is the top tier only with six or more options."
+        ).replace("(Economy the least, Platinum the most)", "(the first tier the least, the last tier the most)").replace("still build all six options", "still build every selected option").replace(
             "Create exactly the selected three or six tiers in the order supplied by the application.",
             "Create exactly the number of options the office selected (1 to 10), one for each tier supplied by the application, in that order."
         ).replace(

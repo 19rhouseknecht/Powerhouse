@@ -202,3 +202,12 @@ The saved quote's editor (`edit_saved_quote`) used to store every option's price
 `manual_total_override` plus `manual_total_base` (the lines' total then). `price_typed` holds only while the lines still add up to the base:
 change a line and the lines lead again. The draft shows the typed price with **Use the lines' total** (`use_lines_price`).
 `typed_price_base_once()` (boot, once) cleared old typed prices on drafts and kept sent quotes' exactly. `tests/test_typed_price.py`.
+
+## Options by hand on a saved quote; Platinum tops only 6+ (1.64.0, the user, Dec 9, 2026: "in manual edit of a quote, be able to add an option or duplicate an option to add line items in to. also be able to change the actual name like platiunum and economy", "on a quote less than 6 options platinum should never be the top option")
+The manual quote editor (`edit_saved_quote`) names every option (`option_tier_<id>`, 30 characters, no two alike) and its submit buttons
+`then=duplicate-<id>` / `then=add` save the page first, then `duplicate_quote_option` (a copy right above it, "<tier> 2", with its line items,
+priced lines, their parts and a typed price; `_copy_row`) or `add_blank_option` (empty, at the top); `_place_option` renumbers positions and
+sets `option_count`; at most `MAX_OPTIONS`. Tier names are no longer reset at every start: `tier_names_once()` (Setting
+`tiers_no_platinum_top_once`) renamed only drafts of 2 to 5 options still on `OLD_TIERS_FOR`; sent quotes keep what the client saw.
+`TIERS_FOR` 2 to 5 top out at Gold (3 = Economy, Silver, Gold). The presentation's footer: "Thank you for the opportunity to partner with you."
+`tests/test_quote_options_edit.py`.
