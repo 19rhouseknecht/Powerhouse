@@ -211,3 +211,9 @@ sets `option_count`; at most `MAX_OPTIONS`. Tier names are no longer reset at ev
 `tiers_no_platinum_top_once`) renamed only drafts of 2 to 5 options still on `OLD_TIERS_FOR`; sent quotes keep what the client saw.
 `TIERS_FOR` 2 to 5 top out at Gold (3 = Economy, Silver, Gold). The presentation's footer: "Thank you for the opportunity to partner with you."
 `tests/test_quote_options_edit.py`.
+
+## The job board opens at once; a quote prints its prices (1.64.1, the user, Dec 9, 2026: "switching tabs to quoted jobs takes forever to load ... this should just be listing out a database table", "the print button when presenting a quote doesnt show prices on the paper")
+`/jobs` counts the tabs in the database (`job_bucket_sql()`: Job.bucket's rules as one SQL CASE, kept identical; `tests/test_jobs_board_fast.py`
+compares them) and loads only the open tab's jobs, never their quotes, visits, expenses, Jobber records or the client's other jobs (each
+job carries `board_bucket`). Never load every job to count or filter the board again. Printing: a print rule must never hide every
+`header` (the presentation's option name and price sit in `.proposal-option header`); the flow page's rule spares `.client-presentation`.

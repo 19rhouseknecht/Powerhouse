@@ -5547,14 +5547,42 @@ def jobs():
     if tab not in {"in_works", "quoted", "active", "completed", "archived", "all"}:
         tab = "active"
     search = request.args.get("q", "").strip()
-    query = Job.query.join(Client).options(db.selectinload(Job.quotes), db.selectinload(Job.material_order), db.selectinload(Job.invoices))
+    # 1.64.1 (the user, Dec 9, 2026: "switching tabs to quoted jobs takes forever ... this should just be listing out a database
+    # table"): the tabs are counted by the database (job_bucket_sql) and only the open tab's jobs are loaded, without their quotes,
+    # visits, expenses, Jobber records or the client's other jobs.
+    bucket = job_bucket_sql()
+    where = []
     if search:
-        query = query.filter(db.or_(Job.title.ilike(f"%{search}%"), Job.description.ilike(f"%{search}%"), Client.first_name.ilike(f"%{search}%"), Client.last_name.ilike(f"%{search}%"), Job.address_line1.ilike(f"%{search}%")))
-    all_jobs = query.order_by(Job.updated_at.desc()).all()
-    shown_jobs = [job for job in all_jobs if job.bucket != "archived"] if tab == "all" else [job for job in all_jobs if job.bucket == tab]
-    counts = {key: sum(job.bucket == key for job in all_jobs) for key in ("in_works", "quoted", "active", "completed", "archived")}
-    counts["all"] = len(all_jobs) - counts["archived"]
+        like = f"%{search}%"
+        where.append(db.or_(Job.title.ilike(like), Job.description.ilike(like), Client.first_name.ilike(like), Client.last_name.ilike(like), Job.address_line1.ilike(like)))
+    counted = dict(db.session.query(bucket, db.func.count(Job.id)).select_from(Job).join(Client, Job.client_id == Client.id).filter(*where).group_by(bucket).all())
+    counts = {key: counted.get(key, 0) for key in ("in_works", "quoted", "active", "completed", "archived")}
+    counts["all"] = sum(counts.values()) - counts["archived"]
+    rows = (db.session.query(Job, bucket).join(Client, Job.client_id == Client.id).filter(*where)
+            .filter(bucket != "archived" if tab == "all" else bucket == tab)
+            .options(db.contains_eager(Job.client).lazyload(Client.jobs), db.contains_eager(Job.client).defer(Client.jobber_raw), db.joinedload(Job.assigned_user), db.selectinload(Job.invoices),
+                     db.lazyload(Job.schedule_visits), db.lazyload(Job.visits), db.lazyload(Job.expenses),
+                     db.defer(Job.jobber_raw), db.defer(Job.description), db.defer(Job.internal_notes))
+            .order_by(Job.updated_at.desc()).all())
+    shown_jobs = []
+    for job, job_bucket in rows:
+        job.board_bucket = job_bucket
+        shown_jobs.append(job)
     return render_template("jobs.html", jobs=shown_jobs, tab=tab, counts=counts, search=search)
+
+
+def job_bucket_sql():
+    """Job.bucket, worked out by the database (the same order of rules), so the job board never loads every job to count it."""
+    confirmed = db.exists().where(Quote.job_id == Job.id, Quote.status == "confirmed")
+    picked = db.exists().where(JobMaterialOrder.job_id == Job.id, JobMaterialOrder.quote_option_id.isnot(None))
+    return db.case(
+        (Job.archived_at.isnot(None), "archived"),
+        (Job.status.in_(("completed", "declined")), "completed"),
+        (Job.status.in_(("approved", "scheduled", "active")), "active"),
+        (picked, "active"),
+        (confirmed, "quoted"),
+        (Job.jobber_quote_status.in_(("awaiting_response", "changes_requested")), "quoted"),
+        else_="in_works")
 
 
 JOB_ARCHIVE_REASONS = ["Customer didn't want it", "Went with another contractor", "Price was too high", "Couldn't reach the customer",
