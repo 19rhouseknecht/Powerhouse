@@ -533,3 +533,4 @@
 :where(html[data-theme="modern"]) .assign-job.is-picked { background: rgba(108, 78, 255, .14); }
 :where(html[data-theme="modern"]) .clock-now.is-in { border-color: #e6faee; }
 :where(html[data-theme="modern"]) .today-job.is-running { border-color: #58ed8f; background: rgba(88, 237, 143, .08); }
+:where(html[data-theme="modern"]) .typed-price-note { border: 1px solid #7238fa; background: rgba(108, 78, 255, .08); }

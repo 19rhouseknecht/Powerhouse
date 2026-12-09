@@ -195,3 +195,10 @@ approved job → Work scheduled. ✕ takes a visit made here off (`remove_schedu
 lists only the person's jobs today (`scheduled_today(user)`: their visits, their assigned work days, reviews and presentations, open jobs
 only; `pa_today()`), each with Start visit / Stop visit; `start_job_visit` refuses any other job. `todays_jobs` (Upload expense) reads the
 same list. Stored UTC times are drawn through the `local` filter (time clock, timesheet). `tests/test_schedule_assign.py`.
+
+## An option's price follows its lines (1.63.1, the user, Dec 9, 2026: "when i reopen a quote in the auto quoter and change some labor hour info the final number for that option doesnt change")
+The saved quote's editor (`edit_saved_quote`) used to store every option's price box as a typed price, even unchanged, which froze
+`QuoteOption.total` for good. A typed price goes only through `set_typed_price`: none when it equals the lines (`lines_total`), else
+`manual_total_override` plus `manual_total_base` (the lines' total then). `price_typed` holds only while the lines still add up to the base:
+change a line and the lines lead again. The draft shows the typed price with **Use the lines' total** (`use_lines_price`).
+`typed_price_base_once()` (boot, once) cleared old typed prices on drafts and kept sent quotes' exactly. `tests/test_typed_price.py`.
