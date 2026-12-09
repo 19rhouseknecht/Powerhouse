@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Take a call — Power House Electrical Solutions{% endblock %}
+{% block content %}
+<form method="POST" class="call-desk" data-call-desk autocomplete="off"
+      data-lookup="{{ url_for('client_lookup') }}" data-suggest-url="https://photon.komoot.io/api/" data-distance-url="{{ url_for('call_distance') }}"
+      data-shop="{{ shop }}" data-busy="Saving the call…">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="client_id" value="{{ form.get('client_id', '') }}" data-call-client>
+  <input type="hidden" name="lat" value="{{ form.get('lat', '') }}" data-call-lat>
+  <input type="hidden" name="lon" value="{{ form.get('lon', '') }}" data-call-lon>
+  <div class="call-form">
+    <header class="call-head"><div><span class="eyebrow">Phone calls</span><h1>Take a call</h1></div>
+      {% if made %}<a class="call-made" href="{{ url_for('job_detail', job_id=made.id) }}">✓ Saved {{ made.client.full_name }} · job #{{ made.job_number }} — open it</a>{% endif %}</header>
+
+    <section class="call-block">
+      <h2><b>1</b> Who's calling</h2>
+      <div class="call-pick">
+        <label for="call-name">Name <small data-call-who>{{ 'Existing client' if form.get('client_id') else 'New client' }}</small></label>
+        <input id="call-name" name="client_name" class="pick-input" value="{{ form.get('client_name', '') }}" placeholder="Type a name, phone or street…" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="call-name-list" autofocus required>
+        <ul class="pick-list" id="call-name-list" role="listbox" hidden></ul>
+      </div>
+      <div class="call-row">
+        <label>Phone<input name="phone" type="tel" value="{{ form.get('phone', '') }}" placeholder="(570) 555-0100" data-call-phone></label>
+        <label>Email<input name="email" type="email" value="{{ form.get('email', '') }}" placeholder="optional" data-call-email></label>
+      </div>
+    </section>
+
+    <section class="call-block">
+      <h2><b>2</b> Where's the work</h2>
+      <div class="call-pick">
+        <label for="call-street">Street address</label>
+        <input id="call-street" name="address_line1" class="pick-input" value="{{ form.get('address_line1', '') }}" placeholder="Start typing: 123 Main St…" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="call-street-list" required>
+        <ul class="pick-list" id="call-street-list" role="listbox" hidden></ul>
+      </div>
+      <div class="call-row call-row-4">
+        <label>Unit<input name="address_line2" value="{{ form.get('address_line2', '') }}" placeholder="Apt / unit" data-call-line2></label>
+        <label>City<input name="city" value="{{ form.get('city', '') }}" required data-call-city></label>
+        <label>State<input name="state" value="{{ form.get('state', 'PA') }}" maxlength="40" data-call-state></label>
+        <label>ZIP<input name="postal_code" value="{{ form.get('postal_code', '') }}" inputmode="numeric" data-call-postal></label>
+      </div>
+    </section>
+
+    <section class="call-block call-about">
+      <h2><b>3</b> What are they calling about</h2>
+      <label>Short title <small>optional — the first line is used</small><input name="title" value="{{ form.get('title', '') }}" maxlength="180" placeholder="Panel upgrade, outlets not working, generator…"></label>
+      <label class="call-desc">Description<textarea name="description" placeholder="What they need, when, anything the crew should know…">{{ form.get('description', '') }}</textarea></label>
+    </section>
+
+    <div class="call-actions"><button class="btn btn-primary" type="submit">Save the client &amp; job</button><button class="btn btn-secondary" type="button" data-call-clear>Clear</button></div>
+  </div>
+
+  <aside class="call-map">
+    <iframe data-call-map title="Map of the work address" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+    <div class="call-map-empty" data-call-map-empty>Type the address — the map shows it here.</div>
+    <div class="call-distance" data-call-distance hidden aria-live="polite"></div>
+  </aside>
+</form>
+<script src="{{ url_for('static', filename='js/job_form.js', v=asset_version) }}"></script>
+<script src="{{ url_for('static', filename='js/take_call.js', v=asset_version) }}"></script>
+{% endblock %}

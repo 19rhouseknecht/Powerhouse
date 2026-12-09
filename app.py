@@ -2157,7 +2157,7 @@ def enforce_role_permissions():
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
         "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
-        "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
+        "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
         "finance_dashboard":"view_finance", "expenses":"view_expenses", "create_expense":"view_expenses", "expense_receipt":"view_expenses",
         "onsite_checklist":"view_sales", "onsite_checklist_job":"view_sales", "save_onsite_checklist":"view_sales", "refresh_inspection_tip":"view_sales", "inspection_photo":"view_sales", "delete_inspection_photo":"view_sales", "sales_reviews":"view_sales",
@@ -5524,6 +5524,138 @@ def client_lookup():
     starts = db.case((db.or_(Client.last_name.ilike(f"{first}%"), Client.first_name.ilike(f"{first}%"), Client.company_name.ilike(f"{first}%")), 0), else_=1)
     found = query.order_by(starts, db.func.lower(Client.last_name), db.func.lower(Client.first_name)).limit(CLIENT_LOOKUP_LIMIT).all()
     return jsonify({"clients": [client_card(c) for c in found]})
+
+
+# ---------------- Take a call (1.62.0) ----------------
+# The user, Dec 9, 2026: "a sidebar page for our crm who takes calls all day. she can quickly type a client name or select one.
+# enter an address have it show a live map and how far away it is, and be able to enter a description about what theyre calling
+# about. this would make a client and a job under that client. it all has to be on one page that isnt scrollable".
+
+CALL_SOURCE = "Phone call"
+
+
+def dispatch_coords(look_up=True):
+    """The shop's (lat, lon), kept in Settings for the address it was found for; looked up (Census) only when it changed and
+    look_up is True. None when unknown. Never called on a page load."""
+    address = get_dispatch_address()
+    kept = db.session.get(CompanySetting, "dispatch_coords")
+    try:
+        data = json.loads(kept.value) if kept else {}
+    except ValueError:
+        data = {}
+    if data.get("address") == address and "lat" in data:
+        return float(data["lat"]), float(data["lon"])
+    if not look_up:
+        return None
+    db.session.commit()                       # never hold the database while the map service answers
+    lat, lon = geocode_us_address(address)
+    set_company_setting("dispatch_coords", json.dumps({"address": address, "lat": lat, "lon": lon}))
+    db.session.commit()
+    return lat, lon
+
+
+def drive_from_shop(lat, lon, shop):
+    """(minutes, road miles) from the shop to a point: the same estimate as calculate_estimated_drive_time."""
+    lat1, lat2 = math.radians(shop[0]), math.radians(lat)
+    haversine = math.sin(math.radians(lat - shop[0]) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(math.radians(lon - shop[1]) / 2) ** 2
+    haversine = min(max(haversine, 0), 1)
+    straight = 3958.7613 * 2 * math.atan2(math.sqrt(haversine), math.sqrt(1 - haversine))
+    miles = straight * max(get_numeric_setting("travel_road_factor", 1.25), 1)
+    return miles / max(get_numeric_setting("travel_average_speed", 45), 1) * 60, miles
+
+
+def call_point(form):
+    """The (lat, lon) the page sent for the picked address, or None."""
+    try:
+        lat, lon = float(form.get("lat", "")), float(form.get("lon", ""))
+    except (TypeError, ValueError):
+        return None
+    return (lat, lon) if -90 <= lat <= 90 and -180 <= lon <= 180 and (lat or lon) else None
+
+
+def split_name(name):
+    words = name.split()
+    if not words:
+        return "", ""
+    return (words[0], " ".join(words[1:])) if len(words) > 1 else (words[0], "")
+
+
+@app.route("/calls", methods=["GET", "POST"])
+@login_required
+def take_call():
+    """One screen for the person on the phone: the caller (picked or new), where the work is (with a live map and how far it
+    is), and what they're calling about. Saving makes the client (when new) and a job under them, then clears for the next call."""
+    if not (current_user.can("view_clients") and current_user.can("view_jobs")):
+        abort(403)
+    form, made = {}, None
+    if request.method == "POST":
+        check_csrf()
+        form = request.form
+        error = None
+        client_id = form.get("client_id", "")
+        client = db.session.get(Client, int(client_id)) if client_id.isdigit() else None
+        name = " ".join(form.get("client_name", "").split())[:200]
+        line1, city = form.get("address_line1", "").strip()[:180], form.get("city", "").strip()[:100]
+        state, postal = (form.get("state", "").strip() or "PA")[:40], form.get("postal_code", "").strip()[:20]
+        about = form.get("description", "").strip()
+        title = " ".join(form.get("title", "").split())[:180]
+        if client is None and not name:
+            error = "Type the caller's name, or pick them from the list."
+        elif not line1 or not city:
+            error = "Type the street address and city (pick it from the list to fill the rest)."
+        elif not about and not title:
+            error = "Say what they're calling about."
+        if error:
+            flash(error, "error")
+            return render_template("take_call.html", form=form, made=None, shop=get_dispatch_address()), 400
+        if client is None:
+            first, last = split_name(name)
+            client = Client(first_name=first, last_name=last, phone=form.get("phone", "").strip()[:50], email=form.get("email", "").strip()[:180],
+                            address_line1=line1, address_line2=form.get("address_line2", "").strip()[:180], city=city, state=state,
+                            postal_code=postal, lead_source=CALL_SOURCE)
+            db.session.add(client)
+        else:
+            if not client.phone and form.get("phone", "").strip():
+                client.phone = form.get("phone", "").strip()[:50]
+            if not client.email and form.get("email", "").strip():
+                client.email = form.get("email", "").strip()[:180]
+            if not client.address_line1:
+                client.address_line1, client.city, client.state, client.postal_code = line1, city, state, postal
+        if not title:
+            first_line = about.splitlines()[0].strip()
+            title = (first_line[:77].rsplit(" ", 1)[0] + "…") if len(first_line) > 80 else first_line
+        job = Job(client=client, title=title or f"Call from {client.full_name}", description=about, address_line1=line1,
+                  address_line2=form.get("address_line2", "").strip()[:180], city=city, state=state, postal_code=postal,
+                  status="new_request", job_number=next_job_number(),
+                  internal_notes=f"Taken on a call by {current_user.username}, {to_local(datetime.utcnow()).strftime('%b %-d, %Y at %-I:%M %p')}.")
+        point, shop = call_point(form), dispatch_coords(look_up=False)
+        if point and shop:
+            job.drive_minutes, job.drive_distance_miles = drive_from_shop(point[0], point[1], shop)
+            job.drive_checked_at = datetime.utcnow()
+        db.session.add(job)
+        db.session.commit()
+        flash(f'Saved: {client.full_name}, job #{job.job_number} "{job.title}". Ready for the next call.', "success")
+        return redirect(url_for("take_call", made=job.id))
+    made_id = request.args.get("made", type=int)
+    made = db.session.get(Job, made_id) if made_id else None
+    return render_template("take_call.html", form=form, made=made, shop=get_dispatch_address())
+
+
+@app.route("/calls/distance", methods=["POST"])
+@login_required
+def call_distance():
+    """How far a point (the picked address) is from the shop. A network call only the first time (the shop's own place)."""
+    check_csrf()
+    point = call_point(request.form)
+    if point is None:
+        return jsonify({"error": "No place to measure to."}), 400
+    try:
+        shop = dispatch_coords()
+    except Exception as exc:  # noqa: BLE001
+        db.session.rollback()
+        return jsonify({"error": "Couldn't find the shop's address on the map (%s)." % " ".join(str(exc).split())[:160]}), 503
+    minutes, miles = drive_from_shop(point[0], point[1], shop)
+    return jsonify({"miles": round(miles, 1), "minutes": round(minutes), "from": get_dispatch_address()})
 
 
 @app.route("/jobs/<int:job_id>")

@@ -58,7 +58,9 @@
     {% endif %}{% if can('view_services') %}
     <a href="{{ url_for('services') }}" class="side-link {{ 'active' if request.endpoint in ['services', 'create_service', 'service_detail', 'edit_service'] else '' }}"><span>⚡</span> Services</a>
     {% endif %}{% if can('view_clients') or can('view_jobs') or can('view_schedule') %}<div class="side-section">Clients &amp; Jobs</div>{% endif %}
-    {% if can('view_clients') %}
+    {% if can('view_clients') and can('view_jobs') %}
+    <a href="{{ url_for('take_call') }}" class="side-link {{ 'active' if request.endpoint == 'take_call' else '' }}"><span>☎</span> Take a call</a>
+    {% endif %}    {% if can('view_clients') %}
     <a href="{{ url_for('clients') }}" class="side-link {{ 'active' if request.endpoint in ['clients', 'create_client', 'client_detail', 'edit_client'] else '' }}"><span>♙</span> Clients</a>
     {% endif %}{% if can('view_jobs') %}
     <a href="{{ url_for('jobs') }}" class="side-link {{ 'active' if request.endpoint in ['jobs', 'create_job', 'job_detail', 'edit_job', 'select_job_quote_option', 'job_material_order', 'update_job_material_order', 'add_job_material_order_item', 'add_job_material_order_to_cart'] else '' }}"><span>▣</span> Jobs</a>

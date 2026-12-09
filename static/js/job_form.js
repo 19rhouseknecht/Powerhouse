@@ -60,6 +60,8 @@
     input.addEventListener("blur", function () { setTimeout(close, 150); });
   }
 
+  window.PHPick = {typeahead: typeahead, STATES: STATES};      // the Take a call page uses the same lists (1.62.0)
+
   /* ---- Client ---- */
   var clientBox = document.querySelector("[data-client-pick]");
   if (clientBox) {
