@@ -790,7 +790,7 @@ body:has(.client-presentation) .topbar, body:has(.client-presentation) .sidebar 
   .flow-scroll { height: 70vh; min-height: 380px; }
 }
 @media print {
-  .sidebar, .topbar, header, .flow-toolbar, .flow-panel, .flow-add, .flow-linking, .breadcrumb { display: none !important; }
+  .sidebar, .topbar, header:not(.client-presentation header), .flow-toolbar, .flow-panel, .flow-add, .flow-linking, .breadcrumb { display: none !important; }
   .app-page { margin-left: 0 !important; }
   .flow-layout { display: block; }
   .flow-stage { border: 0; box-shadow: none; }
