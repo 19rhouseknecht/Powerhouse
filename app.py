@@ -1333,6 +1333,7 @@ class Quote(db.Model):
     kind = db.Column(db.String(20), nullable=False, default="residential")   # residential · commercial (1 option, no fluff)
     exclusions_json = db.Column(db.Text, nullable=False, default="")         # 1.66.0: what the proposal does not include, one line each
     proposal_saved_at = db.Column(db.DateTime, nullable=True)                 # 1.66.0: a person saved the proposal: a rebuild keeps its wording
+    scope_of_work = db.Column(db.Text, nullable=False, default="")            # 1.67.0: the proposal's Scope of work, a description ("- " lines are points)
     ai_stage = db.Column(db.String(200), nullable=False, default="")        # what Caden is doing now (the live view)
     rate_key = db.Column(db.String(20), nullable=False, default="standard")   # commercial: which rate on the rate sheet (standard · saturday · emergency · sunday)
     bid_review_json = db.Column(db.Text, nullable=False, default="")          # commercial: Caden's read of the bid documents {summary, watch_out, lines, title, description, bullets}           # the build allowed to write its options; a newer build or a change retires it
@@ -4777,6 +4778,8 @@ def edit_saved_quote(quote_id):
             return redirect(url_for("edit_saved_quote", quote_id=quote.id))
         quote.title = title
         quote.introduction = request.form.get("quote_introduction", "").strip()
+        if "quote_scope_of_work" in request.form:       # 1.67.0
+            quote.scope_of_work = request.form.get("quote_scope_of_work", "").strip()
         if "quote_exclusions" in request.form:          # 1.66.0
             save_exclusions(quote, request.form.get("quote_exclusions", ""))
         try:
@@ -9785,8 +9788,28 @@ def draft_quote_observations(quote_id):
 # job, a section for exclusions". Write it with Caden fills the page's boxes (ONE AI call, only when pressed, nothing saved); Save
 # proposal keeps them (no AI). The presentation and the client's page show the proposal and its Exclusions.
 EXCLUSIONS_MAX = 25
-PROPOSAL_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["proposal", "exclusions"],
-                   "properties": {"proposal": {"type": "string"}, "exclusions": {"type": "array", "items": {"type": "string"}}}}
+PROPOSAL_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["proposal", "scope", "exclusions"],
+                   "properties": {"proposal": {"type": "string"}, "scope": {"type": "string"}, "exclusions": {"type": "array", "items": {"type": "string"}}}}
+
+
+def scope_blocks(text):
+    """1.67.0: a Scope of work as drawn: a line starting "-", "•" or "*" is a point (runs of them one list), any other line a paragraph.
+    [("p", text) | ("ul", [points])]."""
+    blocks = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line[:1] in "-•*" and line[1:].strip():
+            if not blocks or blocks[-1][0] != "ul":
+                blocks.append(("ul", []))
+            blocks[-1][1].append(line[1:].strip())
+        else:
+            blocks.append(("p", line))
+    return blocks
+
+
+app.jinja_env.filters["scope_blocks"] = scope_blocks
 STANDARD_EXCLUSIONS = ["Patching, painting and finish repairs to walls, ceilings or floors", "Permit and utility company fees unless listed above",
                        "Work outside normal working hours (Mon–Fri, 7:30am–5:00pm) unless listed above",
                        "Fire alarm, low-voltage, data and security wiring", "Engineering, stamped drawings and load studies",
@@ -9805,7 +9828,7 @@ def proposal_facts(quote):
         "bid_summary": review.get("summary", ""), "watch_out": [{"kind": w.get("kind"), "title": w.get("title"), "detail": w.get("detail")}
                                                                  for w in review.get("watch_out", []) if isinstance(w, dict)][:20],
         "lines": [f"{'%g' % line.multiplier} × {line.service_name}" for o in quote.options for line in o.lines][:60],
-        "current_proposal": quote.introduction or "", "current_exclusions": quote.exclusions})
+        "current_proposal": quote.introduction or "", "current_scope": quote.scope_of_work or "", "current_exclusions": quote.exclusions})
     return facts
 
 
@@ -9817,12 +9840,14 @@ def proposal_by_rules(quote):
     scope = (option.description or option.title) if option else (job.description or job.title)
     words = [f"Power House Electrical Solutions is pleased to submit this proposal to {who} for {job.title}"
              + (f" at {job.job_address}" if job.job_address else "") + ".",
-             f"Scope of work: {scope.strip().rstrip('.')}." if scope else "",
              "All work is performed by licensed electricians to the current National Electrical Code and local requirements, during "
              "normal working hours unless noted, and the work area is left clean at the end of each day."]
     review = quote.bid_review or {}
     excluded = [w.get("title") for w in review.get("watch_out", []) if isinstance(w, dict) and w.get("kind") == "exclude" and w.get("title")]
-    return {"proposal": "\n\n".join(w for w in words if w), "exclusions": excluded + [e for e in STANDARD_EXCLUSIONS if e not in excluded]}
+    points = [b for b in (option.bullets if option else []) if "craftsmanship warrant" not in b.lower()] or \
+        [f"{'%g' % line.multiplier} × {line.service_name}" for line in (option.lines if option else [])]
+    scope_text = "\n".join(([scope.strip()] if scope and scope.strip() else []) + [f"- {p}" for p in points[:30]])
+    return {"proposal": "\n\n".join(w for w in words if w), "scope": scope_text, "exclusions": excluded + [e for e in STANDARD_EXCLUSIONS if e not in excluded]}
 
 
 def write_proposal(quote):
@@ -9831,10 +9856,11 @@ def write_proposal(quote):
     if OpenAI is not None and os.environ.get("OPENAI_API_KEY"):
         instructions = """You write a commercial electrical contractor's proposal for Power House Electrical Solutions, from the facts given.
 proposal: the proposal letter in plain professional words, 3 to 5 short paragraphs separated by a blank line: who it is for and the project,
-our understanding of the work, the scope of work we will do (what the lines and scope say, in words, never a quantity we were not given),
-how we will do it (licensed electricians, code, working hours, clean-up, coordination with the owner), and a short close. Never a price,
+our understanding of the work, how we will do it (licensed electricians, code, working hours, clean-up, coordination with the owner), and a short close. Never a price,
 rate, tax, part number or payment term; never promise a schedule, permit, warranty or anything the facts do not say. It is a
 commercial proposal: no fluff, no marketing, no homeowner language, no adjectives like premium or peace of mind; trade terms are fine.
+scope: the Scope of work: one or two plain sentences describing the work, then one line per item of work, each starting "- " (what,
+how many, where, from the lines and the bid documents; trade terms and sizes are fine; never a quantity we were not given, never a price).
 exclusions: 5 to 15 short lines, each something this proposal does NOT include that the owner could reasonably assume it does: anything
 the bid documents said to exclude or left unclear, work by other trades, patching and painting, permits or fees not listed, work outside
 normal hours, hazardous materials, engineering. Each line a few words, no period at the end. Keep a current exclusion that still fits."""
@@ -9845,7 +9871,7 @@ normal hours, hazardous materials, engineering. Each line a few words, no period
             text = str(found.get("proposal") or "").strip()
             rows = [plain_terms(str(x)).strip(" .;") for x in found.get("exclusions") or [] if str(x).strip()]
             if text:
-                return {"proposal": text, "exclusions": rows[:EXCLUSIONS_MAX], "how": "ai"}
+                return {"proposal": text, "scope": str(found.get("scope") or "").strip(), "exclusions": rows[:EXCLUSIONS_MAX], "how": "ai"}
         except Exception:  # noqa: BLE001
             app.logger.exception("Writing the proposal failed; using the rules")
     return dict(proposal_by_rules(quote), how="rules")
@@ -9873,10 +9899,12 @@ def save_quote_proposal(quote_id):
     check_csrf()
     quote = db.get_or_404(Quote, quote_id)
     quote.introduction = request.form.get("proposal", "").strip()
+    if "scope_of_work" in request.form:
+        quote.scope_of_work = request.form.get("scope_of_work", "").strip()
     save_exclusions(quote, request.form.get("exclusions", ""))
     quote.proposal_saved_at = datetime.utcnow()
     db.session.commit()
-    flash("Saved the proposal and its exclusions.", "success")
+    flash("Saved the proposal, its scope of work and its exclusions.", "success")
     return redirect(url_for("quote_assistant", job_id=quote.job_id) + "#proposal")
 
 
@@ -13904,6 +13932,7 @@ with app.app_context():
     add_column_if_missing("service", "markets", "VARCHAR(20) NOT NULL DEFAULT 'both'")
     add_column_if_missing("quote", "exclusions_json", "TEXT NOT NULL DEFAULT ''")
     add_column_if_missing("quote", "proposal_saved_at", "DATETIME")
+    add_column_if_missing("quote", "scope_of_work", "TEXT NOT NULL DEFAULT ''")
     db.session.commit()
     db.create_all()
     # Quoting looks only at confirmed, priced items: an index keeps those searches quick however big Cooper's catalog gets
