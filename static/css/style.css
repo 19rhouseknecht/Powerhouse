@@ -2448,3 +2448,8 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .jobber-diff tr.by-hand td small { color: var(--muted); margin-left: 6px; }
 .jobber-change label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
 .jobber-writes { font-size: 13px; color: var(--muted); }
+
+/* 1.73.0: QuickBooks, read only */
+.qb-h { margin: 18px 0 6px; font-size: 15px; }
+.qb-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+.qb-row span { color: var(--muted); font-size: 13px; }

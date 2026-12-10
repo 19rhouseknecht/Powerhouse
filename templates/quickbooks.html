@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}QuickBooks — Power House{% endblock %}
+{% block content %}
+<div class="breadcrumb"><a href="{{ url_for('settings') }}">Settings</a><span>/</span>QuickBooks</div>
+<div class="page-heading heading-actions">
+  <div><span class="eyebrow">Settings / QuickBooks</span><h1>QuickBooks</h1><p>Read QuickBooks and see where it and Power House disagree: invoices paid here but still open in QuickBooks, paid in QuickBooks but not here, and invoices one side doesn't have. <strong>QuickBooks is only read. Nothing is ever written to QuickBooks.</strong></p></div>
+  {% if ready %}<div class="button-row"><form method="POST" action="{{ url_for('quickbooks_read') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-primary">⇩ Read QuickBooks now</button></form></div>{% endif %}
+</div>
+
+{% if compare %}
+<section class="panel section-panel" id="compare"><div class="section-title"><div><span class="eyebrow">Read {{ state.at.replace('T', ' ') }} UTC by {{ state.by }}</span>
+  <h2>{{ compare.agree }} invoice{{ '' if compare.agree == 1 else 's' }} agree</h2>
+  <p class="muted">{{ state.counts.Customer }} customers, {{ state.counts.Invoice }} invoices and {{ state.counts.Payment }} payments read. Invoices are paired by number, else by the same customer and total.</p></div></div>
+
+  <h3 class="qb-h">Paid here, still open in QuickBooks ({{ compare.paid_here|length }})</h3>
+  {% for o, t in compare.paid_here %}<div class="qb-row"><a href="{{ url_for('job_detail', job_id=o.job.id) }}"><strong>{{ o.name }}</strong> · {{ o.number }} · {{ o.label }}</a><span>${{ '{:,.2f}'.format(o.amount) }} paid here · QuickBooks #{{ t.number or t.id }} still owes ${{ '{:,.2f}'.format(t.balance) }}</span></div>{% else %}<p class="muted">None.</p>{% endfor %}
+
+  <h3 class="qb-h">Paid in QuickBooks, not marked paid here ({{ compare.paid_there|length }})</h3>
+  {% for o, t in compare.paid_there %}<div class="qb-row"><a href="{{ url_for('job_detail', job_id=o.job.id) }}"><strong>{{ o.name }}</strong> · {{ o.number }} · {{ o.label }}</a><span>${{ '{:,.2f}'.format(o.amount) }} due here · QuickBooks #{{ t.number or t.id }} is paid</span></div>{% else %}<p class="muted">None.</p>{% endfor %}
+
+  <h3 class="qb-h">In Power House, not found in QuickBooks ({{ compare.missing|length }})</h3>
+  {% for o in compare.missing %}<div class="qb-row"><a href="{{ url_for('job_detail', job_id=o.job.id) }}"><strong>{{ o.name }}</strong> · {{ o.number }} · {{ o.label }}</a><span>${{ '{:,.2f}'.format(o.amount) }} · {{ 'paid' if o.paid else 'due' }} here</span></div>{% else %}<p class="muted">None.</p>{% endfor %}
+
+  <h3 class="qb-h">Open in QuickBooks, not found here ({{ compare.theirs_open|length }})</h3>
+  {% for t in compare.theirs_open %}<div class="qb-row"><strong>{{ t.customer or 'No customer' }}</strong> · QuickBooks #{{ t.number or t.id }}<span>${{ '{:,.2f}'.format(t.total) }} · still owes ${{ '{:,.2f}'.format(t.balance) }}{% if t.due %} · due {{ t.due }}{% endif %}</span></div>{% else %}<p class="muted">None.</p>{% endfor %}
+</section>
+{% elif ready %}
+<section class="panel section-panel"><p class="muted">Press <strong>Read QuickBooks now</strong> to compare.</p></section>
+{% endif %}
+
+<section class="panel section-panel"><div class="section-title"><div><span class="eyebrow">Connect</span><h2>QuickBooks connection</h2></div>
+  <span class="status-pill {{ 'status-active' if ready else 'status-completed' }}">{{ 'Connected' if ready else 'Not connected' }}</span></div>
+  {% if ready %}<p>Connected{% if company %} to <strong>{{ company }}</strong>{% endif %}{% if mode == 'sandbox' %} (sandbox){% endif %}. Read only.</p>
+    <form method="POST" action="{{ url_for('quickbooks_disconnect') }}" onsubmit="return confirm('Disconnect QuickBooks?');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-danger btn-small">Disconnect</button></form>
+  {% else %}
+  <ol class="jobber-steps">
+    <li>Sign in at <a href="https://developer.intuit.com/" target="_blank" rel="noopener">developer.intuit.com ↗</a> and open your app (Dashboard → your app).</li>
+    <li>Under <strong>Keys &amp; credentials</strong> (Production) add this <strong>Redirect URI</strong>:<code class="jobber-callback">{{ callback }}</code></li>
+    <li>Copy the <strong>Client ID</strong> and <strong>Client Secret</strong> below and press <strong>Connect QuickBooks</strong>. Sign in and pick the Power House company.</li>
+  </ol>
+  {% endif %}
+  <details {{ 'open' if not ready }}><summary class="muted">{{ 'App keys' if ready else 'Your Intuit app' }}</summary>
+    <form method="POST" action="{{ url_for('quickbooks_keys') }}" class="form-grid"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Client ID<input name="client_id" value="{{ client_id }}" autocomplete="off" required></label>
+      <label>Client Secret<input type="password" name="client_secret" autocomplete="off" placeholder="{{ 'Saved — leave blank to keep it' if has_secret else '' }}" {{ '' if has_secret else 'required' }}></label>
+      <label>Company<select name="mode"><option value="production" {{ 'selected' if mode != 'sandbox' }}>The real company</option><option value="sandbox" {{ 'selected' if mode == 'sandbox' }}>A sandbox (testing)</option></select></label>
+      <div class="wide"><button class="btn btn-primary">{{ 'Save and reconnect' if ready else 'Connect QuickBooks' }}</button> <small class="muted">The secret and the sign-in are stored encrypted.</small></div>
+    </form></details>
+</section>
+{% endblock %}
