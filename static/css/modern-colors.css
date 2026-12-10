@@ -541,3 +541,12 @@
 :where(html[data-theme="modern"]) .pl-said.is-bad { color: #810303; }
 :where(html[data-theme="modern"]) .pl-step { color: #16141f; }
 :where(html[data-theme="modern"]) .pl-when::backdrop { background: rgba(30, 22, 70, 0.175); }
+:where(html[data-theme="modern"]) .pl-mat { color: #7238fa; }
+:where(html[data-theme="modern"]) .pl-mat.is-ready { color: #1db956; }
+:where(html[data-theme="modern"]) .assign-materials { color: #7238fa; }
+:where(html[data-theme="modern"]) .deliv-table tr.deliv-here td:first-child { color: #1db956; }
+:where(html[data-theme="modern"]) .mw-job.is-late { border-color: #810303; }
+:where(html[data-theme="modern"]) .mw-late { color: #810303; }
+:where(html[data-theme="modern"]) .mw-items tr.mw-row-late td { color: #830101; }
+:where(html[data-theme="modern"]) .job-materials-state { color: #7238fa; }
+:where(html[data-theme="modern"]) .job-materials-state.is-ready { color: #1db956; }

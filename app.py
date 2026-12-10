@@ -1843,6 +1843,11 @@ class JobMaterialOrderItem(db.Model):
     source_services = db.Column(db.Text, nullable=False, default="")
     notes = db.Column(db.String(255), nullable=False, default="")
     position = db.Column(db.Integer, nullable=False, default=0)
+    ordered_at = db.Column(db.Date, nullable=True)                       # 1.69.0: when it was ordered (supplier = where)
+    order_ref = db.Column(db.String(120), nullable=False, default="")     # the supplier's order number
+    eta = db.Column(db.Date, nullable=True)                              # when it is expected
+    tracking = db.Column(db.String(300), nullable=False, default="")      # a tracking link or a note
+    arrived_at = db.Column(db.DateTime, nullable=True)                   # it is here (UTC)
     order = db.relationship("JobMaterialOrder", back_populates="items")
     price_item = db.relationship("PriceItem")
 
@@ -2219,7 +2224,7 @@ def enforce_role_permissions():
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
         "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
-        "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
+        "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
         "finance_dashboard":"view_finance", "expenses":"view_expenses", "create_expense":"view_expenses", "expense_receipt":"view_expenses",
         "onsite_checklist":"view_sales", "onsite_checklist_job":"view_sales", "save_onsite_checklist":"view_sales", "refresh_inspection_tip":"view_sales", "inspection_photo":"view_sales", "delete_inspection_photo":"view_sales", "sales_reviews":"view_sales",
@@ -5889,8 +5894,9 @@ def call_distance():
 @app.route("/jobs/<int:job_id>")
 @login_required
 def job_detail(job_id):
-    return render_template("job_detail.html", job=db.get_or_404(Job, job_id), archive_reasons=JOB_ARCHIVE_REASONS,
-                           terms_choices=list(billing.TERMS.items()))
+    job = db.get_or_404(Job, job_id)
+    return render_template("job_detail.html", job=job, archive_reasons=JOB_ARCHIVE_REASONS,
+                           terms_choices=list(billing.TERMS.items()), materials_state=job_materials(job))
 
 
 def preferred_supplier_snapshot(price_item):
@@ -6005,7 +6011,128 @@ def job_material_order(job_id):
     return render_template("job_material_order.html", job=job, order=order, cart_lines=lines, cart_left_out=left_out, next_cart_name=cart_name_for(job),
                            cart_run=run, cart_line_ids={line["order_item_id"]: line["part_number"] for line in lines},
                            update_run=PriceSyncRun.query.filter_by(batch_id=order.update_batch_id).first() if order.update_batch_id else None,
-                           unconfirmed_names=sorted({item.price_item.name for item in order.items if item.price_item and item.price_item.category == UNCONFIRMED}))
+                           unconfirmed_names=sorted({item.price_item.name for item in order.items if item.price_item and item.price_item.category == UNCONFIRMED}),
+                           materials_state=job_materials(job))
+
+
+# ---------------- Where the materials are (1.69.0) ----------------
+# The user's notes (Dec 10, 2026): "Be able to see where everything was ordered from to see if things are delivered and their estimated
+# delivery date. Cant schedule until all materials arrive." Each material on a job's order keeps where it was ordered (supplier), the
+# order number, when, the expected day and when it arrived. The work is scheduled only once every material is here (or someone ticks
+# Schedule anyway). Nothing here talks to a supplier.
+
+def materials_counts(job_ids):
+    """{job_id: (materials, ordered, arrived, latest expected day of what is still out)} in one query."""
+    if not job_ids:
+        return {}
+    rows = (db.session.query(JobMaterialOrder.job_id, db.func.count(JobMaterialOrderItem.id),
+                             db.func.count(JobMaterialOrderItem.ordered_at), db.func.count(JobMaterialOrderItem.arrived_at),
+                             db.func.max(db.case((JobMaterialOrderItem.arrived_at.is_(None), JobMaterialOrderItem.eta), else_=None)))
+            .join(JobMaterialOrderItem, JobMaterialOrderItem.order_id == JobMaterialOrder.id)
+            .filter(JobMaterialOrder.job_id.in_(list(job_ids))).group_by(JobMaterialOrder.job_id).all())
+    return {job_id: (total, ordered, arrived, eta) for job_id, total, ordered, arrived, eta in rows}
+
+
+def materials_words(counts):
+    """One line for a job's materials: what the office and the schedule read."""
+    if not counts or not counts[0]:
+        return {"ready": True, "words": "", "total": 0, "arrived": 0, "ordered": 0, "eta": None}
+    total, ordered, arrived, eta = counts
+    eta = eta if isinstance(eta, date) or eta is None else date.fromisoformat(str(eta)[:10])
+    if arrived >= total:
+        words = f"All {total} materials are here"
+    elif ordered < total:
+        words = f"{arrived} of {total} materials here · {total - ordered} not ordered yet"
+    else:
+        words = f"{arrived} of {total} materials here" + (f" · expected by {eta.strftime('%b %-d')}" if eta else "")
+    return {"ready": arrived >= total, "words": words, "total": total, "arrived": arrived, "ordered": ordered, "eta": eta}
+
+
+def job_materials(job):
+    return materials_words(materials_counts([job.id]).get(job.id))
+
+
+def parse_day(value):
+    value = (value or "").strip()
+    if not value:
+        return None
+    return date.fromisoformat(value)
+
+
+@app.route("/jobs/<int:job_id>/materials/deliveries", methods=["POST"])
+@login_required
+def save_material_deliveries(job_id):
+    """Where each material was ordered, its order number, when, the expected day, and whether it is here."""
+    check_csrf()
+    job = db.get_or_404(Job, job_id)
+    order = job.material_order
+    if not order:
+        abort(404)
+    rows = {item.id: item for item in order.items}
+    arrived = {int(v) for v in request.form.getlist("arrived") if str(v).isdigit()}
+    try:
+        for index, raw_id in enumerate(request.form.getlist("deliv_id[]")):
+            item = rows.get(int(raw_id)) if str(raw_id).isdigit() else None
+            if item is None:
+                continue
+            pick = lambda name: (request.form.getlist(name + "[]") + [""] * (index + 1))[index]      # noqa: E731
+            item.supplier = pick("deliv_supplier").strip()[:100]
+            item.order_ref = pick("deliv_ref").strip()[:120]
+            item.ordered_at = parse_day(pick("deliv_ordered"))
+            item.eta = parse_day(pick("deliv_eta"))
+            item.tracking = pick("deliv_tracking").strip()[:300]
+            if item.id in arrived and not item.arrived_at:
+                item.arrived_at = datetime.utcnow()
+                item.ordered_at = item.ordered_at or pa_today()
+            elif item.id not in arrived:
+                item.arrived_at = None
+        everyone = request.form.get("all", "")
+        if everyone in ("ordered", "arrived"):
+            supplier, ref = request.form.get("all_supplier", "").strip()[:100], request.form.get("all_ref", "").strip()[:120]
+            on, eta = parse_day(request.form.get("all_ordered")) or pa_today(), parse_day(request.form.get("all_eta"))
+            for item in order.items:
+                if everyone == "ordered" and not item.ordered_at:
+                    item.ordered_at = on
+                    item.supplier = item.supplier or supplier       # a supplier typed on the row stays
+                    item.order_ref = item.order_ref or ref
+                    item.eta = eta or item.eta
+                if everyone == "arrived" and not item.arrived_at:
+                    item.arrived_at = datetime.utcnow()
+                    item.ordered_at = item.ordered_at or pa_today()
+    except ValueError:
+        db.session.rollback()
+        flash("A date could not be read. Use the date boxes.", "error")
+        return redirect(url_for("job_material_order", job_id=job.id) + "#deliveries")
+    db.session.commit()
+    state = job_materials(job)
+    flash("Saved. " + state["words"] + ("." if state["words"] else ""), "success")
+    return redirect(url_for("job_material_order", job_id=job.id) + "#deliveries")
+
+
+@app.route("/materials")
+@login_required
+def materials_waiting():
+    """Every open job with materials still out: where they were ordered, what is here, when the rest is expected."""
+    jobs = (Job.query.join(JobMaterialOrder, JobMaterialOrder.job_id == Job.id).join(Client, Job.client_id == Client.id, isouter=True)
+            .options(db.contains_eager(Job.client).lazyload(Client.jobs), db.defer(Job.jobber_raw), db.lazyload(Job.schedule_visits),
+                     db.lazyload(Job.visits), db.lazyload(Job.expenses))
+            .filter(*OPEN_JOB).order_by(Job.updated_at.desc()).limit(400).all())
+    counts = materials_counts([j.id for j in jobs])
+    states = {j.id: materials_words(counts.get(j.id)) for j in jobs}
+    waiting = [j for j in jobs if states[j.id]["total"] and not states[j.id]["ready"]]
+    today = pa_today()
+    out = {}
+    for item in (JobMaterialOrderItem.query.join(JobMaterialOrder).options(db.contains_eager(JobMaterialOrderItem.order))
+                 .filter(JobMaterialOrder.job_id.in_([j.id for j in waiting] or [0]), JobMaterialOrderItem.arrived_at.is_(None))
+                 .order_by(JobMaterialOrderItem.position)):
+        out.setdefault(item.order.job_id, []).append(item)
+    rows = []
+    for job in waiting:
+        items = out.get(job.id, [])
+        rows.append({"job": job, "state": states[job.id], "out": items, "suppliers": sorted({i.supplier for i in items if i.supplier}),
+                     "late": sum(1 for i in items if i.eta and i.eta < today)})
+    rows.sort(key=lambda r: (-r["late"], r["state"]["eta"] or date.max))
+    return render_template("materials_waiting.html", rows=rows, today=today)
 
 
 def sync_cart_state(order):
@@ -6980,8 +7107,14 @@ def schedule_jobs():
         query = query.order_by(waiting, Job.updated_at.desc())
     else:
         query = query.order_by(Job.updated_at.desc())
-    rows = [{"id": j.id, "number": j.job_number, "title": j.title, "client": j.client.full_name if j.client else "", "address": j.job_address,
-             "status": JOB_STATUS_LABELS.get(j.status, j.status), "assigned": j.assigned_user_id or ""} for j in query.limit(12).all()]
+    found = query.limit(12).all()
+    counts = materials_counts([j.id for j in found])
+    rows = []
+    for j in found:
+        state = materials_words(counts.get(j.id))
+        rows.append({"id": j.id, "number": j.job_number, "title": j.title, "client": j.client.full_name if j.client else "", "address": j.job_address,
+                     "status": JOB_STATUS_LABELS.get(j.status, j.status), "assigned": j.assigned_user_id or "",
+                     "materials_ready": state["ready"], "materials": state["words"]})
     return jsonify({"jobs": rows})
 
 
@@ -7016,6 +7149,11 @@ def schedule_assign():
         flash("Pick who's going.", "error"); return redirect(back)
     if end <= start:
         flash("The end time must be after the start time.", "error"); return redirect(back)
+    if what == "Work":                                      # 1.69.0: "Cant schedule until all materials arrive"
+        state = job_materials(job)
+        if not state["ready"] and request.form.get("materials_override") != "1":
+            flash(f'#{job.job_number} is waiting on materials ({state["words"]}). Tick "Schedule anyway" to put the work on the calendar before they arrive.', "error")
+            return redirect(back)
     days = min(max(days, 1), SCHEDULE_MAX_DAYS)
     weekend_start = day.weekday() >= 5
     dates, current = [], day
@@ -12060,6 +12198,11 @@ def pipeline_data():
             .filter(db.or_(Job.status != "approved", Job.updated_at >= since))
             .order_by(Job.updated_at.desc()).limit(PIPELINE_MAX).all())
     cards = [pipeline_card(job) for job in jobs]
+    counts = materials_counts([c["id"] for c in cards if c["status"] == "approved"])
+    for card in cards:
+        if card["status"] == "approved":
+            state = materials_words(counts.get(card["id"]))
+            card["materials"], card["materials_ready"] = state["words"], state["ready"]
     return {"stages": [{"key": key, "label": label, "hint": hint, "date": bool(field),
                         "count": sum(1 for c in cards if c["status"] == key)} for key, label, hint, field in PIPELINE_STAGES],
             "jobs": cards, "at": datetime.utcnow().isoformat(timespec="seconds")}
@@ -13928,6 +14071,11 @@ with app.app_context():
     add_column_if_missing("job", "drive_checked_at", "DATETIME")
     add_column_if_missing("job", "drive_error", "VARCHAR(255) NOT NULL DEFAULT ''")
     add_column_if_missing("job", "drive_minutes_override", "FLOAT")
+    add_column_if_missing("job_material_order_item", "ordered_at", "DATE")
+    add_column_if_missing("job_material_order_item", "order_ref", "VARCHAR(120) NOT NULL DEFAULT ''")
+    add_column_if_missing("job_material_order_item", "eta", "DATE")
+    add_column_if_missing("job_material_order_item", "tracking", "VARCHAR(300) NOT NULL DEFAULT ''")
+    add_column_if_missing("job_material_order_item", "arrived_at", "DATETIME")
     add_column_if_missing("role", "view_sales", "BOOLEAN NOT NULL DEFAULT 1")
     add_column_if_missing("quote_option_service", "price_item_id", "INTEGER")
     add_column_if_missing("quote_option_service", "material_unit_price", "FLOAT")

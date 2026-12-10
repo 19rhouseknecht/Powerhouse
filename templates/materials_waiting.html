@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Materials — Power House{% endblock %}
+{% block content %}
+<div class="page-heading"><div><span class="eyebrow">Jobs</span><h1>Waiting on materials</h1><p>Every open job with materials still out: where they were ordered, what's here, and when the rest is expected. A job's work can't be scheduled until everything is here.</p></div></div>
+{% if rows %}<div class="mw-list">{% for row in rows %}{% set job = row.job %}
+  <section class="panel mw-job{{ ' is-late' if row.late }}">
+    <header><div><a href="{{ url_for('job_material_order', job_id=job.id) }}#deliveries"><strong>{{ job.client.full_name if job.client else 'No client' }}</strong> · #{{ job.job_number }} {{ job.title }}</a>
+      <small>{{ job.status_label }}{% if row.suppliers %} · ordered from {{ row.suppliers|join(', ') }}{% endif %}</small></div>
+      <span class="mw-state">{{ row.state.words }}{% if row.late %} · <b class="mw-late">{{ row.late }} late</b>{% endif %}</span></header>
+    <table class="item-table mw-items"><thead><tr><th>Still out</th><th>From</th><th>Order #</th><th>Ordered</th><th>Expected</th></tr></thead><tbody>
+      {% for item in row.out %}<tr{% if item.eta and item.eta < today %} class="mw-row-late"{% endif %}><td>{{ item.name }}<small>{{ '%g'|format(item.quantity) }} {{ item.unit }}</small></td><td>{{ item.supplier or '—' }}</td>
+        <td>{% if item.tracking and item.tracking.startswith('http') %}<a href="{{ item.tracking }}" target="_blank" rel="noopener">{{ item.order_ref or 'Track it' }} ↗</a>{% else %}{{ item.order_ref or '—' }}{% if item.tracking %}<small>{{ item.tracking }}</small>{% endif %}{% endif %}</td>
+        <td>{{ item.ordered_at.strftime('%b %-d') if item.ordered_at else 'Not ordered' }}</td><td>{{ item.eta.strftime('%b %-d') if item.eta else '—' }}{% if item.eta and item.eta < today %} <b class="mw-late">late</b>{% endif %}</td></tr>{% endfor %}
+    </tbody></table>
+  </section>{% endfor %}</div>
+{% else %}<div class="empty-state"><span>▣</span><h2>Nothing waiting</h2><p>Every open job's materials are here (or no materials were ordered).</p></div>{% endif %}
+{% endblock %}
