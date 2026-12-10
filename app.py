@@ -2300,7 +2300,7 @@ def enforce_role_permissions():
     if not current_user.is_authenticated or request.endpoint in {"static", "logout", "dashboard"}:
         return
     admin_endpoints = {"settings", "billing_google_keys", "billing_google_callback", "billing_google_disconnect", "billing_test_email",
-                       "billing_stripe_keys", "billing_stripe_remove", "billing_details", "save_commercial_rates", "update_routing_settings", "update_quote_model", "update_quote_tax", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import",
+                       "billing_stripe_keys", "billing_stripe_remove", "billing_details", "save_commercial_rates", "update_routing_settings", "update_quote_model", "update_quote_tax", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import", "jobber_auto_save", "jobber_send_client", "jobber_keep_here",
                        "job_analytics", "cooper_account", "test_cooper_account", "check_cooper_prices", "cancel_cooper_price_sync", "cooper_sync_preview",
                        "apply_cooper_prices", "start_cooper_catalog", "unconfirmed_switch", "update_job_materials_from_cooper",
                        "labor_calculator", "upload_labor_reference", "apply_labor_proposals", "ask_mike", "update_labor_rate", "download_cooper_listener"}
@@ -13020,6 +13020,187 @@ def jobber_apply(data):
     return plan["counts"]
 
 
+
+# ---------------- Jobber on a timer, and Send to Jobber (1.72.0) ----------------
+# Reading: "Update from Jobber" can run by itself every few hours (Setting jobber `auto_hours`, JOBBER_AUTO_CHOICES; off by default),
+# started from a page request like the release check. Writing: a client edited here whose name, company or address no longer matches
+# Jobber is listed under "Changes for Jobber"; only a person's Send to Jobber (one client) calls jobber.client_edit. Nothing else writes.
+
+JOBBER_AUTO_CHOICES = (0, 1, 2, 4, 8, 24)
+JOBBER_LOOK_EVERY = timedelta(minutes=5)
+_jobber_memory = {"looked": None}
+JOBBER_SENDABLE = (("first_name", "firstName", "First name"), ("last_name", "lastName", "Last name"),
+                   ("company_name", "companyName", "Company"))
+JOBBER_ADDRESS = (("address_line1", "street1", "Street"), ("address_line2", "street2", "Street 2"), ("city", "city", "City"),
+                  ("state", "province", "State"), ("postal_code", "postalCode", "ZIP"))
+JOBBER_BY_HAND = (("email", "Email"), ("phone", "Phone"))
+
+
+class JobberWrite(db.Model):
+    """1.72.0: one change a person sent to Jobber (or tried to): who, when, what was sent, and Jobber's answer. Never deleted."""
+    id = db.Column(db.Integer, primary_key=True)
+    client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False, index=True)
+    jobber_id = db.Column(db.String(80), nullable=False, default="")
+    sent_json = db.Column(db.Text, nullable=False, default="{}")
+    status = db.Column(db.String(20), nullable=False, default="sent")        # sent · failed
+    error = db.Column(db.String(400), nullable=False, default="")
+    by_user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    client = db.relationship("Client")
+    by = db.relationship("User")
+
+
+def jobber_auto_hours():
+    try:
+        hours = int(jobber_setting("auto_hours", "0") or 0)
+    except ValueError:
+        return 0
+    return hours if hours in JOBBER_AUTO_CHOICES else 0
+
+
+def jobber_auto_due(now=None):
+    """True when the automatic update should start now."""
+    hours = jobber_auto_hours()
+    if not hours or not jobber_connected() or jobber_pull_state().get("status") == "running":
+        return False
+    now = now or datetime.utcnow()
+    try:
+        last = datetime.fromisoformat(jobber_setting("auto_at")) if jobber_setting("auto_at") else None
+    except ValueError:
+        last = None
+    return last is None or now - last >= timedelta(hours=hours)
+
+
+def jobber_auto_start(now=None):
+    """Start an automatic Update from Jobber (read only) in the background. True when it started."""
+    if not jobber_auto_due(now):
+        return False
+    by = "Automatic (every %d hour%s)" % (jobber_auto_hours(), "" if jobber_auto_hours() == 1 else "s")
+    put_jobber_setting("auto_at", (now or datetime.utcnow()).isoformat(timespec="seconds"), commit=False)
+    put_jobber_setting("pull", {"status": "running", "started_at": datetime.utcnow().isoformat(timespec="seconds"), "by": by,
+                                "log": ["Starting…"], "update": True})
+    threading.Thread(target=_jobber_pull_worker, args=(by, True), daemon=True).start()
+    return True
+
+
+@app.before_request
+def jobber_poll():
+    """While anyone is using the site, look every few minutes whether the automatic Jobber update is due."""
+    if not current_user.is_authenticated or request.endpoint in (None, "static") or request.method != "GET":
+        return
+    now = datetime.utcnow()
+    if _jobber_memory["looked"] and now - _jobber_memory["looked"] < JOBBER_LOOK_EVERY:
+        return
+    _jobber_memory["looked"] = now
+    try:
+        jobber_auto_start(now)
+    except Exception:  # noqa: BLE001 — never stops the page
+        db.session.rollback()
+
+
+@app.route("/settings/jobber/auto", methods=["POST"])
+@login_required
+def jobber_auto_save():
+    check_csrf()
+    try:
+        hours = int(request.form.get("auto_hours", "0") or 0)
+    except ValueError:
+        hours = -1
+    if hours not in JOBBER_AUTO_CHOICES:
+        abort(400)
+    put_jobber_setting("auto_hours", str(hours))
+    flash("Jobber will be read every %d hour%s (read only: nothing is written to Jobber)." % (hours, "" if hours == 1 else "s")
+          if hours else "Automatic updates from Jobber are off: press Update from Jobber when you want one.", "success")
+    return redirect(url_for("jobber_page") + "#auto")
+
+
+def jobber_changes(data):
+    """Clients edited here since the last pull whose details no longer match Jobber's (from the pulled data). Each:
+    {client, jobber_id, rows: [(label, here, jobber)], send: {...jobber names}, by_hand: [(label, here, jobber)]}."""
+    if not data:
+        return []
+    handled = jobber_json("handled")
+    raw_by_id = {raw.get("id"): raw for raw in data.get("clients") or [] if raw.get("id")}
+    clients = (Client.query.options(db.lazyload(Client.jobs)).filter(Client.jobber_id != "", Client.jobber_synced_at.isnot(None),
+               Client.updated_at > Client.jobber_synced_at).order_by(Client.updated_at.desc()).limit(200).all())
+    out = []
+    for client in clients:
+        raw = raw_by_id.get(client.jobber_id)
+        if raw is None or handled.get(str(client.id)) == client.updated_at.isoformat():
+            continue
+        there = jb.client_fields(raw)
+        rows, send, address, by_hand = [], {}, {}, []
+        for ours, theirs, label in JOBBER_SENDABLE:
+            here = (getattr(client, ours) or "").strip()
+            if here and here != there.get(ours, ""):
+                rows.append((label, here, there.get(ours, ""))); send[theirs] = here
+        if any((getattr(client, ours) or "").strip() != there.get(ours, "") for ours, _t, _l in JOBBER_ADDRESS) and (client.address_line1 or "").strip():
+            for ours, theirs, label in JOBBER_ADDRESS:
+                here = (getattr(client, ours) or "").strip()
+                address[theirs] = here
+                if here != there.get(ours, ""):
+                    rows.append((label, here, there.get(ours, "")))
+            send["billingAddress"] = address
+        for ours, label in JOBBER_BY_HAND:
+            here = (getattr(client, ours) or "").strip()
+            if here and here != there.get(ours, ""):
+                by_hand.append((label, here, there.get(ours, "")))
+        if rows or by_hand:
+            out.append({"client": client, "jobber_id": client.jobber_id, "rows": rows, "send": send, "by_hand": by_hand,
+                        "url": there.get("jobber_url", "")})
+    return out
+
+
+def jobber_mark_handled(client):
+    handled = jobber_json("handled")
+    handled[str(client.id)] = client.updated_at.isoformat()
+    put_jobber_setting("handled", handled, commit=False)
+
+
+@app.route("/settings/jobber/send/<int:client_id>", methods=["POST"])
+@login_required
+def jobber_send_client(client_id):
+    """Send to Jobber: one client's name, company and billing address, because a person pressed the button for that client."""
+    check_csrf()
+    back = url_for("jobber_page") + "#changes"
+    if request.form.get("confirm") != "1":
+        flash("Tick “Yes, change this client in Jobber” first.", "error")
+        return redirect(back)
+    client = db.get_or_404(Client, client_id)
+    change = next((c for c in jobber_changes(jobber_pulled()) if c["client"].id == client.id), None)
+    if change is None or not change["send"]:
+        flash("Nothing to send for %s: Jobber already has it, or Update from Jobber first." % client.full_name, "error")
+        return redirect(back)
+    by_id, jobber_id, send = current_user.id, client.jobber_id, change["send"]
+    db.session.commit()                                   # never hold the database while Jobber answers
+    try:
+        sent = jb.client_edit(jobber_session(), jobber_id, send)
+    except jb.JobberError as exc:
+        db.session.add(JobberWrite(client_id=client_id, jobber_id=jobber_id, sent_json=json.dumps(send), status="failed",
+                                   error=str(exc)[:400], by_user_id=by_id))
+        db.session.commit()
+        flash("Jobber didn't take it: %s" % exc, "error")
+        return redirect(back)
+    client = db.session.get(Client, client_id)
+    db.session.add(JobberWrite(client_id=client_id, jobber_id=jobber_id, sent_json=json.dumps(sent), status="sent", by_user_id=by_id))
+    jobber_mark_handled(client)
+    db.session.commit()
+    flash("Changed %s in Jobber: %s." % (client.full_name, ", ".join(sorted(sent))), "success")
+    return redirect(back)
+
+
+@app.route("/settings/jobber/keep/<int:client_id>", methods=["POST"])
+@login_required
+def jobber_keep_here(client_id):
+    """Not for Jobber: keep this client's edit here only."""
+    check_csrf()
+    client = db.get_or_404(Client, client_id)
+    jobber_mark_handled(client)
+    db.session.commit()
+    flash("Kept %s's change here only. Jobber was not touched." % client.full_name, "success")
+    return redirect(url_for("jobber_page") + "#changes")
+
+
 @app.route("/settings/jobber")
 @login_required
 def jobber_page():
@@ -13032,7 +13213,9 @@ def jobber_page():
                            last_schedule_import=jobber_json("last_schedule_import"), client_id=jobber_setting("client_id"), has_secret=bool(jobber_secret("client_secret")),
                            connected=jobber_connected(), account=jobber_json("account"), callback_url=jobber_callback_url(),
                            state=state, plan=plan, data=data, last_import=jobber_json("last_import"), status_labels=JOB_STATUS_LABELS,
-                           missing=(data or {}).get("missing") or [])
+                           missing=(data or {}).get("missing") or [], changes=jobber_changes(data), auto_hours=jobber_auto_hours(),
+                           auto_choices=JOBBER_AUTO_CHOICES, auto_at=jobber_setting("auto_at"),
+                           writes=JobberWrite.query.order_by(JobberWrite.created_at.desc()).limit(30).all())
 
 
 @app.route("/settings/jobber/keys", methods=["POST"])

@@ -1,6 +1,7 @@
 """Jobber: read clients, requests, quotes and jobs out of a Jobber account (Settings -> Jobber).
 
-Read only. Nothing here ever writes to Jobber. No database or Flask in this file either (app.py
+Reads, with ONE write: client_edit (1.72.0), called only when a person pressed Send to Jobber for that one client
+(the user, Dec 10, 2026: "dont ever ... write to jobber. always require approval for now"). No database or Flask in this file either (app.py
 does the matching and saving), so it can be tested on its own.
 
     authorize_url / exchange / refresh   Jobber's OAuth: an app made in Jobber's Developer Center
@@ -184,6 +185,19 @@ class Session:
                 found[field["name"]] = (kind, name)
             self.types[type_name] = found
         return self.types[type_name]
+
+    def input_fields_of(self, type_name):
+        """{input field name: (kind, type name)} for one GraphQL input type, asked once and remembered."""
+        key = "input:" + type_name
+        if key not in self.types:
+            data = self.gql("query($n: String!) { __type(name: $n) { name kind inputFields { name type { kind name ofType { kind name "
+                            "ofType { kind name ofType { kind name } } } } } } }", {"n": type_name})
+            found = {}
+            for field in ((data.get("__type") or {}).get("inputFields") or []):
+                kind, name = _unwrap(field.get("type") or {})
+                found[field["name"]] = (kind, name)
+            self.types[key] = found
+        return self.types[key]
 
     def selection(self, type_name, want, missing=None, path=""):
         """GraphQL selection text for `want` on `type_name`, leaving out what this API version does not have."""
@@ -538,3 +552,34 @@ def request_fields(raw):
                 review_at=parse_time(assessment.get("startAt")), client_jobber_id=(raw.get("client") or {}).get("id") or "",
                 jobber_url=raw.get("jobberWebUri") or "", created_at=parse_time(raw.get("createdAt")))
 
+
+# --------------------------------------------------------------------------- the one write (1.72.0)
+# The user, Dec 10, 2026: "dont ever do anything automatically like email customer or write to jobber. always require approval for now".
+# client_edit is the only Jobber mutation this site has. It runs only when a person pressed Send to Jobber for that one client.
+CLIENT_EDIT_FIELDS = ("firstName", "lastName", "companyName")
+ADDRESS_FIELDS = ("street1", "street2", "city", "province", "postalCode")
+
+
+def client_edit(session, client_id, changes):
+    """Change one Jobber client's name, company or billing address. `changes` uses Jobber's names
+    ({"firstName": …, "billingAddress": {"street1": …}}). Only what this API version takes is sent. Returns what was sent."""
+    if "clientEdit" not in session.fields_of("Mutation"):
+        raise JobberError("Jobber's API has no way to edit a client for this app: change it in Jobber yourself.", "refused")
+    have = session.input_fields_of("ClientEditInput")
+    body = {k: v for k, v in changes.items() if k in CLIENT_EDIT_FIELDS and k in have}
+    if changes.get("billingAddress") and "billingAddress" in have:
+        takes = session.input_fields_of(have["billingAddress"][1])
+        address = {k: v for k, v in changes["billingAddress"].items() if k in ADDRESS_FIELDS and k in takes}
+        if address:
+            body["billingAddress"] = address
+    if not body:
+        raise JobberError("Jobber's API takes none of these changes: change them in Jobber yourself.", "refused")
+    data = session.gql("mutation($id: EncodedId!, $input: ClientEditInput!) { clientEdit(clientId: $id, input: $input) "
+                       "{ client { id } userErrors { message path } } }", {"id": client_id, "input": body})
+    answer = data.get("clientEdit") or {}
+    problems = [str(e.get("message") or "") for e in (answer.get("userErrors") or [])]
+    if problems:
+        raise JobberError('Jobber refused the change: "%s".' % "; ".join(problems)[:300], "refused")
+    if not (answer.get("client") or {}).get("id"):
+        raise JobberError("Jobber did not say the client was saved. Look in Jobber before sending again.", "refused")
+    return body

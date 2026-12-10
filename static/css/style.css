@@ -2439,3 +2439,12 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .plan-form label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
 .plan-form label.wide { grid-column: 1 / -1; }
 .plan-form label.check { flex-direction: row; align-items: center; grid-column: 1 / -1; }
+
+/* 1.72.0: Changes for Jobber */
+.jobber-change { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.jobber-diff { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 13px; }
+.jobber-diff th, .jobber-diff td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+.jobber-diff thead th { color: var(--muted); font-weight: 600; }
+.jobber-diff tr.by-hand td small { color: var(--muted); margin-left: 6px; }
+.jobber-change label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+.jobber-writes { font-size: 13px; color: var(--muted); }

@@ -41,7 +41,7 @@ Auto-deploy takes the newest `main` only when its own "tests" run passed, or the
 Keep the workflow and job name `tests` (`releases.CHECK_NAME`).
 
 ## Jobber (`jobber.py`, Settings → Jobber)
-Read only: never call a Jobber mutation. GraphQL queries are built from `jobber.WANT` and trimmed to the fields Jobber's
+Read only, with ONE exception: `jobber.client_edit` (1.72.0), called only by Send to Jobber (`jobber_send_client`) when a person ticked the box for that one client; never call any other Jobber mutation, and never from a timer. GraphQL queries are built from `jobber.WANT` and trimmed to the fields Jobber's
 schema reports (introspection), so add a wanted field there, not in a hand-written query. Every record keeps Jobber's id
 (`jobber_id`, `jobber_quote_id`, `jobber_request_id`), which is how pulling again never duplicates; a record edited here after
 the last pull (`updated_at > jobber_synced_at`) only gets blanks filled. Tests replace `jobber.TRANSPORT` and `jobber.SLEEP`.
@@ -284,3 +284,12 @@ never deleted). A year is billed as a `PlanCharge` (due · paid · void, numbere
 starting), emails only on Send (`plan_charge_send`, `plan_charge_text`, `send_client_email`) and marks paid by hand (`plan_charge_paid`).
 Payments → Yearly plans (`plans_board()`) lists the years ready to bill and the unpaid charges. Nothing bills or sends by itself.
 `tests/test_yearly_plans.py`.
+
+## Jobber on a timer, and Send to Jobber (1.72.0, the user, Dec 10, 2026: Jobber pulled more often; "dont ever ... write to jobber. always require approval for now")
+Settings → Jobber → **Update from Jobber by itself** (`jobber_auto_save`, Setting jobber `auto_hours`, `JOBBER_AUTO_CHOICES`, off by default):
+`jobber_poll` (before_request, at most every `JOBBER_LOOK_EVERY`) starts the same read-only Update from Jobber (`jobber_auto_start`,
+`jobber_auto_due`, Setting `auto_at`) in a thread when due. **Changes for Jobber** (`jobber_changes(data)`, from the last pull's file): clients
+edited here after their last pull whose name, company or billing address differ from Jobber's (email/phone are shown to change in Jobber by
+hand). Send to Jobber needs the tick and sends only what Jobber's `ClientEditInput` takes (`Session.input_fields_of`); every try is a
+`JobberWrite` (sent · failed, Jobber's words, who). "Keep it here only" marks the edit handled (Setting `handled`, client id → updated_at)
+and never calls Jobber. The Jobber app needs write access to Clients for Send to Jobber. `tests/test_jobber_send.py`.
