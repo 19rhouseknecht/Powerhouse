@@ -2329,3 +2329,9 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .client-presentation .proposal-exclusions p { margin: 0 0 8px; font-size: 13px; color: #444444; }
 .client-presentation .proposal-exclusions ul { margin: 0; padding-left: 20px; }
 .client-presentation .proposal-exclusions li { margin: 4px 0; font-size: 13px; line-height: 1.5; color: #1a1a1a; }
+/* 1.67.0: the proposal's Scope of work */
+.client-presentation .proposal-scope { margin: 0 0 22px; padding: 18px 20px; border: 1px solid #d6d3d1; border-radius: 12px; background: #ffffff; color: #111111; break-inside: avoid; }
+.client-presentation .proposal-scope h2 { margin: 0 0 8px; font-size: 18px; color: #111111; }
+.client-presentation .proposal-scope p { margin: 0 0 8px; font-size: 13px; line-height: 1.55; color: #1a1a1a; }
+.client-presentation .proposal-scope ul { margin: 0 0 8px; padding-left: 20px; }
+.client-presentation .proposal-scope li { margin: 4px 0; font-size: 13px; line-height: 1.5; color: #1a1a1a; }

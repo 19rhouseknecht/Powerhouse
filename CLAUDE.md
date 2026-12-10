@@ -233,3 +233,8 @@ the boxes, nothing saved; **Save proposal** (`save_quote_proposal`, no AI) keeps
 `Quote.exclusions_json` (`save_exclusions`, one per line, `EXCLUSIONS_MAX`) and sets `Quote.proposal_saved_at`, after which a Caden rebuild never
 rewrites the introduction. The presentation draws the proposal paragraph by paragraph and an Exclusions box; the client's page lists them
 ("Not included"); the manual editor edits both (`quote_exclusions`, any quote). `tests/test_commercial_proposal.py`.
+**1.67.0 (the user, Dec 10, 2026: "Obviously add a scope of work section for a description of that as well")**: the proposal also has a
+**Scope of work** (`Quote.scope_of_work`, text: a description, a line starting "- " is a point, drawn through the `scope_blocks` filter), written
+by the same call (`PROPOSAL_SCHEMA` `scope`; without the AI the option's description and bullets, else its lines), saved by Save proposal
+(`scope_of_work`) and the manual editor (`quote_scope_of_work`), and shown on the presentation between the proposal and the options, and on the
+client's page.

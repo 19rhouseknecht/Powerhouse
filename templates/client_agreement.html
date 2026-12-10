@@ -55,6 +55,7 @@
     <div class="row total"><span>Total investment</span><span>${{ '{:,.2f}'.format(ag.total) }}</span></div>
   </div>
   {% if ag.notes %}<p class="notes">{{ ag.notes }}</p>{% endif %}
+  {% if option and option.quote.scope_of_work %}<div class="exclusions"><h3>Scope of work</h3>{% for kind, body in option.quote.scope_of_work|scope_blocks %}{% if kind == 'ul' %}<ul>{% for point in body %}<li>{{ point }}</li>{% endfor %}</ul>{% else %}<p>{{ body }}</p>{% endif %}{% endfor %}</div>{% endif %}
   {% if option and option.quote.exclusions %}<div class="exclusions"><h3>Not included</h3><ul>{% for line in option.quote.exclusions %}<li>{{ line }}</li>{% endfor %}</ul></div>{% endif %}
 </section>
 
