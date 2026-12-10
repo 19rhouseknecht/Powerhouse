@@ -21,6 +21,8 @@
     <label>Start<input type="time" name="start" value="07:30" required></label><label>End<input type="time" name="end" value="16:00" required></label>
     <label>Days<input type="number" name="days" value="1" min="1" max="20" title="Working days in a row (weekends skipped)"></label></div>
   <fieldset class="assign-crew"><legend>Who's going</legend>{% for person in crew %}<label><input type="checkbox" name="user_ids" value="{{ person.id }}" data-assign-person>{{ person.username }}</label>{% endfor %}</fieldset>
+  <p class="assign-materials" data-assign-materials hidden></p>
+  <label class="assign-override" data-assign-override hidden><input type="checkbox" name="materials_override" value="1"> Schedule anyway (the materials aren't all here)</label>
   <p class="assign-said" data-assign-said aria-live="polite"></p>
   <button class="btn btn-primary btn-wide" data-assign-save disabled>Put it on the schedule</button>
 </form></dialog>

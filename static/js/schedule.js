@@ -10,6 +10,16 @@
   var save = dialog.querySelector("[data-assign-save]"), said = dialog.querySelector("[data-assign-said]");
   var people = Array.prototype.slice.call(dialog.querySelectorAll("[data-assign-person]"));
   var timer = null, asked = 0;
+  var matLine = dialog.querySelector("[data-assign-materials]"), override = dialog.querySelector("[data-assign-override]");
+  var what = form.querySelector("select[name=what]"), picked = null;
+
+  function materials() {                     // 1.69.0: work waits for the materials, unless "Schedule anyway" is ticked
+    var waiting = picked && picked.materials_ready === false && (!what || what.value === "Work");
+    matLine.hidden = override.hidden = !waiting;
+    matLine.textContent = waiting ? "Waiting on materials: " + picked.materials + "." : "";
+    if (!waiting) override.querySelector("input").checked = false;
+  }
+  if (what) what.addEventListener("change", materials);
 
   function ready() {
     var who = people.some(function (p) { return p.checked; });
@@ -24,10 +34,10 @@
       b.type = "button"; b.className = "assign-job"; b.setAttribute("role", "option"); b.dataset.id = j.id;
       var strong = document.createElement("strong"); strong.textContent = "#" + j.number + " · " + j.client;
       var span = document.createElement("span"); span.textContent = j.title;
-      var small = document.createElement("small"); small.textContent = [j.status, j.address].filter(Boolean).join(" · ");
+      var small = document.createElement("small"); small.textContent = [j.status, j.materials, j.address].filter(Boolean).join(" · ");
       b.append(strong, span, small);
       b.addEventListener("click", function () {
-        jobInput.value = j.id;
+        jobInput.value = j.id; picked = j; materials();
         list.querySelectorAll(".assign-job").forEach(function (x) { x.classList.toggle("is-picked", x === b); x.setAttribute("aria-selected", x === b ? "true" : "false"); });
         if (j.assigned && !people.some(function (p) { return p.checked; })) people.forEach(function (p) { p.checked = String(p.value) === String(j.assigned); });
         ready();
@@ -45,7 +55,7 @@
   }
   function open(day, label) {
     dateInput.value = day; title.textContent = label;
-    jobInput.value = ""; search.value = ""; people.forEach(function (p) { p.checked = false; });
+    jobInput.value = ""; search.value = ""; picked = null; materials(); people.forEach(function (p) { p.checked = false; });
     ready(); find();
     if (dialog.showModal) dialog.showModal(); else dialog.setAttribute("open", "");
     search.focus();

@@ -21,6 +21,7 @@
     var sub = document.createElement('small'); sub.textContent = (job.number ? '#' + job.number + ' · ' : '') + job.title;
     el.append(a, sub);
     if (job.when_text) { var w = document.createElement('em'); w.textContent = job.when_said + ' ' + job.when_text; el.append(w); }
+    if (job.materials) { var mat = document.createElement('span'); mat.className = 'pl-mat' + (job.materials_ready ? ' is-ready' : ''); mat.textContent = job.materials; el.append(mat); }
     if (job.who) { var who = document.createElement('span'); who.className = 'pl-who'; who.textContent = job.who; el.append(who); }
     var move = document.createElement('select'); move.className = 'pl-move'; move.setAttribute('aria-label', 'Move job #' + job.number + ' to');
     var first = document.createElement('option'); first.value = ''; first.textContent = 'Move to…'; move.append(first);

@@ -1,0 +1,24 @@
+{% set ms = materials_state %}
+<section class="panel section-panel deliveries" id="deliveries">
+  <div class="section-title"><div><span class="eyebrow">Ordered &amp; delivered</span><h2>{{ ms.words or 'Nothing ordered yet' }}</h2>
+    <p class="muted">Where each material was ordered, the order number, when it's expected, and tick it when it arrives. The work can't be scheduled until everything is here.</p></div>
+    {% if ms.total %}<span class="status-pill {{ 'status-active' if ms.ready else 'status-completed' }}">{{ 'Ready to schedule' if ms.ready else 'Waiting on materials' }}</span>{% endif %}</div>
+  <form method="POST" action="{{ url_for('save_material_deliveries', job_id=job.id) }}" class="deliv-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="deliv-all"><strong>Ordered everything at once?</strong>
+      <label>From<input name="all_supplier" placeholder="Cooper" maxlength="100"></label><label>Order #<input name="all_ref" maxlength="120"></label>
+      <label>Ordered on<input type="date" name="all_ordered"></label><label>Expected<input type="date" name="all_eta"></label>
+      <button class="btn btn-small btn-secondary" name="all" value="ordered">Mark the rest ordered</button>
+      <button class="btn btn-small btn-primary" name="all" value="arrived">Everything arrived</button></div>
+    <div class="item-table-wrap"><table class="item-table deliv-table"><thead><tr><th>Material</th><th>Ordered from</th><th>Order #</th><th>Ordered on</th><th>Expected</th><th>Tracking link or note</th><th>Here</th></tr></thead><tbody>
+      {% for item in order.items %}<tr class="{{ 'deliv-here' if item.arrived_at }}"><td><input type="hidden" name="deliv_id[]" value="{{ item.id }}">{{ item.name }}<small>{{ '%g'|format(item.quantity) }} {{ item.unit }}</small></td>
+        <td><input name="deliv_supplier[]" value="{{ item.supplier }}" maxlength="100" aria-label="Where {{ item.name }} was ordered"></td>
+        <td><input name="deliv_ref[]" value="{{ item.order_ref }}" maxlength="120" aria-label="Order number for {{ item.name }}"></td>
+        <td><input type="date" name="deliv_ordered[]" value="{{ item.ordered_at.isoformat() if item.ordered_at else '' }}" aria-label="When {{ item.name }} was ordered"></td>
+        <td><input type="date" name="deliv_eta[]" value="{{ item.eta.isoformat() if item.eta else '' }}" aria-label="When {{ item.name }} is expected"></td>
+        <td><input name="deliv_tracking[]" value="{{ item.tracking }}" maxlength="300" aria-label="Tracking for {{ item.name }}"></td>
+        <td><label class="deliv-tick"><input type="checkbox" name="arrived" value="{{ item.id }}" {{ 'checked' if item.arrived_at }}><span>{{ (item.arrived_at|local).strftime('%b %-d') if item.arrived_at else 'Here' }}</span></label></td></tr>{% endfor %}
+    </tbody></table></div>
+    <button class="btn btn-primary">Save</button>
+  </form>
+</section>

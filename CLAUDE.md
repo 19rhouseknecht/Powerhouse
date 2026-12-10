@@ -255,3 +255,12 @@ for it first (`static/js/pipeline.js`, skippable); a job past the pipeline (sche
 kept as typed (Pennsylvania's clock), like the job form. **The time clock**: Stop visit on a job still at New request / Assessment scheduled
 moves it to Assessment done and asks "When are you going back with the quote?" (`quote_return_day`, `return_day_job`). Confirming a quote
 lands on Quote ready when the return day is still ahead, else Presented. `tests/test_pipeline.py`.
+
+## Where the materials are (1.69.0, the user's notes, Dec 10, 2026: "Be able to see where everything was ordered from to see if things are delivered and their estimated delivery date. Cant schedule until all materials arrive")
+Each `JobMaterialOrderItem` keeps `supplier` (where), `order_ref`, `ordered_at`, `eta`, `tracking` and `arrived_at`, saved from the material
+order's **Ordered & delivered** panel (`_material_deliveries.html`, `save_material_deliveries`: per row, or "Mark the rest ordered" /
+"Everything arrived"). A job's state is `materials_counts(job_ids)` (one query) → `materials_words` (`job_materials(job)`): no order or no items
+= ready. Sidebar → **Materials** (`materials_waiting`, `/materials`): every open job with materials still out, late ones first. The schedule
+refuses **Work** on a job until everything is here unless "Schedule anyway" (`materials_override`) is ticked (`schedule_assign`; the box shows
+it from `schedule_jobs`' `materials_ready`); other visits (site review …) are never held. The Pipeline's approved cards and the job page say
+where the materials are. Nothing here talks to a supplier. `tests/test_materials_tracking.py`.
