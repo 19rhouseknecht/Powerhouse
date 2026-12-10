@@ -293,3 +293,13 @@ edited here after their last pull whose name, company or billing address differ 
 hand). Send to Jobber needs the tick and sends only what Jobber's `ClientEditInput` takes (`Session.input_fields_of`); every try is a
 `JobberWrite` (sent · failed, Jobber's words, who). "Keep it here only" marks the edit handled (Setting `handled`, client id → updated_at)
 and never calls Jobber. The Jobber app needs write access to Clients for Send to Jobber. `tests/test_jobber_send.py`.
+
+## QuickBooks, read only (1.73.0, the user's notes, Dec 10, 2026: QuickBooks connection and reconciliation; "always require approval for now")
+Settings → **QuickBooks** (`quickbooks_page`): connect an Intuit developer app (`quickbooks_keys` → Intuit's sign-in, `quickbooks_callback` keeps
+`qb_realm`, `qb_company`; keys and tokens in billing settings, the secret and tokens encrypted; `qb_mode` production · sandbox). **Read
+QuickBooks now** (`quickbooks_read`, a person's press, after a commit) reads customers, invoices and payments (`quickbooks.read`: SELECT queries
+only, `MAX_PAGES`) into `instance/quickbooks/read-*.json` (`QB_KEEP`). The page compares them with Power House's due and paid `JobInvoice`s and
+`PlanCharge`s (`qb_ours`, `qb_compare`, `quickbooks.match`: the same number first, else the same customer and total): paid here but open
+in QuickBooks, paid in QuickBooks but not here, missing on either side. **Nothing is written to QuickBooks and nothing is marked paid by the
+comparison**; `quickbooks.py` has no write (GETs to the API, POSTs only to Intuit's token address). Intuit is called only from `quickbooks.py`
+(tests replace `quickbooks.TRANSPORT`). `tests/test_quickbooks.py`.

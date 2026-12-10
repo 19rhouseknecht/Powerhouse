@@ -15,6 +15,7 @@ import zipfile
 import lighting
 import scheduling
 import billing
+import quickbooks as qbo
 from difflib import SequenceMatcher
 from functools import wraps
 from urllib.parse import quote as url_quote, quote_plus, urljoin, urlsplit
@@ -2300,7 +2301,7 @@ def enforce_role_permissions():
     if not current_user.is_authenticated or request.endpoint in {"static", "logout", "dashboard"}:
         return
     admin_endpoints = {"settings", "billing_google_keys", "billing_google_callback", "billing_google_disconnect", "billing_test_email",
-                       "billing_stripe_keys", "billing_stripe_remove", "billing_details", "save_commercial_rates", "update_routing_settings", "update_quote_model", "update_quote_tax", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import", "jobber_auto_save", "jobber_send_client", "jobber_keep_here",
+                       "billing_stripe_keys", "billing_stripe_remove", "billing_details", "save_commercial_rates", "update_routing_settings", "update_quote_model", "update_quote_tax", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import", "jobber_auto_save", "jobber_send_client", "jobber_keep_here", "quickbooks_page", "quickbooks_keys", "quickbooks_callback", "quickbooks_disconnect", "quickbooks_read",
                        "job_analytics", "cooper_account", "test_cooper_account", "check_cooper_prices", "cancel_cooper_price_sync", "cooper_sync_preview",
                        "apply_cooper_prices", "start_cooper_catalog", "unconfirmed_switch", "update_job_materials_from_cooper",
                        "labor_calculator", "upload_labor_reference", "apply_labor_proposals", "ask_mike", "update_labor_rate", "download_cooper_listener"}
@@ -5897,6 +5898,171 @@ def billing_settings_view():
             "check_instructions": billing_setting("check_instructions"), "check_default": check_instructions()}
 
 
+
+# ---------------- QuickBooks, read only (1.73.0) ----------------
+# Settings → QuickBooks: connect once (Intuit's OAuth, the accounting scope), then "Read QuickBooks now" (a person's press) reads the
+# customers, invoices and payments into instance/quickbooks and the page compares them with Power House's invoices and plan charges.
+# Nothing is written to QuickBooks: quickbooks.py has no write.
+
+QB_DIR = os.path.join(basedir, "instance", "quickbooks")
+QB_KEEP = 5
+
+
+def qb_ready():
+    return bool(billing_setting("qb_client_id") and billing_secret("qb_tokens") and billing_setting("qb_realm"))
+
+
+def qb_callback_url():
+    return url_for("quickbooks_callback", _external=True, _scheme="https")
+
+
+def qb_last_read():
+    try:
+        state = json.loads(billing_setting("qb_read") or "{}")
+    except ValueError:
+        return {}, None
+    path = state.get("file") or ""
+    if not path or not os.path.isfile(path):
+        return state, None
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return state, json.load(handle)
+    except (OSError, ValueError):
+        return state, None
+
+
+def qb_ours():
+    """Power House's invoices and plan charges that are due or paid, as plain dicts for quickbooks.match."""
+    rows = []
+    for inv in (JobInvoice.query.options(db.joinedload(JobInvoice.job).joinedload(Job.client).lazyload(Client.jobs))
+                .filter(JobInvoice.status.in_(("due", "paid"))).all()):
+        person = inv.job.client
+        rows.append({"key": "inv-%d" % inv.id, "number": inv.number or "", "name": person.full_name if person else "",
+                     "email": ((person.email if person else "") or "").strip().lower(), "amount": round(inv.amount or 0, 2),
+                     "paid": inv.status == "paid", "job": inv.job, "label": inv.label or "Invoice"})
+    for charge in (PlanCharge.query.options(db.joinedload(PlanCharge.job).joinedload(Job.client).lazyload(Client.jobs))
+                   .filter(PlanCharge.status.in_(("due", "paid"))).all()):
+        person = charge.job.client
+        rows.append({"key": "plan-%d" % charge.id, "number": charge.number or "", "name": person.full_name if person else "",
+                     "email": ((person.email if person else "") or "").strip().lower(), "amount": round(charge.amount or 0, 2),
+                     "paid": charge.status == "paid", "job": charge.job, "label": "Maintenance plan"})
+    return rows
+
+
+def qb_compare(data):
+    """Where Power House and QuickBooks disagree, from the last read."""
+    if not data:
+        return None
+    pairs, ours_alone, theirs_alone = qbo.match(qb_ours(), qbo.invoices(data))
+    return {"paid_here": [(o, t) for o, t in pairs if o["paid"] and t["balance"] > 0.005],
+            "paid_there": [(o, t) for o, t in pairs if not o["paid"] and t["balance"] <= 0.005],
+            "agree": sum(1 for o, t in pairs if o["paid"] == (t["balance"] <= 0.005)),
+            "missing": ours_alone, "theirs_open": [t for t in theirs_alone if t["balance"] > 0.005],
+            "payments": len(data.get("Payment") or []), "customers": len(data.get("Customer") or [])}
+
+
+@app.route("/settings/quickbooks")
+@login_required
+def quickbooks_page():
+    state, data = qb_last_read()
+    return render_template("quickbooks.html", ready=qb_ready(), client_id=billing_setting("qb_client_id"),
+                           has_secret=bool(billing_secret("qb_client_secret")), mode=billing_setting("qb_mode") or "production",
+                           company=billing_setting("qb_company"), callback=qb_callback_url(), state=state, compare=qb_compare(data))
+
+
+@app.route("/settings/quickbooks/keys", methods=["POST"])
+@login_required
+def quickbooks_keys():
+    check_csrf()
+    client_id = "".join(request.form.get("client_id", "").split())
+    secret = "".join(request.form.get("client_secret", "").split())
+    mode = "sandbox" if request.form.get("mode") == "sandbox" else "production"
+    if not client_id or not (secret or billing_secret("qb_client_secret")):
+        flash("Paste the Client ID and Client Secret from your Intuit developer app (Keys & credentials).", "error")
+        return redirect(url_for("quickbooks_page"))
+    if client_id != billing_setting("qb_client_id") or mode != (billing_setting("qb_mode") or "production"):
+        put_billing_secret("qb_tokens", "", commit=False); put_billing_setting("qb_realm", "", commit=False)
+        put_billing_setting("qb_company", "", commit=False)
+    put_billing_setting("qb_client_id", client_id, commit=False); put_billing_setting("qb_mode", mode, commit=False)
+    if secret:
+        put_billing_secret("qb_client_secret", secret, commit=False)
+    db.session.commit()
+    session["qb_state"] = secrets.token_urlsafe(24)
+    return redirect(qbo.authorize_url(client_id, qb_callback_url(), session["qb_state"]))
+
+
+@app.route("/settings/quickbooks/callback")
+@login_required
+def quickbooks_callback():
+    expected = session.pop("qb_state", "")
+    if request.args.get("error"):
+        flash("QuickBooks did not connect: " + request.args.get("error", ""), "error")
+    elif not expected or not secrets.compare_digest(expected, request.args.get("state", "")):
+        flash("That sign-in link was stale. Press Connect QuickBooks again.", "error")
+    elif not request.args.get("realmId"):
+        flash("QuickBooks did not say which company was picked. Connect again and pick the company.", "error")
+    else:
+        client_id, secret, realm = billing_setting("qb_client_id"), billing_secret("qb_client_secret"), request.args["realmId"][:40]
+        mode = billing_setting("qb_mode") or "production"
+        db.session.commit()
+        try:
+            tokens = qbo.exchange(client_id, secret, request.args.get("code", ""), qb_callback_url())
+            company = qbo.company_name(tokens["access_token"], realm, mode)
+            put_billing_secret("qb_tokens", json.dumps(tokens), commit=False)
+            put_billing_setting("qb_realm", realm, commit=False); put_billing_setting("qb_company", company, commit=False)
+            db.session.commit()
+            flash("QuickBooks is connected%s. It is only read: nothing is written to QuickBooks." % (" to " + company if company else ""), "success")
+        except qbo.QuickBooksError as exc:
+            flash(str(exc), "error")
+    return redirect(url_for("quickbooks_page"))
+
+
+@app.route("/settings/quickbooks/disconnect", methods=["POST"])
+@login_required
+def quickbooks_disconnect():
+    check_csrf()
+    put_billing_secret("qb_tokens", "", commit=False); put_billing_setting("qb_realm", "", commit=False)
+    put_billing_setting("qb_company", "", commit=False)
+    db.session.commit()
+    flash("QuickBooks is disconnected. The last read stays on this page.", "success")
+    return redirect(url_for("quickbooks_page"))
+
+
+@app.route("/settings/quickbooks/read", methods=["POST"])
+@login_required
+def quickbooks_read():
+    """Read QuickBooks now (a person's press): customers, invoices and payments. Only reads."""
+    check_csrf()
+    if not qb_ready():
+        flash("Connect QuickBooks first.", "error")
+        return redirect(url_for("quickbooks_page"))
+    client_id, secret, realm = billing_setting("qb_client_id"), billing_secret("qb_client_secret"), billing_setting("qb_realm")
+    mode, by = billing_setting("qb_mode") or "production", current_user.username
+    try:
+        tokens = json.loads(billing_secret("qb_tokens") or "{}")
+    except ValueError:
+        tokens = {}
+    db.session.commit()                                   # never hold the database while QuickBooks answers
+    try:
+        token, fresh = qbo.access(client_id, secret, tokens)
+        if fresh != tokens:
+            put_billing_secret("qb_tokens", json.dumps(fresh))
+        data = qbo.read(token, realm, mode)
+    except qbo.QuickBooksError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("quickbooks_page"))
+    os.makedirs(QB_DIR, exist_ok=True)
+    path = os.path.join(QB_DIR, "read-%s.json" % datetime.utcnow().strftime("%Y%m%d-%H%M%S-%f"))
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+    rel.prune(QB_DIR, "read-*.json", QB_KEEP)
+    counts = {kind: len(data.get(kind) or []) for kind in qbo.KINDS}
+    put_billing_setting("qb_read", {"at": datetime.utcnow().isoformat(timespec="seconds"), "by": by, "file": path, "counts": counts})
+    flash("Read QuickBooks: %d customers, %d invoices, %d payments. Nothing was changed in QuickBooks." % (
+        counts["Customer"], counts["Invoice"], counts["Payment"]), "success")
+    return redirect(url_for("quickbooks_page") + "#compare")
+
+
 # ---------------- Sales ----------------
 
 @app.route("/sales/onsite-checklist")
@@ -8178,7 +8344,7 @@ def render_settings_page(new_local_cooper_token=None):
         roles=list(two_roles()),
         local_cooper_token_active=token_setting is not None,
         new_local_cooper_token=new_local_cooper_token,
-        jobber_connected=jobber_connected(), jobber_state=jobber_pull_state(), jobber_last_import=jobber_json("last_import"),
+        jobber_connected=jobber_connected(), qb_connected=qb_ready(), jobber_state=jobber_pull_state(), jobber_last_import=jobber_json("last_import"),
         listener_latest=listener_latest_version(), listener_running=(db.session.get(CompanySetting, "cooper_listener_version").value if db.session.get(CompanySetting, "cooper_listener_version") else ""),
         dispatch_address=get_dispatch_address(),
         travel_road_factor=get_numeric_setting("travel_road_factor", 1.25),
