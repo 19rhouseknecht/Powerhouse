@@ -52,8 +52,8 @@ with app.app_context():
 # 1. the page: in the sidebar right under Power House Flow, open to every signed-in person
 owner = sign_in(m)
 page = owner.get("/caleb").get_data(as_text=True)
-check("Ask Caleb</a>" in page and page.index("Power House Flow</a>") < page.index("Ask Caleb</a>") < page.index('class="side-section">Quoting'),
-      "Ask Caleb sits in the sidebar right below Power House Flow")
+check("Ask Caleb</a>" in page and page.index("Pipeline</a>") < page.index("Ask Caleb</a>") < page.index('class="side-section">Quoting'),
+      "Ask Caleb sits in the sidebar right below the Pipeline")
 check("Not connected" in page and "disabled" in page.split('id="caleb-send"')[1][:40], "without an OpenAI key the page says Not connected and Ask is off")
 check("What does Premium mean on our quotes?" in page, "the empty page offers example questions")
 

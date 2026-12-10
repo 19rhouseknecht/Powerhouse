@@ -2208,7 +2208,7 @@ def enforce_role_permissions():
     if not current_user.is_authenticated or request.endpoint in {"static", "logout", "dashboard"}:
         return
     admin_endpoints = {"settings", "billing_google_keys", "billing_google_callback", "billing_google_disconnect", "billing_test_email",
-                       "billing_stripe_keys", "billing_stripe_remove", "billing_details", "save_commercial_rates", "update_routing_settings", "update_quote_model", "update_quote_tax", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "flow_page", "flow_save", "flow_network", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import",
+                       "billing_stripe_keys", "billing_stripe_remove", "billing_details", "save_commercial_rates", "update_routing_settings", "update_quote_model", "update_quote_tax", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import",
                        "job_analytics", "cooper_account", "test_cooper_account", "check_cooper_prices", "cancel_cooper_price_sync", "cooper_sync_preview",
                        "apply_cooper_prices", "start_cooper_catalog", "unconfirmed_switch", "update_job_materials_from_cooper",
                        "labor_calculator", "upload_labor_reference", "apply_labor_proposals", "ask_mike", "update_labor_rate", "download_cooper_listener"}
@@ -2219,7 +2219,7 @@ def enforce_role_permissions():
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
         "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
-        "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
+        "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
         "finance_dashboard":"view_finance", "expenses":"view_expenses", "create_expense":"view_expenses", "expense_receipt":"view_expenses",
         "onsite_checklist":"view_sales", "onsite_checklist_job":"view_sales", "save_onsite_checklist":"view_sales", "refresh_inspection_tip":"view_sales", "inspection_photo":"view_sales", "delete_inspection_photo":"view_sales", "sales_reviews":"view_sales",
@@ -4675,8 +4675,9 @@ def confirm_quote(quote_id):
     if not quote.observations:
         db.session.commit()                                 # nothing held while the observations are written
         quote.observations_json = json.dumps(write_observations(quote))
-    if quote.job.status not in {"scheduled", "active", "completed"}:
-        quote.job.status = "awaiting_decision"
+    if quote.job.status not in {"approved", "scheduled", "active", "completed"}:
+        back = quote.job.quote_presentation_at          # the day to go back with it (Pipeline, 1.68.0): set and still ahead -> Quote ready
+        quote.job.status = "quote_scheduled" if back and back > to_local(datetime.utcnow()).replace(tzinfo=None) else "awaiting_decision"
     db.session.commit()
     flash(f"Quote version {quote.revision} confirmed and saved to the job.", "success")
     return redirect(url_for("quote_presentation", quote_id=quote.id))
@@ -7053,7 +7054,8 @@ def time_tracking():
     if active_clock:
         active_visit = JobVisit.query.filter_by(clock_session_id=active_clock.id, ended_at=None).first()
     recent = ClockSession.query.filter_by(user_id=current_user.id).order_by(ClockSession.clock_in.desc()).limit(14).all()
-    return render_template("time_tracking.html", active_clock=active_clock, active_visit=active_visit, today_jobs=scheduled_today(current_user),
+    return_job = return_day_job(request.args.get("return_day", type=int))
+    return render_template("time_tracking.html", active_clock=active_clock, active_visit=active_visit, today_jobs=scheduled_today(current_user), return_job=return_job,
                            today=pa_today(), sessions=recent, now=datetime.utcnow())
 
 
@@ -7119,8 +7121,46 @@ def stop_job_visit():
         flash("No job visit is running.", "error")
     else:
         visit.ended_at = datetime.utcnow()
+        job = visit.job
+        assessed = job is not None and job.status in ASSESSMENT_STATUSES and job.archived_at is None
+        if assessed:
+            job.status = "working_quote"          # the assessment is done: it needs a quote (Pipeline, 1.68.0)
         db.session.commit()
+        if assessed:
+            flash("Assessment done. Set the day you're going back with the quote.", "success")
+            return redirect(url_for("time_tracking", return_day=job.id) + "#return-day")
         flash("Job visit stopped. General paid time continues until you clock out.", "success")
+    return redirect(url_for("time_tracking"))
+
+
+ASSESSMENT_STATUSES = ("new_request", "review_scheduled")
+
+
+def return_day_job(job_id):
+    """The job whose quote return day this person may set: one they had a visit on, still before a quote is presented."""
+    job = db.session.get(Job, job_id) if job_id else None
+    if job is None or job.archived_at is not None or job.status not in ("working_quote", "quote_scheduled"):
+        return None
+    mine = (JobVisit.query.join(ClockSession, JobVisit.clock_session_id == ClockSession.id)
+            .filter(JobVisit.job_id == job.id, ClockSession.user_id == current_user.id).first())
+    return job if mine or current_user.can("view_jobs") else None
+
+
+@app.route("/time-tracking/return-day/<int:job_id>", methods=["POST"])
+@login_required
+def quote_return_day(job_id):
+    """After the assessment, the electrician books the visit to go back with the quote (Job.quote_presentation_at)."""
+    check_csrf()
+    job = return_day_job(job_id)
+    if job is None:
+        abort(404)
+    when, error = parse_optional_datetime(request.form.get("when", ""), "The return day")
+    if error or when is None:
+        flash(error or "Pick the day and time you're going back.", "error")
+        return redirect(url_for("time_tracking", return_day=job.id) + "#return-day")
+    job.quote_presentation_at = when
+    db.session.commit()
+    flash(f"Going back to {job.client.full_name if job.client else 'the client'} with the quote on {when.strftime('%A, %B %-d at %-I:%M %p')}.", "success")
     return redirect(url_for("time_tracking"))
 
 
@@ -11961,131 +12001,106 @@ def populate_service_from_form(service):
     return None
 
 
-# ---------------- Power House Flow ----------------
-# A flow chart of how the business runs, first contact to the last step, with branches.
-# It reads and writes nothing but its own table. Drawn and edited by static/js/flow.js.
+# ---------------- The Pipeline (1.68.0) ----------------
+# The user's pipeline (Dec 10, 2026): new request -> assessment scheduled -> assessment done, needs a quote -> quote ready
+# with the day to go back -> presented, waiting on the client -> quote approved. One column per stage, every open job a card;
+# dragging a card to another column changes the job itself (`pipeline_move`). The old flow chart (FlowChart) is gone from the
+# site; its table and saved data stay. /flow sends old bookmarks here.
 
-FLOW_KINDS = {"start", "step", "decision", "end"}
-FLOW_AUTO = {"", "manual", "partial", "software"}
-FLOW_MAX_NODES = 400
-FLOW_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
-
-
-def flow_clean(data):
-    """Keep only what the editor makes: steps and the arrows between them. Anything else is dropped."""
-    nodes, seen = [], set()
-    for raw in (data.get("nodes") if isinstance(data, dict) else None) or []:
-        if not isinstance(raw, dict) or len(nodes) >= FLOW_MAX_NODES:
-            continue
-        node_id = str(raw.get("id") or "")
-        if not FLOW_ID.match(node_id) or node_id in seen:
-            continue
-        seen.add(node_id)
-        nodes.append({"id": node_id,
-                      "title": str(raw.get("title") or "").strip()[:200] or "Untitled step",
-                      "kind": raw.get("kind") if raw.get("kind") in FLOW_KINDS else "step",
-                      "who": str(raw.get("who") or "").strip()[:80],
-                      "auto": raw.get("auto") if raw.get("auto") in FLOW_AUTO else "",
-                      "notes": str(raw.get("notes") or "")[:4000]})
-    edges, pairs = [], set()
-    for raw in (data.get("edges") if isinstance(data, dict) else None) or []:
-        if not isinstance(raw, dict):
-            continue
-        a, b = str(raw.get("from") or ""), str(raw.get("to") or "")
-        if a not in seen or b not in seen or a == b or (a, b) in pairs:
-            continue
-        pairs.add((a, b))
-        edges.append({"from": a, "to": b, "label": str(raw.get("label") or "").strip()[:80]})
-    return {"nodes": nodes, "edges": edges}
+PIPELINE_STAGES = [
+    ("new_request", "New request", "Just came in", None),
+    ("review_scheduled", "Assessment scheduled", "The site visit is booked", "review_at"),
+    ("working_quote", "Assessment done — needs a quote", "The electrician sets the day to go back", "quote_presentation_at"),
+    ("quote_scheduled", "Quote ready — return day set", "Quote built, the visit to present it is booked", "quote_presentation_at"),
+    ("awaiting_decision", "Presented — waiting on client", "Quote shown, waiting for a yes", None),
+    ("approved", "Quote approved", "They said yes: payment terms and materials next", None),
+]
+PIPELINE_STATUSES = [key for key, *_ in PIPELINE_STAGES]
+PIPELINE_DATE_FIELD = {key: field for key, _l, _h, field in PIPELINE_STAGES}
+PIPELINE_APPROVED_DAYS = 30            # approved jobs leave the board 30 days after they last changed
+PIPELINE_MAX = 800
 
 
-def flow_chart():
-    chart = FlowChart.query.order_by(FlowChart.id).first()
-    if chart is None:
-        chart = FlowChart(name="Power House Flow")
-        db.session.add(chart)
-        db.session.commit()
-    return chart
+def pipeline_card(job):
+    when, said = None, ""
+    if job.status == "review_scheduled" and job.review_at:
+        when, said = job.review_at, "Assessment"
+    elif job.status in ("working_quote", "quote_scheduled") and job.quote_presentation_at:
+        when, said = job.quote_presentation_at, "Back with the quote"
+    elif job.status == "awaiting_decision" and job.quote_presentation_at:
+        when, said = job.quote_presentation_at, "Presented"
+    local_when = when                   # review_at / quote_presentation_at are kept as typed (Pennsylvania's clock), like the job form
+    return {"id": job.id, "number": job.job_number, "title": job.title, "status": job.status,
+            "client": job.client.full_name if job.client else "No client", "url": url_for("job_detail", job_id=job.id),
+            "when": local_when.isoformat(timespec="minutes") if local_when else "", "when_said": said,
+            "when_text": local_when.strftime("%b %-d, %-I:%M %p") if local_when else "",
+            "who": job.assigned_user.username if job.assigned_user else ""}
+
+
+def pipeline_data():
+    """Every open job from a new request to an approved quote: one read, the client by a join, nothing else loaded."""
+    since = datetime.utcnow() - timedelta(days=PIPELINE_APPROVED_DAYS)
+    jobs = (Job.query.join(Client, Job.client_id == Client.id, isouter=True)
+            .options(db.contains_eager(Job.client).lazyload(Client.jobs), db.defer(Job.jobber_raw), db.joinedload(Job.assigned_user),
+                     db.lazyload(Job.schedule_visits), db.lazyload(Job.visits), db.lazyload(Job.expenses))
+            .filter(Job.status.in_(PIPELINE_STATUSES), Job.archived_at.is_(None))
+            .filter(db.or_(Job.status != "approved", Job.updated_at >= since))
+            .order_by(Job.updated_at.desc()).limit(PIPELINE_MAX).all())
+    cards = [pipeline_card(job) for job in jobs]
+    return {"stages": [{"key": key, "label": label, "hint": hint, "date": bool(field),
+                        "count": sum(1 for c in cards if c["status"] == key)} for key, label, hint, field in PIPELINE_STAGES],
+            "jobs": cards, "at": datetime.utcnow().isoformat(timespec="seconds")}
 
 
 @app.route("/flow")
 @login_required
 def flow_page():
-    chart = flow_chart()
-    try:
-        data = flow_clean(json.loads(chart.data_json)) if chart.data_json else {"nodes": [], "edges": []}
-    except ValueError:
-        data = {"nodes": [], "edges": []}
-    return render_template("flow.html", chart=chart, data=data, network=network_data(), network_view=request.args.get("view") == "network")
+    return redirect(url_for("pipeline_page"))
 
 
-# ---------------- Power House Flow: the live jobs network ----------------
-# The same page, switched to a network: the eight stages of a job as boxes joined by lines, every open job a chip (its
-# client) in the box it is in now. Read only. The stages are the job statuses grouped as the office talks about them.
-NETWORK_STAGES = [
-    ("new", "New request", ("new_request", "review_scheduled"), "Just came in, or the site visit is booked"),
-    ("quote", "Needs a quote", ("working_quote",), "Site visit done: build the quote"),
-    ("meeting", "Quote meeting set", ("quote_scheduled",), "A time is booked to go over the quote"),
-    ("waiting", "Waiting on client", ("awaiting_decision",), "Quote shown, waiting for a yes"),
-    ("approved", "Approved", ("approved",), "They said yes: get it on the calendar"),
-    ("scheduled", "Scheduled", ("scheduled",), "On the calendar, work not started"),
-    ("working", "In progress", ("active",), "The crew is on it"),
-    ("done", "Done", ("completed",), "Finished (last 30 days)"),
-]
-NETWORK_STAGE_OF = {status: key for key, _label, statuses, _hint in NETWORK_STAGES for status in statuses}
-NETWORK_DONE_DAYS = 30
-
-
-def network_data():
-    """Every open job by stage (and jobs finished in the last 30 days), for the live network."""
-    since = datetime.utcnow() - timedelta(days=NETWORK_DONE_DAYS)
-    jobs = (Job.query.options(db.joinedload(Job.client))
-            .filter(Job.status.in_(list(NETWORK_STAGE_OF)))
-            .filter(db.or_(Job.status != "completed", Job.updated_at >= since))
-            .order_by(Job.updated_at.desc()).limit(600).all())
-    rows = []
-    for job in jobs:
-        when, said = None, ""
-        if job.status in ("scheduled", "active") and job.work_start_date:
-            when, said = job.work_start_date.isoformat(), "Work starts"
-        elif job.status == "quote_scheduled" and job.quote_presentation_at:
-            when, said = job.quote_presentation_at.date().isoformat(), "Quote meeting"
-        elif job.status == "review_scheduled" and job.review_at:
-            when, said = job.review_at.date().isoformat(), "Site visit"
-        rows.append({"id": job.id, "number": job.job_number, "client": job.client.full_name if job.client else "No client",
-                     "client_id": job.client_id, "title": job.title, "stage": NETWORK_STAGE_OF[job.status], "status": job.status_label,
-                     "url": url_for("job_detail", job_id=job.id), "when": when, "when_said": said,
-                     "updated": job.updated_at.isoformat(timespec="minutes") if job.updated_at else ""})
-    counts = {key: sum(1 for r in rows if r["stage"] == key) for key, *_ in NETWORK_STAGES}
-    return {"stages": [{"key": key, "label": label, "hint": hint, "count": counts[key]} for key, label, _s, hint in NETWORK_STAGES],
-            "jobs": rows, "declined": Job.query.filter_by(status="declined").count(), "at": datetime.utcnow().isoformat(timespec="seconds")}
-
-
-@app.route("/flow/network.json")
+@app.route("/pipeline")
 @login_required
-def flow_network():
-    return jsonify(network_data())
+def pipeline_page():
+    return render_template("pipeline.html", pipeline=pipeline_data(), stages=PIPELINE_STAGES)
 
 
-@app.route("/flow/save", methods=["POST"])
+@app.route("/pipeline/jobs.json")
 @login_required
-def flow_save():
+def pipeline_jobs():
+    return jsonify(pipeline_data())
+
+
+@app.route("/pipeline/move", methods=["POST"])
+@login_required
+def pipeline_move():
+    """A card dropped in another column: the job's status becomes that stage's (and its day, when one was picked)."""
     token = session.get("csrf_token")
-    sent = request.headers.get("X-CSRF-Token", "")
+    sent = request.headers.get("X-CSRF-Token", "") or request.form.get("csrf_token", "")
     if not token or not sent or not secrets.compare_digest(token, sent):
         return jsonify({"ok": False, "said": "Your session expired. Reload the page."}), 400
-    body = request.get_json(silent=True) or {}
-    chart = flow_chart()
-    if body.get("version") != chart.version:
-        who = chart.updated_by.username if chart.updated_by else "someone"
-        return jsonify({"ok": False, "conflict": True,
-                        "said": "%s changed the flow since you opened it. Reload to see their version." % who}), 409
-    chart.data_json = json.dumps(flow_clean(body.get("data") or {}), separators=(",", ":"))
-    chart.version += 1
-    chart.updated_at = datetime.utcnow()
-    chart.updated_by = current_user
+    body = request.get_json(silent=True) or request.form
+    job = db.session.get(Job, int(body.get("job_id") or 0)) if str(body.get("job_id") or "").isdigit() else None
+    status = str(body.get("status") or "")
+    if job is None:
+        return jsonify({"ok": False, "said": "That job is gone. Reload the page."}), 404
+    if status not in PIPELINE_STATUSES:
+        return jsonify({"ok": False, "said": "That is not a pipeline stage."}), 400
+    if job.archived_at is not None or job.status not in PIPELINE_STATUSES:
+        return jsonify({"ok": False, "said": "Job #%s is %s now, so it is no longer on the pipeline. Reload the page." % (job.job_number, job.status_label.lower())}), 409
+    when_text = str(body.get("when") or "").strip()
+    when = None
+    if when_text:
+        try:
+            when = datetime.fromisoformat(when_text)
+        except ValueError:
+            return jsonify({"ok": False, "said": "That date and time could not be read."}), 400
+    field = PIPELINE_DATE_FIELD.get(status)
+    if when and field:
+        setattr(job, field, when)
+    job.status = status
+    job.updated_at = datetime.utcnow()
     db.session.commit()
-    return jsonify({"ok": True, "version": chart.version})
+    return jsonify({"ok": True, "job": pipeline_card(job), "said": "Job #%s is now %s." % (job.job_number, dict((k, l) for k, l, *_ in PIPELINE_STAGES)[status])})
 
 
 # ---------------- Jobber (Settings -> Jobber) ----------------

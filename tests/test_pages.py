@@ -57,16 +57,16 @@ for rule in rules:
 check(crashed == 0, "%d addresses tried, none crashed (%d answered with a page)" % (len(rules), opened))
 check(opened >= 25, "at least 25 pages render for an admin (%d)" % opened)
 
-for url in ("/", "/jobs", "/clients", "/jobs/%d" % 1, "/flow", "/settings/releases", "/settings"):
+for url in ("/", "/jobs", "/clients", "/jobs/%d" % 1, "/pipeline", "/settings/releases", "/settings"):
     response = admin.get(url)
     check(response.status_code == 200, "admin sees %s" % url)
 
-for url in ("/settings", "/settings/releases", "/flow", "/settings/roles"):
+for url in ("/settings", "/settings/releases", "/settings/roles"):
     check(crew.get(url).status_code == 403, "non-admin is refused %s" % url)
 
 html = admin.get("/").get_data(as_text=True)
-check("Power House Flow" in html and "Releases" in html, "admin menu shows Power House Flow and Releases")
+check("Pipeline" in html and "Power House Flow" not in html and "Releases" in html, "admin menu shows the Pipeline (not the old flow chart) and Releases")
 html = crew.get("/").get_data(as_text=True)
-check("Power House Flow" not in html and "Releases" not in html, "non-admin menu hides them")
+check("Releases" not in html, "non-admin menu hides Releases")
 check("v=" in admin.get("/").get_data(as_text=True), "CSS and JS links carry the build (no stale styling after a deploy)")
 done()

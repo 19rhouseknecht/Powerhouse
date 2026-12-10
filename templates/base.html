@@ -48,7 +48,7 @@
   <button class="sidebar-scrim" data-menu-close aria-label="Close menu"></button>
   <aside class="sidebar" id="sidebar">
     <a href="{{ url_for('dashboard') }}" class="side-link {{ 'active' if request.endpoint == 'dashboard' else '' }}"><span>⌂</span> Dashboard</a>
-    {% if current_user.role and current_user.role.is_admin %}<a href="{{ url_for('flow_page') }}" class="side-link {{ 'active' if request.endpoint == 'flow_page' else '' }}"><span>⇶</span> Power House Flow</a>{% endif %}
+    {% if current_user.can('view_jobs') %}<a href="{{ url_for('pipeline_page') }}" class="side-link {{ 'active' if request.endpoint == 'pipeline_page' else '' }}"><span>⇶</span> Pipeline</a>{% endif %}
     <a href="{{ url_for('caleb_page') }}" class="side-link {{ 'active' if request.endpoint in ['caleb_page', 'caleb_ask', 'caleb_new'] else '' }}"><span>✦</span> Ask Caleb</a>
     {% if can('view_quoting') or can('view_pricing') or can('view_services') %}<div class="side-section">Quoting</div>{% endif %}
     {% if can('view_quoting') %}

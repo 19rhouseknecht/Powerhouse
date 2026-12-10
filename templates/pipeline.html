@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Pipeline — Power House{% endblock %}
+{% block content %}
+<div class="pipeline-page" id="pipeline" data-url="{{ url_for('pipeline_jobs') }}" data-move="{{ url_for('pipeline_move') }}" data-csrf="{{ csrf_token() }}">
+  <div class="page-heading heading-actions">
+    <div><span class="eyebrow">Jobs</span><h1>Pipeline</h1><p>Every job from a new request to an approved quote. Drag a job to another column (or use its Move to) and the job itself changes.</p></div>
+    <label class="pl-find"><span class="sr-only">Find a client or job</span><input type="search" placeholder="Find a client or job #" data-pl-find></label>
+  </div>
+  <p class="pl-said" data-pl-said aria-live="polite"></p>
+  <div class="pl-board" data-pl-board>
+    {% for key, label, hint, field in stages %}<section class="pl-col" data-pl-stage="{{ key }}" data-pl-date="{{ 1 if field else 0 }}" aria-label="{{ label }}">
+      <header><span class="pl-step">{{ loop.index }}</span><strong>{{ label }}</strong><b class="pl-count" data-pl-count>{{ pipeline.stages[loop.index0].count }}</b></header>
+      <small class="pl-hint">{{ hint }}</small>
+      <div class="pl-cards" data-pl-cards></div>
+    </section>{% endfor %}
+  </div>
+  <p class="muted pl-foot">Approved jobs stay here for 30 days after their last change. Scheduled, in-progress, finished, declined and archived jobs are on the Jobs page. Updates every minute.</p>
+  <dialog class="pl-when" data-pl-when>
+    <form method="dialog">
+      <h2 data-pl-when-title>When?</h2>
+      <p class="muted" data-pl-when-job></p>
+      <label>Day and time<input type="datetime-local" data-pl-when-input></label>
+      <div class="button-row"><button class="btn btn-primary" value="set">Move it</button><button class="btn btn-secondary" value="skip">Move without a day</button><button class="btn btn-secondary" value="cancel">Cancel</button></div>
+    </form>
+  </dialog>
+</div>
+<script id="pipeline-data" type="application/json">{{ pipeline|tojson }}</script>
+<script src="{{ url_for('static', filename='js/pipeline.js', v=asset_version) }}"></script>
+{% endblock %}

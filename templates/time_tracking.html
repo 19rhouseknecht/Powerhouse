@@ -1,5 +1,13 @@
 {% extends "base.html" %}{% block title %}Time Clock — Power House{% endblock %}{% block content %}
 <div class="page-heading heading-actions"><div><span class="eyebrow">Time Tracking</span><h1>Time clock</h1><p>Clock in when your day starts. Start a visit when you're at one of your jobs; everything else is general time. Clock out at the end of the day.</p></div><a class="btn btn-secondary" href="{{ url_for('timesheet') }}">View timesheet</a></div>
+{% if return_job %}<section class="panel return-day" id="return-day">
+  <span class="eyebrow">Assessment done</span><h2>When are you going back with the quote?</h2>
+  <p>{{ return_job.client.full_name if return_job.client else 'The client' }} · #{{ return_job.job_number }} {{ return_job.title }}{% if return_job.quote_presentation_at %} · now set for {{ return_job.quote_presentation_at.strftime('%A, %B %-d at %-I:%M %p') }}{% endif %}</p>
+  <form method="POST" action="{{ url_for('quote_return_day', job_id=return_job.id) }}" class="return-day-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Day and time<input type="datetime-local" name="when" required value="{{ return_job.quote_presentation_at.strftime('%Y-%m-%dT%H:%M') if return_job.quote_presentation_at else '' }}"></label>
+    <button class="btn btn-primary">Set the return day</button><a class="btn btn-secondary" href="{{ url_for('time_tracking') }}">Later</a>
+  </form>
+</section>{% endif %}
 <div class="clock-simple">
   <section class="panel clock-now {{ 'is-in' if active_clock else '' }}">
     {% if active_clock %}
