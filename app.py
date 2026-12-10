@@ -2219,7 +2219,7 @@ def enforce_role_permissions():
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
         "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
-        "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
+        "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
         "finance_dashboard":"view_finance", "expenses":"view_expenses", "create_expense":"view_expenses", "expense_receipt":"view_expenses",
         "onsite_checklist":"view_sales", "onsite_checklist_job":"view_sales", "save_onsite_checklist":"view_sales", "refresh_inspection_tip":"view_sales", "inspection_photo":"view_sales", "delete_inspection_photo":"view_sales", "sales_reviews":"view_sales",
@@ -5045,7 +5045,7 @@ def email_approval_request(ag):
 
 
 def make_invoices(ag):
-    """The terms' installments as invoices (once per agreement version): those due on approval become due and are emailed;
+    """The terms' installments as invoices (once per agreement version): those due on approval become due (the office sends them);
     the rest wait (milestone: the office sends it; completion: when the job is marked Completed). Returns the notes."""
     notes = []
     if ag.live_invoices:
@@ -5059,9 +5059,8 @@ def make_invoices(ag):
         db.session.add(invoice)
     db.session.flush()
     for invoice in ag.live_invoices:
-        if invoice.status == "due":
-            sent, why = email_invoice(invoice)
-            notes.append(f"Invoice {invoice.number} emailed to {invoice.sent_to}." if sent else f"Invoice {invoice.number} is due but not emailed: {why}")
+        if invoice.status == "due":           # never emailed by itself (the user, Dec 10, 2026): the office presses Send it
+            notes.append(f"Invoice {invoice.number} is due. Nothing was emailed: press Send it on the job when you're ready.")
     return notes
 
 
@@ -5070,9 +5069,8 @@ def invoices_on_completion(job):
     notes = []
     for invoice in job.invoices:
         if invoice.status == "pending" and invoice.when == "completion" and invoice.agreement.is_approved:
-            invoice.status = "due"
-            sent, why = email_invoice(invoice)
-            notes.append(f"Invoice {invoice.number} emailed to {invoice.sent_to}." if sent else f"Invoice {invoice.number} is due but not emailed: {why}")
+            invoice.status = "due"            # due, never emailed by itself: the office presses Send it
+            notes.append(f"Invoice {invoice.number} is due. Nothing was emailed: press Send it on the job when you're ready.")
     return notes
 
 
@@ -5139,10 +5137,25 @@ def save_job_terms(job_id):
             ag.approved_at = datetime.utcnow(); ag.approved_name = f"Verbal approval, taken by {current_user.username}"
         notes += make_invoices(ag)
     elif changed or not ag.link_sent_at:
-        sent, why = email_approval_request(ag)
-        notes.append(f"The approval link was emailed to {job.client.email}." if sent else f"The approval link was not emailed: {why}")
+        notes.append("Nothing was emailed: press Email the approval link when you're ready, or copy the link.")
     db.session.commit()
     flash(" ".join(["Saved the payment terms."] + notes), "success")
+    return redirect(url_for("job_detail", job_id=job.id) + "#terms")
+
+
+@app.route("/jobs/<int:job_id>/approval-link/send", methods=["POST"])
+@login_required
+def send_approval_link(job_id):
+    """The office emails the approval link (never by itself)."""
+    check_csrf()
+    job = db.get_or_404(Job, job_id)
+    ag = job.agreement
+    if ag is None or ag.is_approved:
+        flash("There is no approval waiting on this job.", "error")
+        return redirect(url_for("job_detail", job_id=job.id) + "#terms")
+    sent, why = email_approval_request(ag)
+    db.session.commit()
+    flash(f"The approval link was emailed to {job.client.email}." if sent else f"The approval link was not emailed: {why}", "success" if sent else "error")
     return redirect(url_for("job_detail", job_id=job.id) + "#terms")
 
 

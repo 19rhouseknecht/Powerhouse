@@ -84,7 +84,7 @@ with app.app_context():
     ag = db.session.get(m.Job, job_id).agreement
     check(ag is not None and ag.option_total == 2120.0 and ag.total == 2270.0 and len(ag.extras) == 2 and not ag.is_approved and not ag.invoices,
           "saved: the option's client price (tax folded in) plus the extra lines; nothing is invoiced before they approve")
-    check("Gmail is not connected" in ag.link_note and not sent, "without Gmail the link is not emailed, and the office is told why")
+    check(not ag.link_sent_at and not sent, "saving the terms emails nothing")
     token = ag.token
 
 # connect Gmail and Stripe in Settings
@@ -107,9 +107,11 @@ with app.app_context():
 crew = sign_in(m, "crew", admin=False)
 check(crew.post("/settings/billing/stripe", data=dict(CSRF, secret_key="sk_test_999")).status_code == 403, "only admins change Gmail or Stripe")
 
-# saving again now emails the approval link
+# saving never emails (the user, Dec 10, 2026: "dont ever do anything automatically like email customer"); the office presses the button
 owner.post("/jobs/%d/terms" % job_id, data=dict(CSRF, terms_key="33_33_33", approval="consent", milestone="the rough-in inspection",
            notes="We start the week of the 14th.", **{"extra_text[]": ["Move the thermostat wire", "Haul away the old panel"], "extra_amount[]": ["150", "0"]}))
+check(len(sent) == 0 and "Email the approval link to kim@example.test" in owner.get("/jobs/%d" % job_id).get_data(as_text=True), "saving the terms emails nothing; the job offers Email the approval link")
+owner.post("/jobs/%d/approval-link/send" % job_id, data=CSRF)
 check(len(sent) == 1 and "To: kim@example.test" in sent[0] and "/c/%s" % token in sent[0] and "approve" in sent[0].lower(), "the approval link is emailed to the client")
 
 # the client's link (signed out)
@@ -135,7 +137,9 @@ with app.app_context():
           "the invoices are made: the deposit is due, the rest wait")
     check(job.balance_due == 756.67 and job.balance_left == 2270.0 and job.client.balance_due == 756.67, "it is known what they owe now and in all")
     deposit_id, middle_id, last_id = [i.id for i in invs]
-check(len(sent) == 2 and "Invoice 950-1" in sent[1] and "$756.67" in sent[1], "the deposit invoice is emailed by itself")
+check(len(sent) == 1, "the deposit invoice is NOT emailed by itself")
+owner.post("/jobs/%d/invoices/%d/send" % (job_id, deposit_id), data=CSRF)
+check(len(sent) == 2 and "Invoice 950-1" in sent[1] and "$756.67" in sent[1], "the office's Send it emails it")
 view = visitor.get("/c/%s" % token).get_data(as_text=True)
 check("Approved by Kim Doe" in view and "Invoice 950-1: $756.67" in view and "Pay by credit card" in view and "Pay by check" in view,
       "after approving, the client sees the invoice and both ways to pay")
@@ -198,14 +202,14 @@ with app.app_context():
     ag2 = db.session.get(m.Job, other_id).agreement
     check(ag2.is_approved and [(i.amount, i.status) for i in ag2.live_invoices] == [(450.0, "due"), (450.0, "pending")], "verbal: approved now, the deposit is due")
     token2 = ag2.token
-check(len(sent) == before + 1 and "Invoice 951-1" in sent[-1], "and its invoice is emailed")
+check(len(sent) == before, "and its invoice is not emailed by itself")
 view = visitor.get("/c/%s" % token2).get_data(as_text=True)
 check("You approved this" in view and ">Approve<" not in view, "the link just shows what they chose: no approving again")
 with app.app_context(), app.test_request_context():
     job2 = db.session.get(m.Job, other_id); job2.status = "completed"
     notes = m.invoices_on_completion(job2); db.session.commit()
-    check(job2.invoices[1].status == "due" and "emailed" in notes[0], "when the job is completed, the on-completion invoice is due and emailed")
-check("Invoice 951-2" in sent[-1], "(the email went out)")
+    check(job2.invoices[1].status == "due" and "Nothing was emailed" in notes[0], "when the job is completed, the on-completion invoice is due, not emailed")
+check(len(sent) == before, "(no email went out)")
 
 # changing the terms before anything is paid voids the old invoices (never deletes them)
 owner.post("/jobs/%d/terms" % other_id, data=dict(CSRF, terms_key="full_completion", approval="verbal"))

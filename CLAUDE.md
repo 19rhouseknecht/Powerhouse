@@ -5,6 +5,12 @@ hosted on PythonAnywhere. SQLite at `instance/app.db`; tables are created and co
 near the end of `app.py`). Schema changes must be **additive only** (new tables / nullable or defaulted columns) so a
 rollback to an older build keeps working. **Never delete anything** — data, files, branches or features — unless the user asks.
 
+## Nothing goes out by itself (the user, Dec 10, 2026: "dont ever do anything automatically like email customer or write to jobber. always require approval for now")
+No email, text, letter, Jobber change, QuickBooks change or any other message to a client or outside system leaves unless a person presses
+the button for that one thing. Making an invoice due, a client approving, a job being completed, a past-due date passing: these only
+make something READY and tell the office (1.68.1: `make_invoices`, `invoices_on_completion`, `save_job_terms` email nothing; the office
+presses Send it / Email the approval link, `send_approval_link`). Reading from Jobber/QuickBooks is fine.
+
 ## How a change ships (do all of it yourself; never ask "should I merge?")
 There is no test site: `main` is live. A change reaches `main` only through a pull request whose **tests** check passed.
 The user said (Nov 11, 2026): "there is tests you can run that if they pass it merges" — so once the check is green, merge it.
