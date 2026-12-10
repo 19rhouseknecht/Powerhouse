@@ -17,7 +17,7 @@ import scheduling
 import billing
 from difflib import SequenceMatcher
 from functools import wraps
-from urllib.parse import quote_plus, urljoin, urlsplit
+from urllib.parse import quote as url_quote, quote_plus, urljoin, urlsplit
 import ipaddress
 from html import unescape
 from datetime import datetime, date, timedelta, timezone
@@ -1773,11 +1773,34 @@ class JobInvoice(db.Model):
     paid_method = db.Column(db.String(20), nullable=False, default="")       # card · check · cash · financing · other
     paid_note = db.Column(db.String(300), nullable=False, default="")
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    due_at = db.Column(db.DateTime, nullable=True)                           # 1.70.0: when it became due (UTC)
     job = db.relationship("Job", backref=db.backref("invoices", order_by="JobInvoice.position"))
+
+    @property
+    def due_since(self):
+        """When the client was first owed it: the day it became due, else when it was sent, else made."""
+        return self.due_at or self.sent_at or self.created_at
+
+    @property
+    def days_due(self):
+        return max((datetime.utcnow() - self.due_since).days, 0) if self.status == "due" and self.due_since else 0
 
     @property
     def is_financing(self):
         return self.agreement is not None and self.agreement.terms_key == "finance_6"
+
+
+class PaymentFollowUp(db.Model):
+    """1.70.0: one thing the office did to get paid or ask for a review: email · text · call · letter · onsite · review.
+    Written only when a person pressed the button; the site never sends anything by itself."""
+    id = db.Column(db.Integer, primary_key=True)
+    job_id = db.Column(db.Integer, db.ForeignKey("job.id"), nullable=False, index=True)
+    invoice_id = db.Column(db.Integer, db.ForeignKey("job_invoice.id"), nullable=True, index=True)
+    kind = db.Column(db.String(20), nullable=False)
+    note = db.Column(db.String(500), nullable=False, default="")
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    user = db.relationship("User")
 
 
 class JobMaterialOrder(db.Model):
@@ -2224,7 +2247,7 @@ def enforce_role_permissions():
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
         "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
-        "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
+        "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
         "finance_dashboard":"view_finance", "expenses":"view_expenses", "create_expense":"view_expenses", "expense_receipt":"view_expenses",
         "onsite_checklist":"view_sales", "onsite_checklist_job":"view_sales", "save_onsite_checklist":"view_sales", "refresh_inspection_tip":"view_sales", "inspection_photo":"view_sales", "delete_inspection_photo":"view_sales", "sales_reviews":"view_sales",
@@ -5060,7 +5083,8 @@ def make_invoices(ag):
     for index, row in enumerate(rows):
         invoice = JobInvoice(job=ag.job, agreement=ag, number=f"{ag.job.job_number or ag.job.id}-{used + index + 1}", label=row["label"],
                              when=row["when"], when_words=row["when_words"], amount=row["amount"], position=used + index,
-                             status="due" if row["when"] == "approval" else "pending")
+                             status="due" if row["when"] == "approval" else "pending",
+                             due_at=datetime.utcnow() if row["when"] == "approval" else None)
         db.session.add(invoice)
     db.session.flush()
     for invoice in ag.live_invoices:
@@ -5075,6 +5099,7 @@ def invoices_on_completion(job):
     for invoice in job.invoices:
         if invoice.status == "pending" and invoice.when == "completion" and invoice.agreement.is_approved:
             invoice.status = "due"            # due, never emailed by itself: the office presses Send it
+            invoice.due_at = invoice.due_at or datetime.utcnow()
             notes.append(f"Invoice {invoice.number} is due. Nothing was emailed: press Send it on the job when you're ready.")
     return notes
 
@@ -5174,11 +5199,244 @@ def send_job_invoice(job_id, invoice_id):
         flash("That invoice cannot be sent.", "error")
         return redirect(url_for("job_detail", job_id=job_id) + "#terms")
     invoice.status = "due"
+    invoice.due_at = invoice.due_at or datetime.utcnow()
     sent, why = email_invoice(invoice)
     db.session.commit()
     flash(f"Invoice {invoice.number} emailed to {invoice.sent_to}." if sent else f"Invoice {invoice.number} is due, but it was not emailed: {why}",
           "success" if sent else "error")
     return redirect(url_for("job_detail", job_id=job_id) + "#terms")
+
+
+# ---------------- Getting paid, and asking for a review (1.70.0) ----------------
+# The user's notes (Dec 10, 2026): "a way to easily see when jobs are awaiting second payment", "payment options are a checkbox for
+# the technician on site", "If someone doesnt pay - invoice is past due texts, call, mail a letter. Easily done", "Find a way to ask for
+# a google review". And: "dont ever do anything automatically like email customer ... always require approval". So this page only
+# shows what needs doing and drafts the words; every email goes when a person presses Send, a text is sent from the person's own phone,
+# a letter is printed and mailed by hand, and each is logged (PaymentFollowUp).
+
+PAST_DUE_DAYS = 14
+REVIEW_DAYS = 90                         # completed jobs this recent are offered for a review request
+FOLLOW_KINDS = {"email": "Emailed a reminder", "text": "Texted", "call": "Called", "letter": "Mailed a letter",
+                "onsite": "Collected on site", "review": "Asked for a review"}
+
+
+def past_due_days():
+    row = db.session.get(CompanySetting, "past_due_days")
+    try:
+        return min(max(int(row.value), 1), 120) if row and row.value else PAST_DUE_DAYS
+    except ValueError:
+        return PAST_DUE_DAYS
+
+
+DEFAULT_REVIEW_URL = "https://search.google.com/local/writereview?placeid=ChIJuTfwafODKGURv8sw6Pg4T1c&source=g.page.m.kd._&laa=lu-desktop-review-solicitation&pli=1"
+
+
+def review_url():
+    """Power House's Google review link (Payments → Settings; the Reviews page uses the same one)."""
+    row = db.session.get(CompanySetting, "google_review_url")
+    return row.value.strip() if row and row.value.strip() else DEFAULT_REVIEW_URL
+
+
+def reminder_text(invoice):
+    job, ag = invoice.job, invoice.agreement
+    who = job.client.first_name or job.client.full_name
+    late = invoice.days_due >= past_due_days()
+    return (f"Hi {who},\n\n{'This is a reminder that' if not late else 'Our records show that'} invoice {invoice.number} for \"{job.title}\" "
+            f"(${invoice.amount:,.2f}, {invoice.label}) {'is due' if not late else 'is now past due'}. You can see it and pay by check or "
+            f"credit card here:\n\n{agreement_link(ag)}\n\nIf you've already sent it, thank you, and please ignore this note. Questions? "
+            f"Just reply or call us.\n\nThank you,\n{BUSINESS_NAME}")
+
+
+def text_message(invoice):
+    job = invoice.job
+    return (f"Hi {job.client.first_name or job.client.full_name}, this is {BUSINESS_NAME}. A reminder that invoice {invoice.number} "
+            f"(${invoice.amount:,.2f}) for {job.title} is due. You can pay here: {agreement_link(invoice.agreement)} Thank you!")
+
+
+def review_text(job):
+    link = review_url()
+    return (f"Hi {job.client.first_name or job.client.full_name},\n\nThank you for choosing {BUSINESS_NAME} for \"{job.title}\". If you were "
+            f"happy with our work, would you take a minute to leave us a Google review? It helps a small local business more than you know."
+            f"\n\n{link}\n\nThank you,\n{BUSINESS_NAME}")
+
+
+def sms_link(phone, body):
+    digits = re.sub(r"[^\d+]", "", phone or "")
+    return f"sms:{digits}?&body={url_quote(body, safe='')}" if digits else ""
+
+
+def log_follow_up(job, kind, note="", invoice=None):
+    db.session.add(PaymentFollowUp(job_id=job.id, invoice_id=invoice.id if invoice else None, kind=kind, note=note[:500],
+                                   user_id=current_user.id if current_user.is_authenticated else None))
+
+
+def payments_board():
+    """What needs doing to get paid: past due, due, awaiting the next payment, and recent finished jobs to ask for a review."""
+    open_invoices = (JobInvoice.query.join(Job, JobInvoice.job_id == Job.id)
+                     .options(db.contains_eager(JobInvoice.job).joinedload(Job.client).lazyload(Client.jobs))
+                     .filter(JobInvoice.status.in_(["due", "pending"]), Job.archived_at.is_(None)).all())
+    paid_jobs = {job_id for (job_id,) in db.session.query(JobInvoice.job_id).filter(JobInvoice.status == "paid").distinct()}
+    limit = past_due_days()
+    past_due, due, second = [], [], {}
+    for inv in open_invoices:
+        if inv.agreement is None or not inv.agreement.is_approved:
+            continue
+        if inv.status == "due":
+            (past_due if inv.days_due >= limit else due).append(inv)
+        elif inv.job_id in paid_jobs:
+            second.setdefault(inv.job_id, inv)            # the first unpaid one after a payment: the "second payment"
+    for inv in open_invoices:                            # a due one after a payment is a second payment too
+        if inv.status == "due" and inv.job_id in paid_jobs:
+            second[inv.job_id] = inv
+    past_due.sort(key=lambda i: -i.days_due)
+    due.sort(key=lambda i: -i.days_due)
+    since = datetime.utcnow() - timedelta(days=REVIEW_DAYS)
+    asked = {job_id for (job_id,) in db.session.query(PaymentFollowUp.job_id).filter(PaymentFollowUp.kind == "review").distinct()}
+    finished = (Job.query.options(db.joinedload(Job.client).lazyload(Client.jobs), db.defer(Job.jobber_raw), db.lazyload(Job.schedule_visits),
+                                  db.lazyload(Job.visits), db.lazyload(Job.expenses))
+                .filter(Job.status == "completed", Job.archived_at.is_(None), Job.updated_at >= since).order_by(Job.updated_at.desc()).limit(60).all())
+    reviews = [j for j in finished if j.id not in asked]
+    ids = {i.id for i in past_due + due + list(second.values())}
+    history = {}
+    for row in PaymentFollowUp.query.filter(PaymentFollowUp.invoice_id.in_(ids or [0])).order_by(PaymentFollowUp.created_at.desc()):
+        history.setdefault(row.invoice_id, []).append(row)
+    return {"past_due": past_due, "due": due, "second": sorted(second.values(), key=lambda i: (i.status != "due", i.job_id)),
+            "reviews": reviews, "history": history, "limit": limit}
+
+
+@app.route("/payments")
+@login_required
+def payments():
+    board = payments_board()
+    return render_template("payments.html", board=board, kinds=FOLLOW_KINDS, reminder_text=reminder_text, text_message=text_message,
+                           review_text=review_text, sms_link=sms_link, review_link=review_url(), gmail_on=gmail_ready())
+
+
+@app.route("/payments/settings", methods=["POST"])
+@login_required
+def payments_settings():
+    check_csrf()
+    days = request.form.get("past_due_days", type=int)
+    if days is None or not 1 <= days <= 120:
+        flash("Past due after: a number of days from 1 to 120.", "error")
+        return redirect(url_for("payments"))
+    row = db.session.get(CompanySetting, "past_due_days") or CompanySetting(key="past_due_days")
+    row.value = str(days)
+    db.session.add(row)
+    url = request.form.get("review_url", "").strip()[:500]
+    if url and not url.startswith("https://"):
+        flash("The Google review link must start with https://", "error")
+        return redirect(url_for("payments"))
+    if "review_url" in request.form:
+        link = db.session.get(CompanySetting, "google_review_url") or CompanySetting(key="google_review_url")
+        link.value = url
+        db.session.add(link)
+    db.session.commit()
+    flash("Saved.", "success")
+    return redirect(url_for("payments"))
+
+
+def _open_invoice(invoice_id):
+    invoice = db.get_or_404(JobInvoice, invoice_id)
+    if invoice.status not in ("due", "pending") or invoice.agreement is None or not invoice.agreement.is_approved:
+        abort(404)
+    return invoice
+
+
+@app.route("/payments/<int:invoice_id>/remind", methods=["POST"])
+@login_required
+def payment_reminder(invoice_id):
+    """Email the reminder the person read (and maybe changed), now: the only way a reminder is emailed."""
+    check_csrf()
+    invoice = _open_invoice(invoice_id)
+    if invoice.status != "due":
+        flash("That invoice isn't due yet: send it from the job first.", "error")
+        return redirect(url_for("payments"))
+    body = request.form.get("body", "").strip()[:5000] or reminder_text(invoice)
+    sent, why = send_client_email(invoice.job.client.email, f"Reminder: invoice {invoice.number} — {invoice.job.title}", body)
+    if sent:
+        log_follow_up(invoice.job, "email", f"To {invoice.job.client.email}", invoice)
+    db.session.commit()
+    flash(f"Reminder emailed to {invoice.job.client.email}." if sent else f"Not emailed: {why}", "success" if sent else "error")
+    return redirect(url_for("payments") + f"#inv-{invoice.id}")
+
+
+@app.route("/payments/<int:invoice_id>/log", methods=["POST"])
+@login_required
+def payment_log(invoice_id):
+    """The person texted, called or mailed a letter: it goes in the invoice's history."""
+    check_csrf()
+    invoice = _open_invoice(invoice_id)
+    kind = request.form.get("kind", "")
+    if kind not in ("text", "call", "letter"):
+        abort(400)
+    log_follow_up(invoice.job, kind, request.form.get("note", "").strip(), invoice)
+    db.session.commit()
+    flash(f"{FOLLOW_KINDS[kind]}: noted on invoice {invoice.number}.", "success")
+    return redirect(url_for("payments") + f"#inv-{invoice.id}")
+
+
+@app.route("/payments/<int:invoice_id>/letter")
+@login_required
+def payment_letter(invoice_id):
+    """A past-due letter to print and mail by hand."""
+    invoice = _open_invoice(invoice_id)
+    return render_template("payment_letter.html", invoice=invoice, job=invoice.job, client=invoice.job.client, today=pa_today(),
+                           business=BUSINESS_NAME, address=get_dispatch_address(), link=agreement_link(invoice.agreement), checks=check_instructions())
+
+
+@app.route("/payments/review/<int:job_id>", methods=["POST"])
+@login_required
+def review_request(job_id):
+    """Ask for a Google review: emailed when the person presses Send, or noted as texted / asked in person."""
+    check_csrf()
+    job = db.get_or_404(Job, job_id)
+    how = request.form.get("how", "email")
+    if how == "email":
+        body = request.form.get("body", "").strip()[:5000] or review_text(job)
+        sent, why = send_client_email(job.client.email if job.client else "", f"Thank you from {BUSINESS_NAME}", body)
+        if not sent:
+            flash(f"Not emailed: {why}", "error")
+            return redirect(url_for("payments") + "#reviews")
+        log_follow_up(job, "review", f"Emailed {job.client.email}")
+    elif how in ("text", "person", "skip"):
+        log_follow_up(job, "review", {"text": "Texted", "person": "Asked in person", "skip": "Not asking"}[how])
+    else:
+        abort(400)
+    db.session.commit()
+    flash("Review request noted." if how != "email" else f"Review request emailed to {job.client.email}.", "success")
+    return redirect(url_for("payments") + "#reviews")
+
+
+@app.route("/time-tracking/collected", methods=["POST"])
+@login_required
+def collected_on_site():
+    """The technician ticks that they collected the client's payment on site (check, cash or card)."""
+    check_csrf()
+    invoice = db.get_or_404(JobInvoice, request.form.get("invoice_id", type=int) or 0)
+    method = request.form.get("method", "")
+    back = url_for("time_tracking")
+    if request.form.get("collected") != "1" or method not in ("check", "cash", "card"):
+        flash("Tick that you collected it and how they paid.", "error")
+        return redirect(back)
+    if invoice.status not in ("due", "pending") or invoice.agreement is None or not invoice.agreement.is_approved:
+        flash("That invoice isn't open.", "error")
+        return redirect(back)
+    mark_invoice_paid(invoice, method, f"Collected on site by {current_user.username}")
+    log_follow_up(invoice.job, "onsite", f"{method.title()}, by {current_user.username}", invoice)
+    db.session.commit()
+    flash(f"Payment noted: invoice {invoice.number}, ${invoice.amount:,.2f} by {method}. The office will see it.", "success")
+    return redirect(back)
+
+
+def next_invoice(job):
+    """The invoice a technician would collect on site: the due one first, else the next one waiting."""
+    open_ones = [i for i in job.invoices if i.status in ("due", "pending") and i.agreement is not None and i.agreement.is_approved]
+    open_ones.sort(key=lambda i: (i.status != "due", i.position))
+    return open_ones[0] if open_ones else None
+
+
+app.jinja_env.globals["next_invoice"] = next_invoice
 
 
 @app.route("/jobs/<int:job_id>/invoices/<int:invoice_id>/paid", methods=["POST"])
@@ -5523,9 +5781,7 @@ def refresh_inspection_tip(job_id):
 @app.route("/sales/reviews")
 @login_required
 def sales_reviews():
-    setting = db.session.get(CompanySetting, "google_review_url")
-    review_url = setting.value.strip() if setting and setting.value.strip() else "https://search.google.com/local/writereview?placeid=ChIJuTfwafODKGURv8sw6Pg4T1c&source=g.page.m.kd._&laa=lu-desktop-review-solicitation&pli=1"
-    return render_template("sales_reviews.html", review_url=review_url)
+    return render_template("sales_reviews.html", review_url=review_url())
 
 
 # ---------------- Clients, jobs, and schedule ----------------
@@ -14076,6 +14332,7 @@ with app.app_context():
     add_column_if_missing("job_material_order_item", "eta", "DATE")
     add_column_if_missing("job_material_order_item", "tracking", "VARCHAR(300) NOT NULL DEFAULT ''")
     add_column_if_missing("job_material_order_item", "arrived_at", "DATETIME")
+    add_column_if_missing("job_invoice", "due_at", "DATETIME")
     add_column_if_missing("role", "view_sales", "BOOLEAN NOT NULL DEFAULT 1")
     add_column_if_missing("quote_option_service", "price_item_id", "INTEGER")
     add_column_if_missing("quote_option_service", "material_unit_price", "FLOAT")

@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Letter — invoice {{ invoice.number }}</title>
+<style>body{font:15px/1.6 Georgia,serif;color:#111;max-width:680px;margin:48px auto;padding:0 24px}h1{font-size:20px;margin:0}.from{margin-bottom:36px}.to{margin:30px 0}.amount{font-size:18px;font-weight:bold}.no-print{margin-bottom:24px;font:14px system-ui}@media print{.no-print{display:none}body{margin:0 auto}}</style></head>
+<body><div class="no-print"><button onclick="window.print()">Print</button> · Print it, sign it and mail it. Then press "I mailed it" on the Payments page.</div>
+<div class="from"><h1>{{ business }}</h1><div>{{ address }}</div></div>
+<div>{{ today.strftime('%B %-d, %Y') }}</div>
+<div class="to">{{ client.full_name }}<br>{% if client.address_line1 %}{{ client.address_line1 }}<br>{{ client.city }}, {{ client.state }} {{ client.postal_code }}{% else %}{{ job.job_address }}{% endif %}</div>
+<p>Dear {{ client.full_name }},</p>
+<p>Our records show that invoice <b>{{ invoice.number }}</b> for "{{ job.title }}" ({{ invoice.label }}) has not been paid. It has been due since {{ invoice.due_since.strftime('%B %-d, %Y') }}.</p>
+<p class="amount">Amount due: ${{ '{:,.2f}'.format(invoice.amount) }}</p>
+<p>{{ checks }}</p>
+<p>You can also see the invoice and pay by credit card online:<br>{{ link }}</p>
+<p>If you have already sent your payment, thank you, and please disregard this letter. If something about the work or the invoice isn't right, please call us so we can make it right.</p>
+<p>Sincerely,<br><br><br>{{ business }}</p>
+</body></html>
