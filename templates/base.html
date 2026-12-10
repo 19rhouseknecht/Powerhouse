@@ -65,6 +65,7 @@
     {% endif %}{% if can('view_jobs') %}
     <a href="{{ url_for('jobs') }}" class="side-link {{ 'active' if request.endpoint in ['jobs', 'create_job', 'job_detail', 'edit_job', 'select_job_quote_option', 'job_material_order', 'update_job_material_order', 'add_job_material_order_item', 'add_job_material_order_to_cart'] else '' }}"><span>▣</span> Jobs</a>
     <a href="{{ url_for('materials_waiting') }}" class="side-link {{ 'active' if request.endpoint == 'materials_waiting' else '' }}"><span>⛟</span> Materials</a>
+    <a href="{{ url_for('payments') }}" class="side-link {{ 'active' if request.endpoint in ['payments', 'payment_letter'] else '' }}"><span>$</span> Payments</a>
     {% endif %}{% if can('view_schedule') %}
     <a href="{{ url_for('schedule') }}" class="side-link {{ 'active' if request.endpoint == 'schedule' else '' }}"><span>▦</span> Schedule</a>
     {% endif %}{% if can('view_sales') %}<div class="side-section">Sales</div>

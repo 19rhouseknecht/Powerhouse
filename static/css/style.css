@@ -2395,3 +2395,34 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .job-materials-state.is-ready { color: #4ade80; }
 .deliv-table td:nth-child(4), .deliv-table td:nth-child(5) { min-width: 240px; }
 .deliv-table input[type=date] { min-width: 130px; }
+/* Getting paid (1.70.0) */
+.pay-grid { display: flex; flex-direction: column; gap: 16px; }
+.pay-section.pay-late { border-color: #f87171; }
+.pay-row { padding: 12px 0; border-top: 1px solid var(--border); }
+.pay-row header { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.pay-row header a { color: var(--text); text-decoration: none; }
+.pay-row header small { display: block; color: var(--muted); margin-top: 3px; font-size: 12px; }
+.pay-amount { font-size: 17px; }
+.pay-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; margin-top: 10px; }
+.pay-acts form { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pay-do { position: relative; }
+.pay-do summary { list-style: none; cursor: pointer; }
+.pay-do summary::-webkit-details-marker { display: none; }
+.pay-do[open] { flex-basis: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 10px; }
+.pay-do[open] form, .pay-do[open] > a, .pay-do[open] > p { display: flex; margin-top: 8px; }
+.pay-do label { display: flex; flex-direction: column; gap: 6px; width: 100%; font-size: 12px; color: var(--muted); }
+.pay-do textarea { width: 100%; padding: 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; }
+.pay-do input[name=note] { flex: 1; min-width: 200px; min-height: 34px; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; }
+.pay-history { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
+.pay-left { font-size: 12px; color: var(--muted); align-self: center; }
+.pay-settings { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
+.pay-settings label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.pay-settings input { min-height: 34px; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; }
+.pay-settings input[type=url] { min-width: 320px; }
+.pay-settings input[type=number] { width: 80px; margin-right: 6px; }
+.onsite-pay { margin-bottom: 16px; border-color: #4ade80; }
+.onsite-pay h2 { margin: 4px 0; font-size: 18px; }
+.onsite-form { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 10px; }
+.onsite-tick, .onsite-how label { display: inline-flex; gap: 6px; align-items: center; font-size: 15px; }
+.onsite-how { display: inline-flex; gap: 14px; }
+.onsite-form input[type=checkbox], .onsite-form input[type=radio] { width: 22px; height: 22px; }

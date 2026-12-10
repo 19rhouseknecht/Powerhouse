@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Payments — Power House{% endblock %}
+{% macro history(inv) %}{% set rows = board.history.get(inv.id, []) %}{% if rows %}<ul class="pay-history">{% for r in rows[:6] %}<li>{{ (r.created_at|local).strftime('%b %-d') }} · {{ kinds.get(r.kind, r.kind) }}{% if r.note %}: {{ r.note }}{% endif %}{% if r.user %} ({{ r.user.username }}){% endif %}</li>{% endfor %}</ul>{% endif %}{% endmacro %}
+{% macro inv_head(inv) %}{% set job = inv.job %}<header><div><a href="{{ url_for('job_detail', job_id=job.id) }}#terms"><strong>{{ job.client.full_name }}</strong> · #{{ job.job_number }} {{ job.title }}</a>
+  <small>Invoice {{ inv.number }} · {{ inv.label }}{% if inv.status == 'due' %} · due {{ inv.days_due }} day{{ '' if inv.days_due == 1 else 's' }}{% if inv.sent_at %} · emailed {{ inv.sent_at.strftime('%b %-d') }}{% else %} · not emailed yet{% endif %}{% else %} · {{ inv.when_words }}{% endif %}{% if inv.check_promised_at %} · they said a check is coming{% endif %}</small></div>
+  <strong class="pay-amount">${{ '{:,.2f}'.format(inv.amount) }}</strong></header>{% endmacro %}
+{% macro actions(inv) %}{% set job = inv.job %}
+  <div class="pay-acts">
+    <details class="pay-do"><summary class="btn btn-small btn-primary">Email a reminder</summary>
+      <form method="POST" action="{{ url_for('payment_reminder', invoice_id=inv.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>To {{ job.client.email or '(no email address)' }}<textarea name="body" rows="9">{{ reminder_text(inv) }}</textarea></label>
+        <button class="btn btn-small btn-primary" {{ 'disabled' if not job.client.email or not gmail_on }}>Send this email</button>{% if not gmail_on %}<small class="muted">Gmail isn't connected (Settings → Invoices &amp; payments).</small>{% endif %}</form></details>
+    <details class="pay-do"><summary class="btn btn-small btn-secondary">Text</summary>
+      <p class="muted">Send it from your phone, then note it here.</p><textarea rows="4" readonly onclick="this.select()">{{ text_message(inv) }}</textarea>
+      {% set link = sms_link(job.client.phone, text_message(inv)) %}{% if link %}<a class="btn btn-small btn-secondary" href="{{ link }}">Open in Messages ({{ job.client.phone }})</a>{% else %}<small class="muted">No phone number on the client.</small>{% endif %}
+      <form method="POST" action="{{ url_for('payment_log', invoice_id=inv.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="kind" value="text"><button class="btn btn-small btn-ghost">I texted them</button></form></details>
+    <details class="pay-do"><summary class="btn btn-small btn-secondary">Call</summary>
+      {% if job.client.phone %}<a class="btn btn-small btn-secondary" href="tel:{{ job.client.phone }}">Call {{ job.client.phone }}</a>{% endif %}
+      <form method="POST" action="{{ url_for('payment_log', invoice_id=inv.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="kind" value="call"><input name="note" maxlength="500" placeholder="What they said (optional)"><button class="btn btn-small btn-ghost">Note the call</button></form></details>
+    <details class="pay-do"><summary class="btn btn-small btn-secondary">Letter</summary>
+      <a class="btn btn-small btn-secondary" href="{{ url_for('payment_letter', invoice_id=inv.id) }}" target="_blank">Print the letter ↗</a>
+      <form method="POST" action="{{ url_for('payment_log', invoice_id=inv.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="kind" value="letter"><button class="btn btn-small btn-ghost">I mailed it</button></form></details>
+  </div>{{ history(inv) }}{% endmacro %}
+{% block content %}
+<div class="page-heading heading-actions"><div><span class="eyebrow">Jobs</span><h1>Payments</h1><p>Who owes what, what's past due, who's waiting on their next payment, and who to ask for a review. Nothing here is sent by itself: you read it, then press Send, text it from your phone, or print the letter.</p></div></div>
+<div class="pay-grid">
+<section class="panel pay-section pay-late" id="past-due"><div class="section-title"><div><span class="eyebrow">Past due · {{ board.limit }}+ days</span><h2>{{ board.past_due|length }} past due</h2></div></div>
+  {% for inv in board.past_due %}<article class="pay-row" id="inv-{{ inv.id }}">{{ inv_head(inv) }}{{ actions(inv) }}</article>{% else %}<p class="muted">Nothing past due.</p>{% endfor %}</section>
+<section class="panel pay-section" id="second"><div class="section-title"><div><span class="eyebrow">After the first payment</span><h2>{{ board.second|length }} awaiting the next payment</h2><p class="muted">Jobs that paid once and still owe another installment.</p></div></div>
+  {% for inv in board.second %}{% set job = inv.job %}<article class="pay-row" id="second-{{ inv.id }}">{{ inv_head(inv) }}
+    <div class="pay-acts">{% if inv.status == 'pending' %}<form method="POST" action="{{ url_for('send_job_invoice', job_id=job.id, invoice_id=inv.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-small btn-primary">Make it due &amp; email it</button></form>{% endif %}<span class="pay-left">Still to pay on the job: ${{ '{:,.2f}'.format(job.balance_left) }}</span></div></article>{% else %}<p class="muted">Nobody is between payments.</p>{% endfor %}</section>
+<section class="panel pay-section" id="due"><div class="section-title"><div><span class="eyebrow">Due, not late yet</span><h2>{{ board.due|length }} due</h2></div></div>
+  {% for inv in board.due %}<article class="pay-row" id="inv-{{ inv.id }}">{{ inv_head(inv) }}
+    {% if not inv.sent_at %}<div class="pay-acts"><form method="POST" action="{{ url_for('send_job_invoice', job_id=inv.job.id, invoice_id=inv.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-small btn-primary">Send it</button></form></div>{% else %}{{ actions(inv) }}{% endif %}</article>{% else %}<p class="muted">Nothing due.</p>{% endfor %}</section>
+<section class="panel pay-section" id="reviews"><div class="section-title"><div><span class="eyebrow">Finished in the last 90 days</span><h2>Ask for a Google review</h2>{% if not review_link %}<p class="terms-warn">Add your Google review link below first.</p>{% endif %}</div></div>
+  {% for job in board.reviews %}<article class="pay-row"><header><div><a href="{{ url_for('job_detail', job_id=job.id) }}"><strong>{{ job.client.full_name }}</strong> · #{{ job.job_number }} {{ job.title }}</a><small>Finished {{ job.updated_at.strftime('%b %-d') }}{% if job.balance_left %} · still owes ${{ '{:,.2f}'.format(job.balance_left) }}{% endif %}</small></div></header>
+    <div class="pay-acts"><details class="pay-do"><summary class="btn btn-small btn-primary">Email it</summary>
+      <form method="POST" action="{{ url_for('review_request', job_id=job.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="how" value="email">
+        <label>To {{ job.client.email or '(no email address)' }}<textarea name="body" rows="8">{{ review_text(job) }}</textarea></label><button class="btn btn-small btn-primary" {{ 'disabled' if not job.client.email or not gmail_on }}>Send this email</button></form></details>
+      {% set link = sms_link(job.client.phone, review_text(job)|replace('\n\n', ' ')|replace('\n', ' ')) %}{% if link %}<a class="btn btn-small btn-secondary" href="{{ link }}">Text from my phone</a>{% endif %}
+      {% for how, words in [('text', 'I texted them'), ('person', 'Asked in person'), ('skip', 'Not asking')] %}<form method="POST" action="{{ url_for('review_request', job_id=job.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="how" value="{{ how }}"><button class="btn btn-small btn-ghost">{{ words }}</button></form>{% endfor %}</div></article>
+  {% else %}<p class="muted">Every recent finished job has been asked.</p>{% endfor %}</section>
+<section class="panel pay-section"><div class="section-title"><div><span class="eyebrow">Settings</span><h2>Past due and reviews</h2></div></div>
+  <form method="POST" action="{{ url_for('payments_settings') }}" class="pay-settings"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>An invoice is past due after<span><input type="number" name="past_due_days" min="1" max="120" value="{{ board.limit }}"> days</span></label>
+    <label>Google review link<input type="url" name="review_url" value="{{ review_link }}" placeholder="https://g.page/r/…/review"></label>
+    <button class="btn btn-small btn-secondary">Save</button></form></section>
+</div>
+{% endblock %}

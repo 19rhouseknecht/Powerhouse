@@ -550,3 +550,5 @@
 :where(html[data-theme="modern"]) .mw-items tr.mw-row-late td { color: #830101; }
 :where(html[data-theme="modern"]) .job-materials-state { color: #7238fa; }
 :where(html[data-theme="modern"]) .job-materials-state.is-ready { color: #1db956; }
+:where(html[data-theme="modern"]) .pay-section.pay-late { border-color: #810303; }
+:where(html[data-theme="modern"]) .onsite-pay { border-color: #1db956; }

@@ -264,3 +264,14 @@ order's **Ordered & delivered** panel (`_material_deliveries.html`, `save_materi
 refuses **Work** on a job until everything is here unless "Schedule anyway" (`materials_override`) is ticked (`schedule_assign`; the box shows
 it from `schedule_jobs`' `materials_ready`); other visits (site review …) are never held. The Pipeline's approved cards and the job page say
 where the materials are. Nothing here talks to a supplier. `tests/test_materials_tracking.py`.
+
+## Getting paid, and asking for a review (1.70.0, the user's notes, Dec 10, 2026: "a way to easily see when jobs are awaiting second payment", "payment options are a checkbox for the technician on site", "If someone doesnt pay - invoice is past due texts, call, mail a letter. Easily done", "Find a way to ask for a google review")
+Sidebar → **Payments** (`payments`, `payments_board()`): past due (due longer than `past_due_days()`, Setting `past_due_days`, default 14;
+`JobInvoice.due_at` is set whenever an invoice becomes due, `due_since` falls back to sent/made), awaiting the next payment (paid once, more
+owed), due, and completed jobs from the last `REVIEW_DAYS` not yet asked for a review. Every action is a person's: **Email a reminder** shows
+the words (`reminder_text`) and emails only on Send (`payment_reminder`); **Text** gives the words and an `sms:` link for the person's own
+phone, then "I texted them"; **Call** a `tel:` link and a note; **Letter** a printable letter (`payment_letter`) then "I mailed it"
+(`payment_log`). The review request (`review_request`, `review_text`, `review_url()` = Setting `google_review_url`, shared with the Reviews
+page) is emailed on Send or noted as texted / asked in person / not asking. Each is a `PaymentFollowUp` (email · text · call · letter · onsite
+· review) shown as the invoice's history. **On site**: the time clock's running visit shows the job's next invoice (`next_invoice`) with
+"I collected this payment" + Check / Cash / Card (`collected_on_site`): paid, noted "Collected on site by …". `tests/test_payments_followup.py`.

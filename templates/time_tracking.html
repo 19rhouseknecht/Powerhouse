@@ -23,6 +23,15 @@
     {% endif %}
   </section>
 
+  {% if active_visit %}{% set inv = next_invoice(active_visit.job) %}{% if inv %}<section class="panel onsite-pay" id="onsite-pay">
+    <span class="eyebrow">Collecting payment on site?</span>
+    <h2>{{ active_visit.job.client.full_name }} · invoice {{ inv.number }} · ${{ '{:,.2f}'.format(inv.amount) }}</h2>
+    <p class="muted">{{ inv.label }}{% if inv.status == 'pending' %} · {{ inv.when_words }}{% endif %}</p>
+    <form method="POST" action="{{ url_for('collected_on_site') }}" class="onsite-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="invoice_id" value="{{ inv.id }}">
+      <label class="onsite-tick"><input type="checkbox" name="collected" value="1" required> I collected this payment</label>
+      <span class="onsite-how">{% for key, words in [('check', 'Check'), ('cash', 'Cash'), ('card', 'Card')] %}<label><input type="radio" name="method" value="{{ key }}" required> {{ words }}</label>{% endfor %}</span>
+      <button class="btn btn-primary">Save</button></form>
+  </section>{% endif %}{% endif %}
   <section class="panel clock-jobs">
     <div class="section-title"><div><span class="eyebrow">Your schedule</span><h2>Your jobs today</h2></div></div>
     {% if active_visit and active_visit.job.id not in today_jobs|map(attribute='job')|map(attribute='id')|list %}
