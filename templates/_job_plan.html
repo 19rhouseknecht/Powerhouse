@@ -1,0 +1,28 @@
+{# 1.71.0: a yearly generator maintenance plan on the job. Nothing is billed or emailed by itself. #}
+{% set plan = (job.plans|selectattr('active')|list)[0] if job.plans|selectattr('active')|list else None %}
+<section class="panel section-panel plan-panel" id="plan"><span class="eyebrow">Generator</span><h2>Yearly maintenance plan</h2>
+  {% if plan %}
+  <div class="plan-now"><strong>{{ plan.name }}</strong><span>${{ '{:,.2f}'.format(plan.amount) }} a year · {{ plan.visits_per_year }} visit{{ '' if plan.visits_per_year == 1 else 's' }} a year · since {{ plan.started_on.strftime('%B %-d, %Y') }}</span>
+    <small>Next year to bill starts {{ plan.next_due.strftime('%B %-d, %Y') }}{% set days = plan.visit_days(plan.visits_per_year) %}{% if days %} · next visits: {% for d in days %}{{ d.strftime('%b %-d, %Y') }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</small>
+    {% if plan.notes %}<small>{{ plan.notes }}</small>{% endif %}</div>
+  {% for c in plan.charges %}<div class="plan-charge plan-{{ c.status }}" id="plan-charge-{{ c.id }}"><div><strong>{{ c.number }}</strong> · {{ c.period_start.strftime('%b %-d, %Y') }} – {{ c.period_end.strftime('%b %-d, %Y') }} · ${{ '{:,.2f}'.format(c.amount) }}
+      <span class="pay-badge">{{ 'Paid ' ~ c.paid_method if c.status == 'paid' else ('Emailed ' ~ (c.sent_at|local).strftime('%b %-d') if c.sent_at else 'Due, not sent') }}</span></div>
+    {% if c.status == 'due' %}<div class="pay-acts">
+      <details class="pay-do"><summary class="btn btn-small btn-primary">{{ 'Send it again' if c.sent_at else 'Send it' }}</summary><form method="POST" action="{{ url_for('plan_charge_send', charge_id=c.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="back" value="{{ url_for('job_detail', job_id=job.id) }}#plan"><textarea name="body" rows="7">{{ plan_charge_text(c) }}</textarea><button class="btn btn-small btn-primary">Email it to {{ job.client.email or 'the client' }}</button></form></details>
+      <form method="POST" action="{{ url_for('plan_charge_paid', charge_id=c.id) }}" class="pay-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="back" value="{{ url_for('job_detail', job_id=job.id) }}#plan"><select name="method"><option value="check">Check</option><option value="cash">Cash</option><option value="card">Card</option><option value="other">Other</option></select><button class="btn btn-small btn-secondary">Mark paid</button></form></div>{% endif %}
+  </div>{% endfor %}
+  <div class="pay-acts">{% if (plan.next_due - today).days <= 30 %}<form method="POST" action="{{ url_for('plan_charge_make', plan_id=plan.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="back" value="{{ url_for('job_detail', job_id=job.id) }}#plan"><button class="btn btn-small btn-secondary">Make the charge for the year starting {{ plan.next_due.strftime('%b %-d, %Y') }}</button></form>{% endif %}
+    <form method="POST" action="{{ url_for('stop_plan', plan_id=plan.id) }}" onsubmit="return confirm('Stop this plan? It stays on the job with its charges.')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-small btn-danger">Stop the plan</button></form></div>
+  {% endif %}
+  <details {{ 'open' if not plan }}><summary>{{ 'Change the plan' if plan else 'Start a yearly plan' }}</summary>
+  <form method="POST" action="{{ url_for('save_plan', job_id=job.id) }}" class="plan-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Plan<select name="level" data-plan-level>{% for row in plan_levels %}<option value="{{ row.level }}" data-amount="{{ row.amount }}" data-visits="{{ row.visits }}" {{ 'selected' if plan and plan.level == row.level }}>{{ row.level }} · ${{ '{:,.2f}'.format(row.amount) }} a year</option>{% endfor %}<option value="Custom" {{ 'selected' if plan and plan.level == 'Custom' }}>Custom</option></select></label>
+    <label>Name (Custom only)<input name="name" value="{{ plan.name if plan and plan.level == 'Custom' else '' }}"></label>
+    <label>Yearly amount<input name="amount" inputmode="decimal" value="{{ '%.2f'|format(plan.amount) if plan else '' }}" placeholder="the plan's price"></label>
+    <label>Visits a year<select name="visits"><option value="">The plan's usual</option>{% for n in (1, 2, 3, 4, 6, 12) %}<option value="{{ n }}" {{ 'selected' if (plan and plan.visits_per_year == n) }}>{{ n }}</option>{% endfor %}</select></label>
+    <label>Starts<input type="date" name="started_on" value="{{ (plan.started_on if plan else today).isoformat() }}"></label>
+    <label class="wide">Notes<input name="notes" value="{{ plan.notes if plan else '' }}"></label>
+    {% if not plan %}<label class="check"><input type="checkbox" name="bill_now" value="1"> Make the first year's charge now (it is not emailed)</label>{% endif %}
+    <button class="btn btn-primary">{{ 'Save the plan' if plan else 'Start the plan' }}</button>
+  </form></details>
+</section>

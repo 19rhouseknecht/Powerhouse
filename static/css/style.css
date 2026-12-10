@@ -2426,3 +2426,16 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .onsite-tick, .onsite-how label { display: inline-flex; gap: 6px; align-items: center; font-size: 15px; }
 .onsite-how { display: inline-flex; gap: 14px; }
 .onsite-form input[type=checkbox], .onsite-form input[type=radio] { width: 22px; height: 22px; }
+
+/* 1.71.0: yearly generator maintenance plans */
+.plan-now { display: flex; flex-direction: column; gap: 4px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; margin: 10px 0; }
+.plan-now span, .plan-now small { color: var(--muted); font-size: 13px; }
+.plan-charge { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.plan-charge.plan-paid { opacity: .75; }
+.plan-charge .pay-badge, .pay-badge { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; font-size: 11px; border: 1px solid var(--border); color: var(--muted); }
+.pay-inline select, .plan-form select, .plan-form input:not([type=checkbox]) { min-height: 34px; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; }
+.plan-panel details > summary { cursor: pointer; margin-top: 10px; color: var(--muted); }
+.plan-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 10px; align-items: end; }
+.plan-form label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+.plan-form label.wide { grid-column: 1 / -1; }
+.plan-form label.check { flex-direction: row; align-items: center; grid-column: 1 / -1; }

@@ -275,3 +275,12 @@ phone, then "I texted them"; **Call** a `tel:` link and a note; **Letter** a pri
 page) is emailed on Send or noted as texted / asked in person / not asking. Each is a `PaymentFollowUp` (email · text · call · letter · onsite
 · review) shown as the invoice's history. **On site**: the time clock's running visit shows the job's next invoice (`next_invoice`) with
 "I collected this payment" + Check / Cash / Card (`collected_on_site`): paid, noted "Collected on site by …". `tests/test_payments_followup.py`.
+
+## Yearly generator plans (1.71.0, the user's notes, Dec 10, 2026: "Within jobs that will be generator recurring yearly payment plans can be setup")
+A job's **Yearly maintenance plan** panel (`_job_plan.html`, `#plan`) starts one `MaintenancePlan` (Bronze · Silver · Gold · Platinum from
+`MAINTENANCE_PLANS` with `PLAN_VISITS`, or Custom; `save_plan`; one active plan per job, changed in place; Stop keeps it with its charges,
+never deleted). A year is billed as a `PlanCharge` (due · paid · void, numbered `<job>-P<n>`) that only the office makes (`plan_charge_make`,
+`make_plan_charge`: from `PLAN_BILL_AHEAD` days before `next_due`, which then moves a year on; or "Make the first year's charge now" when
+starting), emails only on Send (`plan_charge_send`, `plan_charge_text`, `send_client_email`) and marks paid by hand (`plan_charge_paid`).
+Payments → Yearly plans (`plans_board()`) lists the years ready to bill and the unpaid charges. Nothing bills or sends by itself.
+`tests/test_yearly_plans.py`.
