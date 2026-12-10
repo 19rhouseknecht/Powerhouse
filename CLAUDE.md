@@ -11,7 +11,7 @@ The user said (Nov 11, 2026): "there is tests you can run that if they pass it m
 1. **Branch** from the newest main: `git fetch origin main && git checkout -b <what-it-is> origin/main`.
 2. **Build it, with tests.** Add or extend a `tests/test_*.py` for what changed (see `tests/harness.py`: `make_site()`,
    `sign_in()`, `check()`, `done()`). A page that changes what it does in the browser gets browser checks
-   (`tests/test_browser_flow.py` is the pattern; it skips where no browser is installed).
+   (`tests/test_pipeline.py` is the pattern; it skips where no browser is installed).
 3. **Bump `VERSION`**: minor (1.4.0) for something new, patch (1.3.1) for a fix. `python tools/check_version.py origin/main`.
 4. **Run the tests locally**: `python run_tests.py` must end `0 failed`. In a Claude Code cloud session, point the browser
    test at the preinstalled Chromium: `PW_CHROMIUM=$(ls -d /opt/pw-browsers/chromium-*/chrome-linux*/chrome | head -1) python run_tests.py`.
@@ -238,3 +238,14 @@ rewrites the introduction. The presentation draws the proposal paragraph by para
 by the same call (`PROPOSAL_SCHEMA` `scope`; without the AI the option's description and bullets, else its lines), saved by Save proposal
 (`scope_of_work`) and the manual editor (`quote_scope_of_work`), and shown on the presentation between the proposal and the options, and on the
 client's page.
+
+## The Pipeline (1.68.0, the user's notes after the meeting with the head of Power House, Dec 10, 2026: "power house flow - pipeline new name. Remove the initial flow chart ... Just show the pipeline from new request to quote approved", "Dragging things around pipeline board would actually update the job itself")
+Sidebar → **Pipeline** (`pipeline_page`, `/pipeline`; needs view_jobs; `/flow` redirects here). The old flow chart is gone from the site
+(its `FlowChart` table and saved data stay). Six columns, `PIPELINE_STAGES` (each a `Job.status`): New request · Assessment scheduled
+(`review_at`) · Assessment done — needs a quote · Quote ready — return day set (`quote_presentation_at`) · Presented — waiting on client ·
+Quote approved (30 days after its last change). Archived jobs stay off. One query (`pipeline_data`, the client by a join, nothing else loaded).
+Dropping a card or its Move to posts `pipeline_move` (JSON, CSRF header): the job's status becomes the column's, and a column with a day asks
+for it first (`static/js/pipeline.js`, skippable); a job past the pipeline (scheduled, active, done, declined, archived) is refused. The days are
+kept as typed (Pennsylvania's clock), like the job form. **The time clock**: Stop visit on a job still at New request / Assessment scheduled
+moves it to Assessment done and asks "When are you going back with the quote?" (`quote_return_day`, `return_day_job`). Confirming a quote
+lands on Quote ready when the return day is still ahead, else Presented. `tests/test_pipeline.py`.

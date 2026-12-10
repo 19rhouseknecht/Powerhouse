@@ -78,7 +78,7 @@ with app.app_context():
 # Allowed on purpose: file pickers are styled through ::file-selector-button (not visible to this check),
 # the AI agent prompt editor is monospace, and the review QR code is an image link with no text.
 ALLOWED = ("default file picker", "font ui-monospace")
-PAGES = ["/", "/flow", "/quoting/generate", "/quoting/generate/%(draft_job)d", "/quotes/%(quote)d", "/quotes/%(quote)d/manual-edit",
+PAGES = ["/", "/pipeline", "/quoting/generate", "/quoting/generate/%(draft_job)d", "/quotes/%(quote)d", "/quotes/%(quote)d/manual-edit",
          "/quoting/pricing", "/quoting/labor-calculator", "/quoting/pricing/cooper-account", "/quoting/services", "/quoting/services/new",
          "/quoting/services/%(service)d", "/quoting/services/%(service)d/edit", "/quoting/services/%(service)d/order-checklist",
          "/clients", "/clients/new", "/clients/%(client)d", "/clients/%(client)d/edit", "/jobs", "/jobs/new", "/jobs/%(job)d", "/jobs/%(job2)d",

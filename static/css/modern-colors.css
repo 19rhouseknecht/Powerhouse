@@ -538,3 +538,6 @@
 :where(html[data-theme="modern"]) .market-badge { color: #1b1825; background: rgba(252, 252, 253, .86); border: 1px solid #b4b1c6; }
 :where(html[data-theme="modern"]) .market-badge.market-commercial { color: #003b85; border-color: #dfe6f9; }
 :where(html[data-theme="modern"]) .market-badge.market-residential { color: #0b7932; border-color: #e9faf0; }
+:where(html[data-theme="modern"]) .pl-said.is-bad { color: #810303; }
+:where(html[data-theme="modern"]) .pl-step { color: #16141f; }
+:where(html[data-theme="modern"]) .pl-when::backdrop { background: rgba(30, 22, 70, 0.175); }

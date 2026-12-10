@@ -2335,3 +2335,35 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .client-presentation .proposal-scope p { margin: 0 0 8px; font-size: 13px; line-height: 1.55; color: #1a1a1a; }
 .client-presentation .proposal-scope ul { margin: 0 0 8px; padding-left: 20px; }
 .client-presentation .proposal-scope li { margin: 4px 0; font-size: 13px; line-height: 1.5; color: #1a1a1a; }
+/* The Pipeline (1.68.0) */
+.pl-find input { min-width: 240px; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+.pl-said { min-height: 20px; margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+.pl-said.is-bad { color: #f87171; }
+.pl-board { display: grid; grid-template-columns: repeat(6, minmax(150px, 1fr)); gap: 10px; overflow-x: auto; padding-bottom: 8px; align-items: stretch; }
+.pl-col { display: flex; flex-direction: column; gap: 6px; min-height: 320px; padding: 10px; border-radius: 12px; background: var(--panel); border: 1px solid var(--border); transition: border-color .15s, box-shadow .15s; }
+.pl-col.is-over { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.pl-col header { display: flex; align-items: center; gap: 8px; }
+.pl-col header strong { flex: 1; font-size: 13px; line-height: 1.25; }
+.pl-step { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; flex: none; }
+.pl-count { min-width: 24px; padding: 2px 7px; border-radius: 99px; background: var(--bg); border: 1px solid var(--border); font-size: 12px; text-align: center; }
+.pl-hint { color: var(--muted); font-size: 11px; line-height: 1.35; }
+.pl-cards { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 60px; }
+.pl-card { display: flex; flex-direction: column; gap: 3px; padding: 10px; border-radius: 9px; background: var(--bg); border: 1px solid var(--border); cursor: grab; }
+.pl-card.is-dragging { opacity: .45; }
+.pl-client { font-weight: 700; font-size: 13px; color: var(--text); text-decoration: none; }
+.pl-client:hover { text-decoration: underline; }
+.pl-card small { color: var(--muted); font-size: 11px; line-height: 1.35; }
+.pl-card em { font-style: normal; font-size: 11px; color: var(--accent-hover); }
+.pl-who { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.pl-move { margin-top: 4px; min-height: 32px; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 12px; }
+.pl-foot { font-size: 12px; margin-top: 10px; }
+.pl-when { border: 1px solid var(--border); border-radius: 14px; background: var(--panel); color: var(--text); padding: 20px; max-width: 420px; width: calc(100% - 32px); }
+.pl-when::backdrop { background: rgba(0,0,0,.5); }
+.pl-when h2 { margin: 0 0 6px; font-size: 18px; }
+.pl-when label { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; font-size: 13px; }
+.pl-when .button-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.return-day { margin-bottom: 16px; border-color: var(--accent); }
+.return-day h2 { margin: 4px 0; }
+.return-day-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 10px; }
+.return-day-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+@media (max-width: 900px) { .pl-board { grid-template-columns: repeat(6, 78vw); scroll-snap-type: x mandatory; } .pl-col { scroll-snap-align: start; } .pl-find input { min-width: 0; width: 100%; } }
