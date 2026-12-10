@@ -5,7 +5,8 @@
   <div><span class="eyebrow">Quoting / Services</span><h1>Service library</h1><p>Standardize what gets installed, what it costs, and what the crew needs to bring.</p></div>
   <a href="{{ url_for('create_service') }}" class="btn btn-primary">＋ New service</a>
 </div>
-<form class="filter-bar" method="GET">
+<div class="job-tabs service-market-tabs">{% for key, label in [('', 'All services'), ('residential', '🏠 Residential'), ('commercial', '🏢 Commercial')] %}<a href="{{ url_for('services', market=key or none, q=search or none, category=selected_category or none) }}" class="{{ 'active' if market == key else '' }}">{{ label }}</a>{% endfor %}</div>
+<form class="filter-bar" method="GET">{% if market %}<input type="hidden" name="market" value="{{ market }}">{% endif %}
   <input type="search" name="q" value="{{ search }}" placeholder="Search services…">
   <select name="category" onchange="this.form.submit()"><option value="">All categories</option>{% for category in categories %}<option value="{{ category }}" {{ 'selected' if category == selected_category else '' }}>{{ category }}</option>{% endfor %}</select>
   <button class="btn btn-secondary" type="submit">Search</button>
@@ -16,7 +17,7 @@
   <a class="service-card" href="{{ url_for('service_detail', service_id=service.id) }}">
     <div class="service-art">
       {% if service.drawing_filename and not service.drawing_filename.lower().endswith('.pdf') %}<img src="{{ url_for('static', filename='uploads/services/' + service.drawing_filename) }}" alt="{{ service.name }} drawing">{% else %}<span>⚡</span>{% endif %}
-      <b>{{ service.category }}</b>
+      <b>{{ service.category }}</b><i class="market-badge market-{{ service.markets }}">{{ {'residential': 'Residential', 'commercial': 'Commercial'}.get(service.markets, 'Residential & Commercial') }}</i>
     </div>
     <div class="service-card-body"><h2>{{ service.name }}</h2><p>{{ service.description or 'No service description yet.' }}</p><div class="service-stats"><span><strong>{{ service.items|length }}</strong> items</span><span><strong>{{ service.tools|length }}</strong> tools</span><span><strong>${{ '{:,.2f}'.format(service.example_total) }}</strong> example</span></div></div>
   </a>

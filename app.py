@@ -135,6 +135,7 @@ class Service(db.Model):
     has_steps = db.Column(db.Boolean, nullable=False, default=False)          # "This service has step-by-step instructions"
     drawing_spots_json = db.Column(db.Text, nullable=False, default="")       # where each part is on the drawing: {spot_key: [{x, y}]} in % of the picture
     info_json = db.Column(db.Text, nullable=False, default="")                # 1.61.0: information lines, no cost: ["Permit and inspection included", …]
+    markets = db.Column(db.String(20), nullable=False, default="both")        # 1.65.0: residential · commercial · both (which quotes may use it)
     items = db.relationship("ServiceItem", backref=db.backref("service", lazy="joined"), cascade="all, delete-orphan", order_by="ServiceItem.position", lazy="selectin")
     tools = db.relationship("ServiceTool", backref="service", cascade="all, delete-orphan", order_by="ServiceTool.position", lazy="selectin")
     steps = db.relationship("ServiceStep", backref="service", cascade="all, delete-orphan", order_by="ServiceStep.position")
@@ -1107,6 +1108,23 @@ def quote_tiers(option_count):
 
 
 app.jinja_env.globals["quote_tiers"] = quote_tiers
+SERVICE_MARKETS = ("residential", "commercial", "both")
+
+
+def market_of(quote_or_kind):
+    """'residential' or 'commercial' for a quote (its kind) or a kind typed; anything else is residential."""
+    kind = getattr(quote_or_kind, "kind", quote_or_kind)
+    return "commercial" if kind == "commercial" else "residential"
+
+
+def services_for(quote_or_kind):
+    """1.65.0 (the user, Dec 10, 2026: "if doing a residential quote only can pull residential services and commercial commercial"):
+    the Services a residential or commercial quote may use (that market's and those for both)."""
+    return Service.query.filter(Service.markets.in_((market_of(quote_or_kind), "both")))
+
+
+def service_fits(service, quote):
+    return service is not None and (service.markets or "both") in (market_of(quote), "both")
 WARRANTY_LINE = "Lifetime craftsmanship warranty"     # listed under every option for the client; never a cost item
 app.jinja_env.globals["WARRANTY_LINE"] = WARRANTY_LINE
 
@@ -2282,14 +2300,16 @@ def dashboard():
 def services():
     search = request.args.get("q", "").strip()
     category = request.args.get("category", "").strip()
-    query = Service.query
+    market = request.args.get("market", "")
+    market = market if market in ("residential", "commercial") else ""
+    query = services_for(market) if market else Service.query
     if search:
         query = query.filter(db.or_(Service.name.ilike(f"%{search}%"), Service.description.ilike(f"%{search}%")))
     if category:
         query = query.filter_by(category=category)
     service_list = query.order_by(Service.category, Service.name).all()
     categories = [row[0] for row in db.session.query(Service.category).distinct().order_by(Service.category).all()]
-    return render_template("services.html", services=service_list, categories=categories, search=search, selected_category=category)
+    return render_template("services.html", services=service_list, categories=categories, search=search, selected_category=category, market=market)
 
 
 @app.route("/quoting/pricing")
@@ -3067,7 +3087,7 @@ def duplicate_service(service_id):
     copy = Service(name=copy_name(source.name), category=source.category, description=source.description,
                    example_quantity=source.example_quantity, estimated_labor_hours=source.estimated_labor_hours,
                    has_steps=source.has_steps, drawing_filename=_copy_service_file(source.drawing_filename),
-                   drawing_spots_json=source.drawing_spots_json if source.drawing_filename else "", info_json=source.info_json or "")
+                   drawing_spots_json=source.drawing_spots_json if source.drawing_filename else "", info_json=source.info_json or "", markets=source.markets or "both")
     db.session.add(copy)
     for item in source.items:
         row = ServiceItem(name=item.name, quantity=item.quantity, unit=item.unit, unit_price=item.unit_price, notes=item.notes, position=item.position)
@@ -3807,7 +3827,7 @@ def build_missing_quote_groups(quote, seconds=None):
     the page searches the rest as you type. 1.58.4: matches found are kept on the quote, and with `seconds` the search
     stops after that long (the groups left get matches_pending; the page asks for them: quote_likely_matches)."""
     grouped = {}
-    services = Service.query.order_by(Service.name).all()
+    services = services_for(quote).order_by(Service.name).all()
     names = {item.id: normalize_item_name(item.name) for item in services}
     for option in quote.options:
         for line in option.lines:
@@ -3838,7 +3858,7 @@ def build_ai_pricing_repair(quote, repair_instructions, only_missing_key=""):
         missing_groups = [group for group in missing_groups if group["key"] == only_missing_key]
     if not missing_groups:
         raise ValueError("That missing pricing issue is no longer available.")
-    services = [{"service_id": row.id, "name": row.name, "example_quantity": row.example_quantity, "material_price": round(row.material_total, 2), "labor_hours": round(row.estimated_labor_hours, 4), "installed_price": round(row.example_total, 2)} for row in Service.query.order_by(Service.name).all()]
+    services = [{"service_id": row.id, "name": row.name, "example_quantity": row.example_quantity, "material_price": round(row.material_total, 2), "labor_hours": round(row.estimated_labor_hours, 4), "installed_price": round(row.example_total, 2)} for row in services_for(quote).order_by(Service.name).all()]
     def _repair_row(row):
         return {"price_item_id": row.id, "name": row.name, "unit": row.unit, "material_unit_price": round(row.price, 2), "labor_hours_per_unit": round(row.labor_hours_per_unit, 4)}
     items = [_repair_row(row) for row in relevant_price_items([repair_instructions] + [group["name"] for group in missing_groups], limit=400)]
@@ -3880,7 +3900,7 @@ PRICE_LIBRARY:
 
 def apply_ai_pricing_repair(quote, result):
     active_items = {row.id: row for row in PriceItem.query.filter_by(active=True).all()}
-    services = {row.id: row for row in Service.query.all()}
+    services = {row.id: row for row in services_for(quote).all()}
     rate = get_labor_rate()
     labor_updates = 0
     for update in result.get("labor_updates", []):
@@ -4098,8 +4118,9 @@ def repair_quote_missing(quote_id):
     mapping_message = ""
     if strategy == "service":
         service = db.session.get(Service, request.form.get("service_id", type=int))
-        if service is None:
-            flash("Select an existing service.", "error")
+        if service is None or not service_fits(service, quote):
+            flash("Select an existing service." if service is None else
+                  f"{service.name} is a {service.markets} Service: this is a {market_of(quote)} quote.", "error")
             return redirect(url_for("quote_assistant", job_id=quote.job_id, repair=missing_key))
         for line in lines:
             line.service = service; line.price_item = None; line.service_name = service.name
@@ -4217,6 +4238,9 @@ def use_service_for_missing(quote, key, service):
               (not key.startswith("line-") and SequenceMatcher(None, normalize_item_name(line.service_name), key).ratio() >= .88))]
     if not key or service is None or not lines:
         flash("That service or item is no longer available.", "error")
+        return redirect(url_for("quote_assistant", job_id=quote.job_id) + "#needs-price")
+    if not service_fits(service, quote):
+        flash(f"{service.name} is a {service.markets} Service: this is a {market_of(quote)} quote.", "error")
         return redirect(url_for("quote_assistant", job_id=quote.job_id) + "#needs-price")
     asked = lines[0].service_name
     rate = get_labor_rate()
@@ -4340,7 +4364,8 @@ def find_pricing_items():
     terms = search_terms(typed)
     columns = [PriceItem.name, PriceItem.cooper_part_number, PriceItem.category, PriceItem.specs_json]
     items = base
-    services = Service.query
+    market = request.args.get("market", "")
+    services = services_for(market) if market in ("residential", "commercial") else Service.query     # 1.65.0: a quote's own kind
     for term in terms:
         items = items.filter(sheet_search_filter(term, columns))
         services = services.filter(sheet_search_filter(term, [Service.name, Service.category]) if term[0] == "word" else db.false())
@@ -10219,7 +10244,7 @@ def build_ai_quote_response(job, quote):
     BUILD_STARTED[0] = time.monotonic()
     caden_stage("Reading the request and your services")
     services = [{"service_id": s.id, "name": s.name, "description": (s.description or "")[:240], "covers": s.example_quantity,
-                 "parts": [i.current_name for i in s.items][:12]} for s in Service.query.order_by(Service.name).all()]
+                 "parts": [i.current_name for i in s.items][:12]} for s in services_for(quote).order_by(Service.name).all()]
     tiers = quote_tiers(getattr(quote, "option_count", 6))
     agent = AiAgent.query.filter(db.func.lower(AiAgent.name) == "caden", AiAgent.active.is_(True)).first()
     inspection = OnsiteInspection.query.filter_by(job_id=job.id).order_by(OnsiteInspection.updated_at.desc()).first() if getattr(job, "id", None) else None
@@ -10441,7 +10466,7 @@ def apply_ai_quote_options(quote, option_data):
     line marked "pricing needed" (and a suggestion to confirm) instead of throwing the quote away.
     Returns (notes, suggestions): sentences for the office, and {name: Caden's suggested price} for unpriced lines."""
     option_data, notes = normalize_ai_options(option_data, quote_tiers(quote.option_count))
-    service_lookup = {service.id: service for service in Service.query.all()}
+    service_lookup = {service.id: service for service in services_for(quote).all()}
     named = {row.get("price_item_id") for data in option_data for row in data.get("items", []) if isinstance(row, dict)}
     item_lookup = {item.id: item for item in PriceItem.query.filter(PriceItem.active.is_(True), PriceItem.id.in_([i for i in named if isinstance(i, int)] or [0])).all()}
     caden = AiAgent.query.filter(db.func.lower(AiAgent.name) == "caden").first()
@@ -11192,6 +11217,9 @@ def add_service_to_option(option_id):
     if service is None:
         flash("Pick a service from the list first.", "error")
         return redirect(back)
+    if not service_fits(service, quote):
+        flash(f"{service.name} is a {service.markets} Service: this is a {market_of(quote)} quote.", "error")
+        return redirect(back)
     rate = get_labor_rate()
     line = QuoteOptionService(service=service, service_name=service.name, example_quantity=service.example_quantity, multiplier=round(quantity, 4),
                               unit_price=service.example_total, material_unit_price=service.material_total, labor_hours_per_unit=service.estimated_labor_hours,
@@ -11681,6 +11709,11 @@ def populate_service_from_form(service):
         drawing.save(os.path.join(upload_dir, unique_name))
         service.drawing_filename = unique_name
 
+    if request.form.get("markets_sent"):                # 1.65.0: Residential, Commercial or both (the toggles at the top)
+        picked = [m for m in ("residential", "commercial") if request.form.get(f"market_{m}")]
+        if not picked:
+            return "Pick Residential, Commercial or both: which quotes may use this service."
+        service.markets = picked[0] if len(picked) == 1 else "both"
     if request.form.get("info_sent"):
         service.info_json = json.dumps([t.strip()[:300] for t in request.form.getlist("info_line[]") if t.strip()][:INFO_LINES_MAX])
     error = save_service_steps(service)
@@ -13753,6 +13786,7 @@ with app.app_context():
     add_column_if_missing("service_tool", "tool_type", "VARCHAR(80) NOT NULL DEFAULT 'Other'")
     add_column_if_missing("service_tool", "rental_cost", "FLOAT NOT NULL DEFAULT 0")
     add_column_if_missing("price_sync_run", "only_zero_prices", "BOOLEAN NOT NULL DEFAULT 0")
+    add_column_if_missing("service", "markets", "VARCHAR(20) NOT NULL DEFAULT 'both'")
     db.session.commit()
     db.create_all()
     # Quoting looks only at confirmed, priced items: an index keeps those searches quick however big Cooper's catalog gets
