@@ -217,3 +217,10 @@ sets `option_count`; at most `MAX_OPTIONS`. Tier names are no longer reset at ev
 compares them) and loads only the open tab's jobs, never their quotes, visits, expenses, Jobber records or the client's other jobs (each
 job carries `board_bucket`). Never load every job to count or filter the board again. Printing: a print rule must never hide every
 `header` (the presentation's option name and price sit in `.proposal-option header`); the flow page's rule spares `.client-presentation`.
+
+## Residential and commercial Services (1.65.0, the user, Dec 10, 2026: "for a service, be able to toggle from commercial and residential at the top ... or both ... if doing a residential quote only can pull residential services and commercial commercial")
+`Service.markets` ('residential' · 'commercial' · 'both', default both, so older Services stay on every quote) is set by the two toggles at
+the top of the Service form (`market_residential` / `market_commercial`, saved only when the form carries `markets_sent`; neither is refused)
+and copied by Duplicate. Everything a quote pulls Services from goes through `services_for(quote)` (that market's and both, by `Quote.kind`):
+Caden's library, Needs a price, the pricing repair, the quote page's searches (`find_pricing_items?market=`), and saving Caden's picks;
+adding a Service by hand checks `service_fits`. The Service library filters and badges by market. `tests/test_service_markets.py`.

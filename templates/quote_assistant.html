@@ -27,7 +27,7 @@
           <div class="more-like-cooper" data-more-cooper hidden><button type="button" class="btn btn-ghost btn-small more-cooper-go" data-more-cooper-go>⟳ Update these from Cooper</button><span class="cooper-refresh-said" data-more-said aria-live="polite"></span></div></div>{% endif %}
         <div class="sheet-search" data-sheet-search data-index="{{ row_index }}">
           <small class="sheet-search-label">{{ 'Not it at all? Search the Pricing Sheet:' if row.candidates else 'Search the Pricing Sheet:' }}</small>
-          <input type="search" placeholder="Find it: name, size (16x16x8), part number, or a Service…" aria-label="Find {{ row.name }} on the Pricing Sheet" data-find="{{ url_for('find_pricing_items', cooper=1) }}" value="">
+          <input type="search" placeholder="Find it: name, size (16x16x8), part number, or a Service…" aria-label="Find {{ row.name }} on the Pricing Sheet" data-find="{{ url_for('find_pricing_items', cooper=1, market=quote.kind) }}" value="">
           <div class="sheet-results" data-results></div>
         </div>
         <div class="needs-price-foot">{% if row.material is not none %}<small class="needs-price-guess">Caden's guess: ${{ '%.2f'|format(row.material) }}/{{ row.unit }}{% if row.reason %} ({{ row.reason }}){% endif %}. Only a hint: a price must come from the Pricing Sheet.</small>{% endif %}
@@ -337,7 +337,7 @@
     {% if quote.status == 'draft' %}<details class="add-service"><summary>＋ Add a service</summary>
       <form method="POST" action="{{ url_for('add_service_to_option', option_id=option.id) }}" class="add-service-form" data-add-service data-keep-scroll data-busy="Adding the service…">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="service_id" value="" data-service-id>
-        <label class="add-service-find">Service<input type="search" placeholder="Search your services (panel upgrade, EV charger…)" autocomplete="off" data-service-find data-find="{{ url_for('find_pricing_items', services=1) }}"><div class="price-suggestions" data-service-menu></div></label>
+        <label class="add-service-find">Service<input type="search" placeholder="Search your services (panel upgrade, EV charger…)" autocomplete="off" data-service-find data-find="{{ url_for('find_pricing_items', services=1, market=quote.kind) }}"><div class="price-suggestions" data-service-menu></div></label>
         <label class="add-service-qty">How many<input type="number" name="quantity" min="0.01" step="any" value="1"></label>
         <button class="btn btn-small btn-primary" data-service-add disabled>Add to {{ option.tier }}</button>
         <small class="muted" data-service-picked>Pick a service from the list.</small>
