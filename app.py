@@ -1790,6 +1790,70 @@ class JobInvoice(db.Model):
         return self.agreement is not None and self.agreement.terms_key == "finance_6"
 
 
+class MaintenancePlan(db.Model):
+    """1.71.0: a yearly generator maintenance plan on a job (the user's notes, Dec 10, 2026: "Within jobs that will be generator recurring
+    yearly payment plans can be setup"). Billed once a year by PlanCharge rows the office makes and sends; never deleted (Stop keeps it)."""
+    id = db.Column(db.Integer, primary_key=True)
+    job_id = db.Column(db.Integer, db.ForeignKey("job.id"), nullable=False, index=True)
+    level = db.Column(db.String(40), nullable=False, default="")            # Bronze · Silver · Gold · Platinum · Custom
+    name = db.Column(db.String(160), nullable=False, default="")
+    amount = db.Column(db.Float, nullable=False, default=0)                  # a year
+    visits_per_year = db.Column(db.Integer, nullable=False, default=1)
+    started_on = db.Column(db.Date, nullable=False)
+    next_due = db.Column(db.Date, nullable=False)                           # the start of the next year to bill
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    stopped_at = db.Column(db.DateTime, nullable=True)
+    notes = db.Column(db.String(500), nullable=False, default="")
+    created_by_user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    job = db.relationship("Job", backref=db.backref("plans", order_by="MaintenancePlan.created_at"))
+    charges = db.relationship("PlanCharge", back_populates="plan", order_by="PlanCharge.period_start")
+
+    def visit_days(self, count=4):
+        """The next visit days, spread evenly over the year from the start day."""
+        step = 12 // max(self.visits_per_year or 1, 1)
+        today = pa_today()
+        out, n = [], 0
+        while len(out) < count and n < 200:
+            day = add_months(self.started_on, step * n)
+            if day >= today:
+                out.append(day)
+            n += 1
+        return out
+
+
+class PlanCharge(db.Model):
+    """One year of a maintenance plan: due (made by the office) · paid · void. Emailed only when the office presses Send."""
+    id = db.Column(db.Integer, primary_key=True)
+    plan_id = db.Column(db.Integer, db.ForeignKey("maintenance_plan.id"), nullable=False, index=True)
+    job_id = db.Column(db.Integer, db.ForeignKey("job.id"), nullable=False, index=True)
+    number = db.Column(db.String(40), nullable=False, default="")
+    period_start = db.Column(db.Date, nullable=False)
+    period_end = db.Column(db.Date, nullable=False)
+    amount = db.Column(db.Float, nullable=False, default=0)
+    status = db.Column(db.String(20), nullable=False, default="due", index=True)
+    due_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    sent_at = db.Column(db.DateTime, nullable=True)
+    sent_to = db.Column(db.String(180), nullable=False, default="")
+    paid_at = db.Column(db.DateTime, nullable=True)
+    paid_method = db.Column(db.String(20), nullable=False, default="")
+    paid_note = db.Column(db.String(300), nullable=False, default="")
+    plan = db.relationship("MaintenancePlan", back_populates="charges")
+    job = db.relationship("Job")
+
+    @property
+    def days_due(self):
+        return max((datetime.utcnow() - self.due_at).days, 0) if self.status == "due" else 0
+
+
+def add_months(day, months):
+    """The same day `months` later (the 31st becomes the month's last day)."""
+    month = day.month - 1 + months
+    year, month = day.year + month // 12, month % 12 + 1
+    last = (date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)).day
+    return date(year, month, min(day.day, last))
+
+
 class PaymentFollowUp(db.Model):
     """1.70.0: one thing the office did to get paid or ask for a review: email · text · call · letter · onsite · review.
     Written only when a person pressed the button; the site never sends anything by itself."""
@@ -2247,7 +2311,7 @@ def enforce_role_permissions():
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
         "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
-        "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
+        "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
         "finance_dashboard":"view_finance", "expenses":"view_expenses", "create_expense":"view_expenses", "expense_receipt":"view_expenses",
         "onsite_checklist":"view_sales", "onsite_checklist_job":"view_sales", "save_onsite_checklist":"view_sales", "refresh_inspection_tip":"view_sales", "inspection_photo":"view_sales", "delete_inspection_photo":"view_sales", "sales_reviews":"view_sales",
@@ -5308,7 +5372,7 @@ def payments_board():
 @login_required
 def payments():
     board = payments_board()
-    return render_template("payments.html", board=board, kinds=FOLLOW_KINDS, reminder_text=reminder_text, text_message=text_message,
+    return render_template("payments.html", board=board, plans=plans_board(), plan_charge_text=plan_charge_text, kinds=FOLLOW_KINDS, reminder_text=reminder_text, text_message=text_message,
                            review_text=review_text, sms_link=sms_link, review_link=review_url(), gmail_on=gmail_ready())
 
 
@@ -5406,6 +5470,150 @@ def review_request(job_id):
     db.session.commit()
     flash("Review request noted." if how != "email" else f"Review request emailed to {job.client.email}.", "success")
     return redirect(url_for("payments") + "#reviews")
+
+
+# ---------------- Yearly generator maintenance plans (1.71.0) ----------------
+# A plan on a job (Bronze · Silver · Gold · Platinum from MAINTENANCE_PLANS, or Custom) bills once a year. Nothing bills or sends by
+# itself: when a year comes up (PLAN_BILL_AHEAD days before) the plan shows on Payments with "Make this year's charge"; the office
+# makes it, then presses Send (an email with how to pay) and marks it paid. The plan's visits are listed on the job.
+
+PLAN_BILL_AHEAD = 30
+PLAN_VISITS = {"Bronze": 1, "Silver": 2, "Gold": 2, "Platinum": 4}
+
+
+def plan_levels():
+    return [{"level": level, "amount": price, "what": what, "visits": PLAN_VISITS[level]} for level, price, what in MAINTENANCE_PLANS]
+
+
+def make_plan_charge(plan):
+    """This plan's next year as a charge (due, not sent). Returns it, or None when that year already has one."""
+    start = plan.next_due
+    if any(c.period_start == start and c.status != "void" for c in plan.charges):
+        return None
+    charge = PlanCharge(plan=plan, job_id=plan.job_id, period_start=start, period_end=add_months(start, 12) - timedelta(days=1),
+                        amount=round(plan.amount, 2), status="due", number=f"{plan.job.job_number or plan.job_id}-P{len(plan.charges) + 1}")
+    db.session.add(charge)
+    plan.next_due = add_months(start, 12)
+    return charge
+
+
+def plan_charge_text(charge):
+    job, plan = charge.job, charge.plan
+    return (f"Hi {job.client.first_name or job.client.full_name},\n\nThank you for keeping your generator on our {plan.name}. Here is the "
+            f"charge for {charge.period_start.strftime('%B %-d, %Y')} to {charge.period_end.strftime('%B %-d, %Y')}: ${charge.amount:,.2f} "
+            f"(number {charge.number}).\n\n{check_instructions()}\n\nTo pay by credit card, just call or reply and we'll take care of it.\n\n"
+            f"Thank you,\n{BUSINESS_NAME}")
+
+
+def plans_board():
+    """Plans whose next year is coming up (ready to bill) and plan charges not paid yet."""
+    soon = pa_today() + timedelta(days=PLAN_BILL_AHEAD)
+    ready = (MaintenancePlan.query.options(db.joinedload(MaintenancePlan.job).joinedload(Job.client).lazyload(Client.jobs))
+             .filter(MaintenancePlan.active.is_(True), MaintenancePlan.next_due <= soon).order_by(MaintenancePlan.next_due).all())
+    unpaid = (PlanCharge.query.options(db.joinedload(PlanCharge.job).joinedload(Job.client).lazyload(Client.jobs), db.joinedload(PlanCharge.plan))
+              .filter(PlanCharge.status == "due").order_by(PlanCharge.due_at).all())
+    return {"ready": ready, "unpaid": unpaid}
+
+
+@app.route("/jobs/<int:job_id>/plan", methods=["POST"])
+@login_required
+def save_plan(job_id):
+    """Start a yearly plan on the job, or change the one it has."""
+    check_csrf()
+    job = db.get_or_404(Job, job_id)
+    levels = {row["level"]: row for row in plan_levels()}
+    level = request.form.get("level", "")
+    back = url_for("job_detail", job_id=job.id) + "#plan"
+    try:
+        amount = round(float(request.form.get("amount", "") or levels.get(level, {}).get("amount", 0)), 2)
+        started = date.fromisoformat(request.form.get("started_on", "") or pa_today().isoformat())
+        visits = int(request.form.get("visits", "") or levels.get(level, {}).get("visits", 1))
+    except ValueError:
+        flash("Check the amount, the start day and the visits a year.", "error")
+        return redirect(back)
+    if level not in levels and level != "Custom" or amount <= 0 or visits not in (1, 2, 3, 4, 6, 12):
+        flash("Pick a plan, a yearly amount above $0 and the visits a year.", "error")
+        return redirect(back)
+    plan = next((p for p in job.plans if p.active), None)
+    name = f"{level} generator maintenance plan" if level != "Custom" else (request.form.get("name", "").strip()[:160] or "Generator maintenance plan")
+    if plan is None:
+        plan = MaintenancePlan(job=job, started_on=started, next_due=started, created_by_user_id=current_user.id)
+        db.session.add(plan)
+        made = True
+    else:
+        made = False
+    plan.level, plan.name, plan.amount, plan.visits_per_year = level, name, amount, visits
+    plan.notes = request.form.get("notes", "").strip()[:500]
+    if not made and started != plan.started_on and not plan.charges:
+        plan.started_on = plan.next_due = started
+    db.session.flush()
+    said = [f"{'Started' if made else 'Saved'} the {name}: ${amount:,.2f} a year, {visits} visit{'s' if visits != 1 else ''}."]
+    if request.form.get("bill_now") == "1":
+        charge = make_plan_charge(plan)
+        if charge:
+            said.append(f"Charge {charge.number} for ${charge.amount:,.2f} is ready: nothing was emailed. Send it from Payments or below.")
+    db.session.commit()
+    flash(" ".join(said), "success")
+    return redirect(back)
+
+
+@app.route("/plans/<int:plan_id>/stop", methods=["POST"])
+@login_required
+def stop_plan(plan_id):
+    check_csrf()
+    plan = db.get_or_404(MaintenancePlan, plan_id)
+    plan.active, plan.stopped_at = False, datetime.utcnow()
+    db.session.commit()
+    flash(f"Stopped the {plan.name}. It stays on the job with its charges.", "success")
+    return redirect(url_for("job_detail", job_id=plan.job_id) + "#plan")
+
+
+@app.route("/plans/<int:plan_id>/charge", methods=["POST"])
+@login_required
+def plan_charge_make(plan_id):
+    """The office makes the next year's charge (never made by itself)."""
+    check_csrf()
+    plan = db.get_or_404(MaintenancePlan, plan_id)
+    if not plan.active:
+        abort(404)
+    charge = make_plan_charge(plan) if plan.next_due <= pa_today() + timedelta(days=PLAN_BILL_AHEAD) else None
+    db.session.commit()
+    flash(f"Charge {charge.number} (${charge.amount:,.2f}) is ready. Nothing was emailed: press Send when you're ready." if charge
+          else f"The year starting {plan.next_due.strftime('%b %-d, %Y')} can be billed from {PLAN_BILL_AHEAD} days before it.", "success" if charge else "error")
+    return redirect(request.form.get("back") or url_for("payments") + "#plans")
+
+
+@app.route("/plan-charges/<int:charge_id>/send", methods=["POST"])
+@login_required
+def plan_charge_send(charge_id):
+    check_csrf()
+    charge = db.get_or_404(PlanCharge, charge_id)
+    if charge.status != "due":
+        abort(404)
+    body = request.form.get("body", "").strip()[:5000] or plan_charge_text(charge)
+    to = charge.job.client.email if charge.job.client else ""
+    sent, why = send_client_email(to, f"{charge.plan.name} — {charge.number}", body)
+    if sent:
+        charge.sent_at, charge.sent_to = datetime.utcnow(), to
+        log_follow_up(charge.job, "email", f"Plan charge {charge.number} to {to}")
+    db.session.commit()
+    flash(f"Emailed {charge.number} to {to}." if sent else f"Not emailed: {why}", "success" if sent else "error")
+    return redirect(request.form.get("back") or url_for("payments") + "#plans")
+
+
+@app.route("/plan-charges/<int:charge_id>/paid", methods=["POST"])
+@login_required
+def plan_charge_paid(charge_id):
+    check_csrf()
+    charge = db.get_or_404(PlanCharge, charge_id)
+    method = request.form.get("method", "check")
+    if charge.status != "due" or method not in ("check", "cash", "card", "other"):
+        abort(400)
+    charge.status, charge.paid_at, charge.paid_method = "paid", datetime.utcnow(), method
+    charge.paid_note = f"Marked paid by {current_user.username}"
+    db.session.commit()
+    flash(f"{charge.number} is paid ({method}).", "success")
+    return redirect(request.form.get("back") or url_for("payments") + "#plans")
 
 
 @app.route("/time-tracking/collected", methods=["POST"])
@@ -6152,7 +6360,8 @@ def call_distance():
 def job_detail(job_id):
     job = db.get_or_404(Job, job_id)
     return render_template("job_detail.html", job=job, archive_reasons=JOB_ARCHIVE_REASONS,
-                           terms_choices=list(billing.TERMS.items()), materials_state=job_materials(job))
+                           terms_choices=list(billing.TERMS.items()), materials_state=job_materials(job), plan_levels=plan_levels(), today=pa_today(),
+                           plan_charge_text=plan_charge_text)
 
 
 def preferred_supplier_snapshot(price_item):
