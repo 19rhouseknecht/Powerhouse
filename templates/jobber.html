@@ -3,7 +3,7 @@
 {% block content %}
 <div class="breadcrumb"><a href="{{ url_for('settings') }}">Settings</a><span>/</span>Jobber</div>
 <div class="page-heading heading-actions">
-  <div><span class="eyebrow">Settings / Jobber</span><h1>Jobber</h1><p><strong>Update from Jobber</strong> brings over everything new in one click: clients, requests, quotes, jobs, the schedule, who worked how long, and job expenses with their receipts. Nothing is ever changed in Jobber, nothing is doubled, and the database is backed up first. Or pull and review it step by step below.</p></div>
+  <div><span class="eyebrow">Settings / Jobber</span><h1>Jobber</h1><p><strong>Update from Jobber</strong> brings over everything new in one click: clients, requests, quotes, jobs, the schedule, who worked how long, and job expenses with their receipts. Nothing is changed in Jobber unless you press Send to Jobber for one client, nothing is doubled, and the database is backed up first. Or pull and review it step by step below.</p></div>
   {% if connected %}<div class="button-row"><form method="POST" action="{{ url_for('jobber_pull') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-secondary" {{ 'disabled' if state.status == 'running' }}>⇩ Pull to review</button></form><form method="POST" action="{{ url_for('jobber_update') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-primary" {{ 'disabled' if state.status == 'running' }}>⟳ Update from Jobber</button></form></div>{% endif %}
 </div>
 
@@ -22,6 +22,29 @@
 </section>
 {% elif state.status == 'failed' %}
 <div class="panel release-error"><strong>The last pull did not finish.</strong> {{ state.error }}</div>
+{% endif %}
+
+{% if connected %}
+<section class="panel section-panel" id="auto"><div class="section-title"><div><span class="eyebrow">Read only</span><h2>Update from Jobber by itself</h2>
+  <p class="muted">Runs Update from Jobber on its own while someone is using the site. It only reads Jobber; nothing is ever written to Jobber this way.{% if auto_at %} Last automatic update started {{ auto_at.replace('T', ' ') }} UTC.{% endif %}</p></div></div>
+  <form method="POST" action="{{ url_for('jobber_auto_save') }}" class="pay-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <select name="auto_hours">{% for h in auto_choices %}<option value="{{ h }}" {{ 'selected' if h == auto_hours }}>{{ 'Off: only when pressed' if not h else 'Every %d hour%s'|format(h, '' if h == 1 else 's') }}</option>{% endfor %}</select>
+    <button class="btn btn-small btn-primary">Save</button></form>
+</section>
+{% endif %}
+
+{% if changes or writes %}
+<section class="panel section-panel" id="changes"><div class="section-title"><div><span class="eyebrow">Only when you press Send</span><h2>Changes for Jobber</h2>
+  <p class="muted">Clients changed here since the last pull that no longer match Jobber. Nothing is sent to Jobber until you tick the box and press Send to Jobber for that one client.</p></div></div>
+  {% for c in changes %}<article class="jobber-change" id="change-{{ c.client.id }}"><header><a href="{{ url_for('client_detail', client_id=c.client.id) }}"><strong>{{ c.client.full_name }}</strong></a>{% if c.url %} · <a href="{{ c.url }}" target="_blank" rel="noopener">Open in Jobber ↗</a>{% endif %}</header>
+    <table class="jobber-diff"><thead><tr><th></th><th>Here</th><th>In Jobber</th></tr></thead><tbody>
+      {% for label, here, there in c.rows %}<tr><th>{{ label }}</th><td>{{ here or '—' }}</td><td>{{ there or '—' }}</td></tr>{% endfor %}
+      {% for label, here, there in c.by_hand %}<tr class="by-hand"><th>{{ label }}</th><td>{{ here }}</td><td>{{ there or '—' }} <small>change this in Jobber yourself</small></td></tr>{% endfor %}</tbody></table>
+    <div class="pay-acts">{% if c.send %}<form method="POST" action="{{ url_for('jobber_send_client', client_id=c.client.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="check"><input type="checkbox" name="confirm" value="1" required> Yes, change this client in Jobber</label><button class="btn btn-small btn-primary">Send to Jobber</button></form>{% endif %}
+      <form method="POST" action="{{ url_for('jobber_keep_here', client_id=c.client.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-small btn-ghost">Keep it here only</button></form></div>
+  </article>{% else %}<p class="muted">Nothing changed here that Jobber doesn't have.</p>{% endfor %}
+  {% if writes %}<details><summary class="muted">Sent to Jobber ({{ writes|length }})</summary><ul class="jobber-writes">{% for w in writes %}<li>{{ (w.created_at|local).strftime('%b %-d, %-I:%M %p') }} · {{ w.client.full_name }} · {{ 'sent' if w.status == 'sent' else 'not taken: ' ~ w.error }}{% if w.by %} · by {{ w.by.username }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+</section>
 {% endif %}
 
 {% if plan %}
@@ -129,13 +152,13 @@
   <div class="section-title"><div><span class="eyebrow">Step 1 · Connect</span><h2>Jobber connection</h2></div>
     <span class="status-pill {{ 'status-active' if connected else 'status-completed' }}">{{ 'Connected' if connected else 'Not connected' }}</span></div>
   {% if connected %}
-    <p>Connected{% if account.name %} to <strong>{{ account.name }}</strong>{% endif %}{% if account.by %} by {{ account.by }}{% endif %}. Power House only reads from Jobber.</p>
+    <p>Connected{% if account.name %} to <strong>{{ account.name }}</strong>{% endif %}{% if account.by %} by {{ account.by }}{% endif %}. Power House reads from Jobber, and writes only a client's name, company or address when you press Send to Jobber for that client.</p>
     <form method="POST" action="{{ url_for('jobber_disconnect') }}" onsubmit="return confirm('Disconnect Jobber? Everything already imported stays.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-danger btn-small">Disconnect</button></form>
   {% else %}
     <ol class="jobber-steps">
       <li>Sign in at <a href="https://developer.getjobber.com/" target="_blank" rel="noopener">developer.getjobber.com ↗</a> with your Jobber login and choose <strong>Create App</strong>.</li>
       <li>Name it <em>Power House</em>. For the <strong>OAuth Callback URL</strong> paste:<code class="jobber-callback">{{ callback_url }}</code></li>
-      <li>Under <strong>Scopes</strong> tick read access for <strong>Clients</strong>, <strong>Requests</strong>, <strong>Quotes</strong>, <strong>Jobs</strong> and <strong>Invoices</strong> (read only is enough), then save.</li>
+      <li>Under <strong>Scopes</strong> tick read access for <strong>Clients</strong>, <strong>Requests</strong>, <strong>Quotes</strong>, <strong>Jobs</strong> and <strong>Invoices</strong> (read only is enough), then save. To use Send to Jobber, also tick write access for <strong>Clients</strong> and connect again.</li>
       <li>Copy the app's <strong>Client ID</strong> and <strong>Client Secret</strong> into the boxes below and press <strong>Connect with Jobber</strong>. Jobber asks you to sign in and allow it once.</li>
     </ol>
   {% endif %}
