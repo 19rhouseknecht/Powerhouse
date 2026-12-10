@@ -36,3 +36,33 @@
   </div>{% endif %}
   {% if draft and quote.options %}<form method="POST" action="{{ url_for('find_cooper_prices', quote_id=quote.id) }}" class="cooper-again"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-ghost btn-small" data-busy="Looking up Cooper prices…">⟳ Find Cooper prices for the unpriced lines</button><small class="muted">Lines it can't match stay under Needs a price. A price you type yourself counts; put where it came from in "Price from".</small></form>{% endif %}
 </section>
+<section class="panel commercial-panel proposal-panel" id="proposal">
+  <div class="commercial-head"><div><span class="eyebrow">Proposal</span><h2>The proposal and what it excludes</h2>
+    <p class="muted">Caden writes the proposal letter and the exclusions from the job, the site visit, the bid documents and the scope (never a price). Change anything, then Save proposal. Both are printed on the quote.</p></div></div>
+  <form method="POST" action="{{ url_for('save_quote_proposal', quote_id=quote.id) }}" class="proposal-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Proposal<textarea name="proposal" rows="10" data-proposal-text placeholder="Power House Electrical Solutions is pleased to submit this proposal…">{{ quote.introduction }}</textarea></label>
+    <label>Exclusions <small class="muted">(one per line: what this proposal does not include)</small><textarea name="exclusions" rows="7" data-proposal-exclusions placeholder="Patching and painting&#10;Work outside normal hours">{{ quote.exclusions|join('\n') }}</textarea></label>
+    <div class="proposal-actions"><button type="button" class="btn btn-secondary" data-proposal-write data-url="{{ url_for('write_quote_proposal', quote_id=quote.id) }}">✨ Write it with Caden</button>
+      <button class="btn btn-primary">Save proposal</button><small class="muted" data-proposal-said aria-live="polite">{% if quote.proposal_saved_at %}Saved {{ (quote.proposal_saved_at|local).strftime('%b %-d at %-I:%M %p') }}.{% endif %}</small></div>
+  </form>
+</section>
+<script>
+(function () {   /* ✨ Write it with Caden: fills the boxes; nothing is saved until Save proposal */
+  var button = document.querySelector('[data-proposal-write]');
+  if (!button) return;
+  var said = document.querySelector('[data-proposal-said]'), text = document.querySelector('[data-proposal-text]'), excl = document.querySelector('[data-proposal-exclusions]');
+  button.addEventListener('click', function () {
+    if ((text.value.trim() || excl.value.trim()) && !confirm('Replace what is in the boxes with a new proposal from Caden?')) return;
+    var body = new FormData(); body.append('csrf_token', {{ csrf_token()|tojson }});
+    button.disabled = true; said.textContent = 'Caden is writing the proposal (up to a minute)…';
+    fetch(button.getAttribute('data-url'), {method: 'POST', body: body, headers: {'Accept': 'application/json'}})
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (d) {
+        text.value = d.proposal || ''; excl.value = (d.exclusions || []).join('\n');
+        said.textContent = (d.how === 'ai' ? 'Written.' : 'Written from the job (the AI was not available).') + ' Check it, then Save proposal.';
+      })
+      .catch(function () { said.textContent = 'Could not write it right now: try again.'; })
+      .then(function () { button.disabled = false; });
+  });
+})();
+</script>

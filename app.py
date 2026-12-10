@@ -1331,9 +1331,20 @@ class Quote(db.Model):
     ai_heartbeat = db.Column(db.DateTime, nullable=True)                    # the last time Caden said he is still working (before each AI step)
     ai_run = db.Column(db.String(20), nullable=False, default="")
     kind = db.Column(db.String(20), nullable=False, default="residential")   # residential · commercial (1 option, no fluff)
+    exclusions_json = db.Column(db.Text, nullable=False, default="")         # 1.66.0: what the proposal does not include, one line each
+    proposal_saved_at = db.Column(db.DateTime, nullable=True)                 # 1.66.0: a person saved the proposal: a rebuild keeps its wording
     ai_stage = db.Column(db.String(200), nullable=False, default="")        # what Caden is doing now (the live view)
     rate_key = db.Column(db.String(20), nullable=False, default="standard")   # commercial: which rate on the rate sheet (standard · saturday · emergency · sunday)
     bid_review_json = db.Column(db.Text, nullable=False, default="")          # commercial: Caden's read of the bid documents {summary, watch_out, lines, title, description, bullets}           # the build allowed to write its options; a newer build or a change retires it
+
+    @property
+    def exclusions(self):
+        """1.66.0: the proposal's Exclusions (what is not included), one line each."""
+        try:
+            rows = json.loads(self.exclusions_json) if self.exclusions_json else []
+        except ValueError:
+            rows = []
+        return [str(r).strip() for r in rows if str(r).strip()] if isinstance(rows, list) else []
 
     @property
     def lighting_room(self):
@@ -2205,7 +2216,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
-        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -3407,7 +3418,8 @@ def answer_quote_message(job, quote):
                 if summary:
                     quote.messages.append(QuoteMessage(role="assistant", content=summary))
                 quote.title = plain_terms(result.get("quote_title", "")) or f"{job.title} — Service Options"
-                quote.introduction = plain_terms(result.get("introduction", ""))
+                if not quote.proposal_saved_at:            # 1.66.0: a proposal a person saved is never rewritten by a build
+                    quote.introduction = plain_terms(result.get("introduction", ""))
             db.session.commit()
         except CadenRetired:
             raise
@@ -4601,7 +4613,8 @@ def rework_quote(quote_id):
                     quote.ai_snapshot_json = serialize_quote_snapshot(quote)
                 restore_manual_quote_edits(quote, manual_snapshots)
                 quote.title = plain_terms(result.get("quote_title", "")) or quote.title
-                quote.introduction = plain_terms(result.get("introduction", ""))
+                if not quote.proposal_saved_at:
+                    quote.introduction = plain_terms(result.get("introduction", ""))
             else:
                 questions = [item.strip() for item in result.get("questions", []) if item.strip()]
                 if questions:
@@ -4764,6 +4777,8 @@ def edit_saved_quote(quote_id):
             return redirect(url_for("edit_saved_quote", quote_id=quote.id))
         quote.title = title
         quote.introduction = request.form.get("quote_introduction", "").strip()
+        if "quote_exclusions" in request.form:          # 1.66.0
+            save_exclusions(quote, request.form.get("quote_exclusions", ""))
         try:
             names = set()
             for option in quote.options:
@@ -9765,6 +9780,106 @@ def draft_quote_observations(quote_id):
     return jsonify(write_observations(db.get_or_404(Quote, quote_id)))
 
 
+# ---------------- A commercial proposal and its exclusions (1.66.0) ----------------
+# The user (Dec 10, 2026): "In generate commercial quote there needs to be an ability for writing a proposal with the ai based on the
+# job, a section for exclusions". Write it with Caden fills the page's boxes (ONE AI call, only when pressed, nothing saved); Save
+# proposal keeps them (no AI). The presentation and the client's page show the proposal and its Exclusions.
+EXCLUSIONS_MAX = 25
+PROPOSAL_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["proposal", "exclusions"],
+                   "properties": {"proposal": {"type": "string"}, "exclusions": {"type": "array", "items": {"type": "string"}}}}
+STANDARD_EXCLUSIONS = ["Patching, painting and finish repairs to walls, ceilings or floors", "Permit and utility company fees unless listed above",
+                       "Work outside normal working hours (Mon–Fri, 7:30am–5:00pm) unless listed above",
+                       "Fire alarm, low-voltage, data and security wiring", "Engineering, stamped drawings and load studies",
+                       "Asbestos, lead or other hazardous material testing or removal", "Concrete cutting, coring, trenching or excavation unless listed above",
+                       "Equipment, fixtures or devices supplied by others, and their warranty"]
+
+
+def proposal_facts(quote):
+    """What a commercial proposal is written from: the job, the site visit, the bid documents' read, the scope (never a price)."""
+    job = quote.job
+    facts = observation_facts(quote)
+    review = quote.bid_review or {}
+    facts.update({
+        "client": job.client.full_name if job.client else "", "company": (job.client.company_name if job.client else "") or "",
+        "job_title": job.title, "site_address": job.job_address, "labor_rate": dict(COMMERCIAL_RATE_KEYS).get(quote.rate_key or "standard", ""),
+        "bid_summary": review.get("summary", ""), "watch_out": [{"kind": w.get("kind"), "title": w.get("title"), "detail": w.get("detail")}
+                                                                 for w in review.get("watch_out", []) if isinstance(w, dict)][:20],
+        "lines": [f"{'%g' % line.multiplier} × {line.service_name}" for o in quote.options for line in o.lines][:60],
+        "current_proposal": quote.introduction or "", "current_exclusions": quote.exclusions})
+    return facts
+
+
+def proposal_by_rules(quote):
+    """A proposal without the AI: the job's scope in plain words, and the standard exclusions plus what the bid documents said to exclude."""
+    job = quote.job
+    option = (sorted(quote.options, key=lambda o: o.position) or [None])[-1]
+    who = (job.client.company_name or job.client.full_name) if job.client else "you"
+    scope = (option.description or option.title) if option else (job.description or job.title)
+    words = [f"Power House Electrical Solutions is pleased to submit this proposal to {who} for {job.title}"
+             + (f" at {job.job_address}" if job.job_address else "") + ".",
+             f"Scope of work: {scope.strip().rstrip('.')}." if scope else "",
+             "All work is performed by licensed electricians to the current National Electrical Code and local requirements, during "
+             "normal working hours unless noted, and the work area is left clean at the end of each day."]
+    review = quote.bid_review or {}
+    excluded = [w.get("title") for w in review.get("watch_out", []) if isinstance(w, dict) and w.get("kind") == "exclude" and w.get("title")]
+    return {"proposal": "\n\n".join(w for w in words if w), "exclusions": excluded + [e for e in STANDARD_EXCLUSIONS if e not in excluded]}
+
+
+def write_proposal(quote):
+    """{proposal, exclusions, how}: written by the AI from the job (never a price, never a promise the facts don't hold), else by the
+    rules. Never raises."""
+    if OpenAI is not None and os.environ.get("OPENAI_API_KEY"):
+        instructions = """You write a commercial electrical contractor's proposal for Power House Electrical Solutions, from the facts given.
+proposal: the proposal letter in plain professional words, 3 to 5 short paragraphs separated by a blank line: who it is for and the project,
+our understanding of the work, the scope of work we will do (what the lines and scope say, in words, never a quantity we were not given),
+how we will do it (licensed electricians, code, working hours, clean-up, coordination with the owner), and a short close. Never a price,
+rate, tax, part number or payment term; never promise a schedule, permit, warranty or anything the facts do not say. It is a
+commercial proposal: no fluff, no marketing, no homeowner language, no adjectives like premium or peace of mind; trade terms are fine.
+exclusions: 5 to 15 short lines, each something this proposal does NOT include that the owner could reasonably assume it does: anything
+the bid documents said to exclude or left unclear, work by other trades, patching and painting, permits or fees not listed, work outside
+normal hours, hazardous materials, engineering. Each line a few words, no period at the end. Keep a current exclusion that still fits."""
+        try:
+            response = ask_quote_model(OpenAI(max_retries=0), instructions=instructions, input=json.dumps(proposal_facts(quote), default=str), timeout=60,
+                                       text={"format": {"type": "json_schema", "name": "powerhouse_proposal", "schema": PROPOSAL_SCHEMA, "strict": True}})
+            found = _json_or_none(response) or {}
+            text = str(found.get("proposal") or "").strip()
+            rows = [plain_terms(str(x)).strip(" .;") for x in found.get("exclusions") or [] if str(x).strip()]
+            if text:
+                return {"proposal": text, "exclusions": rows[:EXCLUSIONS_MAX], "how": "ai"}
+        except Exception:  # noqa: BLE001
+            app.logger.exception("Writing the proposal failed; using the rules")
+    return dict(proposal_by_rules(quote), how="rules")
+
+
+def save_exclusions(quote, text):
+    rows = [line.strip(" -•\t").strip() for line in (text or "").splitlines()]
+    quote.exclusions_json = json.dumps([r[:300] for r in rows if r][:EXCLUSIONS_MAX])
+
+
+@app.route("/quotes/<int:quote_id>/proposal/write", methods=["POST"])
+@login_required
+def write_quote_proposal(quote_id):
+    """Write it with Caden: a proposal and exclusions for the page's boxes (nothing is saved until Save proposal)."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    db.session.commit()                         # never hold the database while the AI writes
+    return jsonify(write_proposal(quote))
+
+
+@app.route("/quotes/<int:quote_id>/proposal", methods=["POST"])
+@login_required
+def save_quote_proposal(quote_id):
+    """Save the proposal and its exclusions as typed (no AI)."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    quote.introduction = request.form.get("proposal", "").strip()
+    save_exclusions(quote, request.form.get("exclusions", ""))
+    quote.proposal_saved_at = datetime.utcnow()
+    db.session.commit()
+    flash("Saved the proposal and its exclusions.", "success")
+    return redirect(url_for("quote_assistant", job_id=quote.job_id) + "#proposal")
+
+
 # ---------------- Commercial quotes (1.58.0): the rate sheet, bid documents, where each price came from ----------------
 COMMERCIAL_RATE_KEYS = [("standard", "Standard (Mon–Fri, 7:30am–5:00pm)"), ("saturday", "Saturday (time-and-a-half)"),
                         ("emergency", "Emergency (time-and-a-half)"), ("sunday", "Sunday or observed holiday (double time)")]
@@ -13787,6 +13902,8 @@ with app.app_context():
     add_column_if_missing("service_tool", "rental_cost", "FLOAT NOT NULL DEFAULT 0")
     add_column_if_missing("price_sync_run", "only_zero_prices", "BOOLEAN NOT NULL DEFAULT 0")
     add_column_if_missing("service", "markets", "VARCHAR(20) NOT NULL DEFAULT 'both'")
+    add_column_if_missing("quote", "exclusions_json", "TEXT NOT NULL DEFAULT ''")
+    add_column_if_missing("quote", "proposal_saved_at", "DATETIME")
     db.session.commit()
     db.create_all()
     # Quoting looks only at confirmed, priced items: an index keeps those searches quick however big Cooper's catalog gets

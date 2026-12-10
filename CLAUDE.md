@@ -224,3 +224,12 @@ the top of the Service form (`market_residential` / `market_commercial`, saved o
 and copied by Duplicate. Everything a quote pulls Services from goes through `services_for(quote)` (that market's and both, by `Quote.kind`):
 Caden's library, Needs a price, the pricing repair, the quote page's searches (`find_pricing_items?market=`), and saving Caden's picks;
 adding a Service by hand checks `service_fits`. The Service library filters and badges by market. `tests/test_service_markets.py`.
+
+## A commercial proposal and its Exclusions (1.66.0, the user, Dec 10, 2026: "In generate commercial quote there needs to be an ability for writing a proposal with the ai based on the job, a section for exclusions")
+A commercial draft has a Proposal panel (`_quote_commercial.html`, `#proposal`): **Write it with Caden** (`write_quote_proposal`, ONE AI call
+only when pressed, after a commit: `write_proposal`, `PROPOSAL_SCHEMA`, from `proposal_facts`: the job, company, site visit, bid review and the
+lines' quantities and names, never a price; without the AI `proposal_by_rules` + the bid review's 'exclude' items + `STANDARD_EXCLUSIONS`) fills
+the boxes, nothing saved; **Save proposal** (`save_quote_proposal`, no AI) keeps the proposal as `Quote.introduction` and the exclusions as
+`Quote.exclusions_json` (`save_exclusions`, one per line, `EXCLUSIONS_MAX`) and sets `Quote.proposal_saved_at`, after which a Caden rebuild never
+rewrites the introduction. The presentation draws the proposal paragraph by paragraph and an Exclusions box; the client's page lists them
+("Not included"); the manual editor edits both (`quote_exclusions`, any quote). `tests/test_commercial_proposal.py`.
