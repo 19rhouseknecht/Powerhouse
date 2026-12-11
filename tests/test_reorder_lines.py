@@ -47,7 +47,7 @@ with sync_playwright() as pw:
     page.goto(base + edit_url)
     rows = page.locator("#saved-lines-%d .saved-line-row" % top_id)
     def order():
-        return rows.locator("input").evaluate_all("xs => xs.map(x => x.value)")
+        return rows.locator("input:not([type=hidden])").evaluate_all("xs => xs.map(x => x.value)")
     # drag the permit (last) to the top
     rows.nth(0).scroll_into_view_if_needed()
     page.evaluate("window.scrollBy(0, 200)")

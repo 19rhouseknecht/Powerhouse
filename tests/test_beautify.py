@@ -81,7 +81,7 @@ with sync_playwright() as pw:
     page.click("[data-beautify-all]")
     page.locator(".saved-line-row input.just-beautified").first.wait_for(timeout=8000)
     page.wait_for_function("document.querySelectorAll('.saved-line-row input.just-beautified').length === 9", timeout=8000)
-    values = page.locator(".saved-line-row input").evaluate_all("xs => xs.map(x => x.value)")
+    values = page.locator(".saved-line-row input:not([type=hidden])").evaluate_all("xs => xs.map(x => x.value)")
     check(values.count("Detailed upgrade to a new 200-amp electrical panel") == 3, "Beautify all rewrites every option's line items on the page")
     page.click("button:has-text('Save manual changes')")
     page.wait_for_load_state()

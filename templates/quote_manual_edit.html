@@ -35,7 +35,7 @@
   var url = {{ url_for('beautify_quote_lines', quote_id=quote.id)|tojson }}, csrf = {{ csrf_token()|tojson }};
   function beautify(button) {
     var id = button.getAttribute('data-beautify'), said = document.querySelector('[data-beautify-said="' + id + '"]');
-    var inputs = Array.prototype.slice.call(document.querySelectorAll('#saved-lines-' + id + ' input')).filter(function (i) { return i.value.trim(); });
+    var inputs = Array.prototype.slice.call(document.querySelectorAll('#saved-lines-' + id + ' input:not([type=hidden])')).filter(function (i) { return i.value.trim(); });
     if (!inputs.length) { said.textContent = 'No line items to beautify yet.'; return Promise.resolve(); }
     var section = button.closest('.saved-option-editor');
     var title = section.querySelector('[name^="option_title_"]'), description = section.querySelector('[name^="option_description_"]');
