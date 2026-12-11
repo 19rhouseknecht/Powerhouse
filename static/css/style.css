@@ -2576,3 +2576,9 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .paste-table .paste-drop input { width:auto; padding:0; margin:0; }
 .paste-table tr.paste-same, .paste-table tr.paste-twice { opacity:.7; }
 @media (max-width: 1250px) { .paste-review { grid-template-columns:1fr; } .paste-chat { position:static; } }
+/* 1.83.0: a Service's proposed and calculated labor time */
+.labor-calc { padding:10px 12px; border:1px solid var(--border); border-radius:9px; background:var(--panel-2); }
+.labor-calc p { margin:0 0 6px; }
+.labor-calc-missing, .svc-part-labor-none { color:#f59e0b; }
+.svc-part-labor { display:block; color:var(--muted); font-size:11px; }
+.svc-labor-compare { display:block; color:var(--muted); font-size:11px; font-weight:400; }

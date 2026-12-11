@@ -15,7 +15,13 @@
     <label>Sort order<input type="number" name="option_sort" min="0" max="9990" step="1" value="{{ form.get('option_sort', service.option_sort) }}"></label>
     <small class="muted">Higher is more premium (10, 20, 30 …): Caden puts the higher options in the upper tiers. Other options: {% for o in service_options(service) if o.id != service.id %}<a href="{{ url_for('edit_service', service_id=o.id) }}">{{ option_label(o) }} ({{ o.option_sort }})</a>{{ ', ' if not loop.last }}{% endfor %}</small></div>{% endif %}
   {% if return_quote_id %}<input type="hidden" name="return_quote_id" value="{{ return_quote_id }}"><input type="hidden" name="return_missing_key" value="{{ return_missing_key }}">{% endif %}
-  <section class="panel form-section"><div class="form-section-number">1</div><div class="form-section-content"><h2>Service details</h2><p class="muted">Give the service a clear name and describe what makes this version different.</p><div class="form-grid"><label class="wide">Service name<input name="name" required value="{{ form.get('name', service.name if service else '') }}" placeholder="200A Service Upgrade — PVC"></label><label>Category<input name="category" value="{{ form.get('category', service.category if service else '') }}" placeholder="Service Upgrades"></label><label>Example quantity<input name="example_quantity" value="{{ form.get('example_quantity', service.example_quantity if service else '1 complete service') }}" placeholder="1 complete service"></label><label>Estimated labor hours<input type="number" min="0" step="0.25" name="estimated_labor_hours" value="{{ form.get('estimated_labor_hours', service.estimated_labor_hours if service else '0') }}" placeholder="8"></label><label class="wide">Description<textarea name="description" rows="4" placeholder="What is included, when this option is used, and important scope notes…">{{ form.get('description', service.description if service else '') }}</textarea></label></div></div></section>
+  <section class="panel form-section"><div class="form-section-number">1</div><div class="form-section-content"><h2>Service details</h2><p class="muted">Give the service a clear name and describe what makes this version different.</p><div class="form-grid"><label class="wide">Service name<input name="name" required value="{{ form.get('name', service.name if service else '') }}" placeholder="200A Service Upgrade — PVC"></label><label>Category<input name="category" value="{{ form.get('category', service.category if service else '') }}" placeholder="Service Upgrades"></label><label>Example quantity<input name="example_quantity" value="{{ form.get('example_quantity', service.example_quantity if service else '1 complete service') }}" placeholder="1 complete service"></label><label>Proposed time (hours)<input type="number" min="0" step="0.25" name="estimated_labor_hours" value="{{ form.get('estimated_labor_hours', service.estimated_labor_hours if service else '0') }}" placeholder="8"><small>the hours you typed for the whole service</small></label>
+<div class="labor-calc wide" data-labor-calc>
+  <input type="hidden" name="labor_sent" value="1">
+  <p><strong>Calculated time:</strong> <span data-labor-calc-hours>{{ '%g'|format((service.calculated_labor_hours if service else 0)|round(3)) }}</span> hr <small class="muted">each part's quantity × its labor hr / unit (below).</small>
+  <br><small class="labor-calc-missing" data-labor-calc-missing {% if not (service and service.parts_without_labor) %}hidden{% endif %}>No labor time yet: {{ service.parts_without_labor|map(attribute='current_name')|join(', ') if service else '' }}.</small></p>
+  <label class="check-line"><input type="checkbox" name="use_calculated_labor" value="1" {{ 'checked' if (form.get('use_calculated_labor') if form else (service and service.use_calculated_labor)) }}> Quotes use the calculated time</label>
+  <small class="muted">Off: quotes charge the proposed time. On: quotes charge the calculated time, and taking a part off a quote takes its time with it.</small></div><label class="wide">Description<textarea name="description" rows="4" placeholder="What is included, when this option is used, and important scope notes…">{{ form.get('description', service.description if service else '') }}</textarea></label></div></div></section>
   <section class="panel form-section"><div class="form-section-number">2</div><div class="form-section-content"><div class="section-title"><div><h2>Materials & items</h2><p class="muted">Start typing to reuse a Pricing Sheet item. New items are added to the Pricing Sheet automatically.</p></div></div><div class="repeater" id="items-rows">
     {% if service and service.items %}{% for item in service.items %}{% include '_item_row.html' %}{% endfor %}{% else %}{% include '_item_row.html' %}{% endif %}
   </div><button class="btn btn-secondary repeater-add-bottom" type="button" data-add-row="items">＋ Add another item</button></div></section>
@@ -66,6 +72,28 @@
 <template id="step-row-template">{% with key='KEY', number='N', step=none, title='', body='' %}{% include '_step_row.html' %}{% endwith %}</template>
 <template id="item-row-template">{% include '_item_row.html' %}</template><template id="tool-row-template">{% include '_tool_row.html' %}</template>
 <script id="pricing-find" type="application/json">{{ url_for('find_pricing_items', items=1, unpriced=1)|tojson }}</script>{# the item box searches the Pricing Sheet as you type: the whole sheet is too big to send with the page #}
+<script>
+(function () {           /* 1.83.0: the calculated time follows the parts' quantities and labor boxes as they are typed */
+  var box = document.querySelector("[data-labor-calc]"), rows = document.getElementById("items-rows");
+  if (!box || !rows) return;
+  var hours = box.querySelector("[data-labor-calc-hours]"), missing = box.querySelector("[data-labor-calc-missing]");
+  function sum() {
+    var total = 0, none = [];
+    rows.querySelectorAll(".item-row").forEach(function (row) {
+      var name = (row.querySelector(".item-name-input") || {}).value || "";
+      if (!name.trim()) return;
+      var qty = parseFloat((row.querySelector('input[name="item_quantity[]"]') || {}).value) || 0;
+      var labor = parseFloat((row.querySelector(".item-labor-input") || {}).value) || 0;
+      if (!labor) none.push(name.trim());
+      total += qty * labor;
+    });
+    hours.textContent = String(Math.round(total * 1000) / 1000);
+    if (missing) { missing.hidden = !none.length; missing.textContent = "No labor time yet: " + none.join(", ") + "."; }
+  }
+  rows.addEventListener("input", sum); rows.addEventListener("change", sum); rows.addEventListener("click", function () { setTimeout(sum, 0); });
+  new MutationObserver(sum).observe(rows, {childList: true});
+})();
+</script>
 <script id="tool-catalog" type="application/json">{{ tool_catalog|map_tools|tojson }}</script>
 <script>
 (function () {           /* step-by-step instructions: the switch, add / remove / move steps, and step pictures made smaller before sending */
