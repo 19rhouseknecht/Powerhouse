@@ -2537,3 +2537,15 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .autosave-said { display:inline-block; min-height:1.2em; margin-right:10px; font-size:13px; color:var(--muted); }
 .autosave-said.is-ok { color:#86efac; }
 .autosave-said.is-bad { color:#fca5a5; }
+/* 1.80.0: Store in memory on a saved quote */
+.memory-store { position:relative; }
+.memory-store > summary { list-style:none; cursor:pointer; color:#57534e; font-size:11px; }
+.memory-store > summary::-webkit-details-marker { display:none; }
+.memory-store .memory-box { position:absolute; right:0; top:24px; z-index:30; width:340px; padding:14px; background:#fff; color:#292524; border:1px solid #d6d3d1; border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.15); font-size:12px; }
+.memory-store .memory-box p { margin:0 0 10px; color:#57534e; line-height:1.45; }
+.memory-store .memory-box label { display:grid; gap:4px; font-weight:600; }
+.memory-store .memory-box textarea { width:100%; font:inherit; font-weight:400; color:#292524; background:#fafaf9; border:1px solid #d6d3d1; border-radius:6px; padding:6px; }
+.memory-store .memory-box .btn { margin-top:8px; }
+.memory-store .memory-forget { margin-top:8px; color:#b91c1c !important; text-decoration:underline; }
+@media print { .memory-store { display:none; } }
+.presentation-controls .memory-store .memory-box .btn-primary { background:#292524; color:#fff; padding:7px 12px; border-radius:6px; font-size:12px; }

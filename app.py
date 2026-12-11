@@ -1498,6 +1498,26 @@ class QuoteMessage(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
 
 
+# 1.80.0 (the user, Dec 11, 2026: "i want the ability on a quote that i have saved to be able to give "store in memory" button so that our ai can see
+# what was described, what was produced, how the final client facing wording looks, etc to help fix future quotes generated"):
+# a saved quote kept for Caden as an example. Stored only by a person's press; read by Caden's build (no extra AI call): the few most like the job.
+class QuoteMemory(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    quote_id = db.Column(db.Integer, db.ForeignKey("quote.id"), nullable=False, index=True)
+    kind = db.Column(db.String(20), nullable=False, default="residential")
+    title = db.Column(db.String(200), nullable=False, default="")
+    request = db.Column(db.Text, nullable=False, default="")      # what was described
+    produced = db.Column(db.Text, nullable=False, default="")     # the options and their lines (never a price)
+    wording = db.Column(db.Text, nullable=False, default="")      # what the client reads
+    note = db.Column(db.Text, nullable=False, default="")         # the office's words: what to keep or do better
+    words = db.Column(db.Text, nullable=False, default="")        # for finding the ones like a new job
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    stored_by_user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    stored_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    quote = db.relationship("Quote")
+
+
 class ManualQuoteUpload(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     quote_id = db.Column(db.Integer, db.ForeignKey("quote.id"), nullable=False, index=True)
@@ -2439,7 +2459,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "kohler_upload":"view_pricing", "kohler_review":"view_pricing", "kohler_apply":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting", "resize_line_generator":"view_quoting", "make_generator_size":"view_services",
-        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -5494,6 +5514,122 @@ def reopen_quote(quote_id):
     return redirect(url_for("quote_assistant", job_id=quote.job_id))
 
 
+MEMORY_PICK = 3            # stored quotes Caden sees on a build, the ones most like the job
+MEMORY_CHARS = 3500        # of each
+MEMORY_LOOK = 400          # newest stored quotes compared
+MEMORY_MIN_SHARED = 2      # words a stored quote shares with the job before it is shown
+MEMORY_SKIP = set("the and for with from this that are was were will can our your you his her their its not but all any has have had into onto "
+                  "out per new old one two three four five six use used need needs needed want wants please also just like about over under "
+                  "home house job quote option options client customer work install installation installed".split())
+
+
+def memory_words(*texts):
+    words = set()
+    for text in texts:
+        for w in re.findall(r"[a-z0-9]+(?:/[0-9]+)?", str(text or "").lower()):
+            if len(w) >= 3 and w not in MEMORY_SKIP and not w.isdigit():
+                words.add(word_stem(w))
+    return words
+
+
+def quote_memory_parts(quote):
+    """What a stored quote says: (title, request, produced, wording, words). Never a price."""
+    job = quote.job
+    asked = [m.content.strip() for m in sorted(quote.messages, key=lambda m: m.id or 0)
+             if m.role == "user" and m.content and not m.content.startswith("Manual option edit")]
+    request_text = "\n".join(filter(None, [f"Job: {job.title}" if job and job.title else "", f"Request: {job.description}" if job and job.description else "",
+                                            *("Said: " + a for a in asked)]))[:4000]
+    inspection = OnsiteInspection.query.filter_by(job_id=job.id).order_by(OnsiteInspection.updated_at.desc()).first() if job else None
+    if inspection:
+        seen = "; ".join(filter(None, [str(inspection.observations or "").strip(), str(inspection.client_priorities or "").strip()]))
+        if seen:
+            request_text = (request_text + "\nSite visit: " + seen)[:4500]
+    produced, wording = [], []
+    if quote.introduction:
+        wording.append("Introduction: " + quote.introduction.strip())
+    if getattr(quote, "scope_of_work", ""):
+        wording.append("Scope of work: " + quote.scope_of_work.strip())
+    for option in sorted(quote.options, key=lambda o: o.position or 0):
+        rows = [f"  - {'%g' % (line.multiplier or 0)} × {line.service_name}{' (Service)' if line.service_id else ''}" for line in option.lines]
+        produced.append(f"{option.tier} — {option.title}:\n" + "\n".join(rows or ["  (no lines)"]))
+        said = [f"{option.tier} — {option.title}"]
+        if option.description:
+            said.append("  " + option.description.strip())
+        said += ["  • " + b for b in option.bullets] + ["  • " + t for t in option.info_lines]
+        wording.append("\n".join(said))
+    if quote.exclusions:
+        wording.append("Not included: " + "; ".join(quote.exclusions))
+    title = ((quote.title or "") or (job.title if job else "") or f"Quote {quote.id}")[:200]
+    words = memory_words(title, job.description if job else "", *asked, *(line.service_name for o in quote.options for line in o.lines))
+    return title, request_text, "\n".join(produced)[:6000], "\n\n".join(wording)[:6000], " ".join(sorted(words))
+
+
+def quote_memories_for(job, quote, text=""):
+    """The stored quotes most like this job (same kind; sharing at least MEMORY_MIN_SHARED words), MEMORY_PICK at most. One query."""
+    want = memory_words(getattr(job, "title", ""), getattr(job, "description", ""), text)
+    if not want:
+        return []
+    rows = (QuoteMemory.query.filter(QuoteMemory.active.is_(True), QuoteMemory.kind == (getattr(quote, "kind", "") or "residential"),
+                                     QuoteMemory.quote_id != getattr(quote, "id", 0))
+            .order_by(QuoteMemory.updated_at.desc()).limit(MEMORY_LOOK).all())
+    scored = [(len(want & set(r.words.split())), r) for r in rows]
+    scored = [(n, r) for n, r in scored if n >= MEMORY_MIN_SHARED]
+    scored.sort(key=lambda p: (-p[0], -(p[1].updated_at.timestamp() if p[1].updated_at else 0)))
+    return [r for _, r in scored[:MEMORY_PICK]]
+
+
+def memory_prompt(memories):
+    if not memories:
+        return ""
+    blocks = []
+    for r in memories:
+        text = (f"STORED QUOTE — {r.title}\nWHAT WAS DESCRIBED:\n{r.request}\nWHAT WAS BUILT:\n{r.produced}\nWHAT THE CLIENT READ:\n{r.wording}"
+                + (f"\nTHE OFFICE'S NOTE: {r.note}" if r.note else ""))
+        blocks.append(text[:MEMORY_CHARS])
+    return ("QUOTES THE OFFICE STORED IN MEMORY (finished quotes for jobs like this one: follow how they were scoped, which Services they used, "
+            "how the tiers stepped up and how the client wording reads, and any note from the office. They are examples, not this job: "
+            "use this job's own request and quantities, and never a price):\n" + "\n\n".join(blocks) + "\n")
+
+
+@app.route("/quotes/<int:quote_id>/memory", methods=["POST"])
+@login_required
+def store_quote_memory(quote_id):
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    back = url_for("quote_presentation", quote_id=quote.id)
+    if quote.status == "draft":
+        flash("Save the quote first: only a saved quote can be stored in memory.", "error")
+        return redirect(url_for("quote_assistant", job_id=quote.job_id))
+    title, request_text, produced, wording, words = quote_memory_parts(quote)
+    row = QuoteMemory.query.filter_by(quote_id=quote.id).first()
+    if row is None:
+        row = QuoteMemory(quote_id=quote.id, stored_by_user_id=current_user.id)
+        db.session.add(row)
+    row.kind = quote.kind or "residential"
+    row.title, row.request, row.produced, row.wording, row.words = title, request_text, produced, wording, words
+    row.note = request.form.get("note", "").strip()[:2000]
+    row.active = True
+    row.stored_by_user_id = current_user.id
+    row.updated_at = datetime.utcnow()
+    db.session.commit()
+    flash("Stored in Caden's memory: he will see this quote as an example on jobs like it.", "success")
+    return redirect(back)
+
+
+@app.route("/quotes/<int:quote_id>/memory/forget", methods=["POST"])
+@login_required
+def forget_quote_memory(quote_id):
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    row = QuoteMemory.query.filter_by(quote_id=quote.id).first()
+    if row is not None and row.active:
+        row.active = False                       # kept, never deleted; Store in memory brings it back
+        row.updated_at = datetime.utcnow()
+        db.session.commit()
+        flash("Caden no longer uses this quote as an example.", "success")
+    return redirect(url_for("quote_presentation", quote_id=quote.id))
+
+
 @app.route("/quotes/<int:quote_id>")
 @login_required
 def quote_presentation(quote_id):
@@ -5504,7 +5640,8 @@ def quote_presentation(quote_id):
     if view not in {"with-pricing", "without-pricing"}:
         view = "with-pricing"
     show_obs = request.args.get("obs", "1") != "0"
-    return render_template("quote_presentation.html", quote=quote, show_pricing=view == "with-pricing", view=view, show_obs=show_obs)
+    memory = QuoteMemory.query.filter_by(quote_id=quote.id).first()
+    return render_template("quote_presentation.html", quote=quote, show_pricing=view == "with-pricing", view=view, show_obs=show_obs, memory=memory)
 
 
 def set_typed_price(option, price):
@@ -11957,6 +12094,8 @@ def build_ai_quote_response(job, quote):
         watch = [f"{w.get('kind')}: {w.get('title')}" for w in (quote.bid_review or {}).get("watch_out") or []][:30]
         bid = (f"BID DOCUMENTS (the owner's RFQ / scope of work; build the scope from them):\n{bid_documents_text(quote, cap=40000)}\n"
                + (f"WHAT TO LOOK OUT FOR (already found): {json.dumps(watch)}\n" if watch else ""))
+    said = " ".join(msg.content for msg in getattr(quote, "messages", []) if msg.role == "user" and not msg.content.startswith("Manual option edit"))
+    memory = memory_prompt(quote_memories_for(job, quote, said))     # 1.80.0: the stored quotes most like this job (no AI call)
     instructions = f"""You are Caden, the quoting assistant for Power House Electrical Solutions.
 {build_agent_context(agent)[:12000]}
 
@@ -11978,7 +12117,7 @@ GENERATOR_WORK (saved on this job from Generators -> Sizing / Upgrading):
 {generator_context(job) or "Nothing saved for this job."}
 When the request involves a generator, build the generator scope from GENERATOR_WORK (the model, the transfer switch, the wire,
 ground, conduit and gas pipe sizes it lists, the pad, the rip-out of an old unit) and say you used it; otherwise ignore it.
-{golden}{bid}SERVICE_LIBRARY:
+{golden}{bid}{memory}SERVICE_LIBRARY:
 {json.dumps(services)}"""
     option = {"type": "object", "additionalProperties": False, "required": ["tier", "title", "description", "bullets", "services", "parts"], "properties": {
         "tier": {"type": "string", "enum": tiers}, "title": {"type": "string"}, "description": {"type": "string"},
