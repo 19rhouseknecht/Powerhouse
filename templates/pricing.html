@@ -36,6 +36,19 @@
 </dialog>{% endif %}
 <aside class="cooper-bot-window" data-cooper-bot data-status-url="{% if active_sync %}{{ url_for('cooper_sync_status', batch_id=active_sync.batch_id) }}{% endif %}" {{ '' if active_sync else 'hidden' }}><div class="cooper-bot-head"><span class="bot-pulse"></span><div><strong>Cooper price activity</strong><small>Live status from your office listener</small></div><button type="button" data-bot-close>×</button></div><div class="cooper-progress"><span data-bot-progress></span></div><div class="cooper-bot-log" data-bot-log><p>Waiting for activity…</p></div><a class="btn btn-primary btn-small" data-bot-preview hidden>Review proposed prices</a></aside>
 
+<details class="panel kohler-upload-panel" id="kohler">
+  <summary>⇪ Upload Kohler's price list</summary>
+  <form method="POST" action="{{ url_for('kohler_upload') }}" enctype="multipart/form-data" class="pricing-form kohler-upload-form" data-busy="Reading Kohler's price list…">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <p class="muted grow">Kohler's Residential Generator and Aftermarket Parts Price List (.xlsx): generators, transfer switches and accessories are added or
+    updated by their Kohler part number (US tabs). You see everything it would change before anything is applied.</p>
+    <label class="grow">Price list (.xlsx)<input type="file" name="price_list" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
+    <label>Price to use<select name="column">{% for key, label in kohler_price_choices %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
+    <label>× Multiplier<input type="number" name="multiplier" min="0.01" max="5" step="any" placeholder="1" title="Your dealer multiplier, e.g. 0.62. Blank = the price as listed."><small>blank = as listed</small></label>
+    <label class="grow">Aftermarket parts<select name="parts">{% for key, label in kohler_parts_choices %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
+    <button class="btn btn-primary" type="submit">Read it and review</button>
+  </form>
+</details>
 <details class="panel add-price-panel" id="add-item" open>
   <summary>＋ Add pricing item</summary>
   <form method="POST" action="{{ url_for('create_price_item') }}" class="pricing-form">

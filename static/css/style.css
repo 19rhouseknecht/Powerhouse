@@ -2521,3 +2521,11 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .manual-new-line .new-line-name { position:relative; }
 .manual-new-line .new-line-said { grid-column:1/-1; color:var(--muted) !important; }
 .new-line-own { font-style:italic; }
+/* 1.78.0: Kohler's price list */
+.kohler-upload-form p { margin:0; flex-basis:100%; }
+.kohler-counts { display:flex; flex-wrap:wrap; gap:8px 18px; margin:0 0 14px; }
+.kohler-counts span { padding:6px 12px; border:1px solid var(--border); border-radius:999px; }
+.kohler-table td small.up { color:#f87171; } .kohler-table td small.down { color:#4ade80; }
+.kohler-table code { font-size:12px; }
+.kohler-all { display:flex; align-items:center; gap:6px; }
+.kohler-apply { position:sticky; bottom:0; padding:12px 0; background:var(--bg); align-items:center; }

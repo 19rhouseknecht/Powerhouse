@@ -566,3 +566,5 @@
 @media (max-width:700px) {
   :where(html[data-theme="modern"]) .svc-line-parts tr.svc-row { border-bottom: 1px solid #eae8f3; }
 }
+:where(html[data-theme="modern"]) .kohler-table td small.up { color: #810303; }
+:where(html[data-theme="modern"]) .kohler-table td small.down { color: #1db956; }

@@ -16,6 +16,7 @@ import lighting
 import scheduling
 import billing
 import quickbooks as qbo
+import pricelists
 from difflib import SequenceMatcher
 from functools import wraps
 from urllib.parse import quote as url_quote, quote_plus, urljoin, urlsplit
@@ -2367,7 +2368,7 @@ def enforce_role_permissions():
     if request.endpoint in admin_endpoints and not (current_user.role and current_user.role.is_admin):
         abort(403)
     permission_by_endpoint = {
-        "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
+        "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "kohler_upload":"view_pricing", "kohler_review":"view_pricing", "kohler_apply":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting", "resize_line_generator":"view_quoting", "make_generator_size":"view_services",
         "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
@@ -2524,8 +2525,169 @@ def pricing_sheet():
     last_catalog = PriceSyncRun.query.filter_by(mode="catalog").order_by(PriceSyncRun.id.desc()).first()
     return render_template("pricing.html", items=items, categories=categories, suppliers=suppliers, search=search, selected_category=category, selected_supplier=supplier, selected_unit=unit, selected_sort=sort, selected_direction=direction, review_duplicates=review_duplicates, duplicate_pairs=duplicate_pairs, labor_rate=get_labor_rate(), tool_count=ToolCatalog.query.filter_by(active=True).count(), active_sync=active_sync, latest_sync=latest_sync,
                            total_items=total_items, page=page, page_count=page_count, page_args=page_args, unconfirmed_count=unconfirmed_count,
-                           unconfirmed_label=UNCONFIRMED, caden_unconfirmed=caden_uses_unconfirmed(), catalog_batch=CATALOG_BATCH, catalog_batch_max=CATALOG_BATCH_MAX, last_catalog=last_catalog, catalog_done_count=len(catalog_done()))
+                           unconfirmed_label=UNCONFIRMED, caden_unconfirmed=caden_uses_unconfirmed(), kohler_price_choices=KOHLER_PRICE_CHOICES, kohler_parts_choices=KOHLER_PARTS_CHOICES, catalog_batch=CATALOG_BATCH, catalog_batch_max=CATALOG_BATCH_MAX, last_catalog=last_catalog, catalog_done_count=len(catalog_done()))
 
+
+# ---- 1.78.0: Kohler's price list uploaded on the Pricing Sheet (the user, Dec 11, 2026: "on the pricing sheet id like to be able to uplaod
+# this document to add / update kohler generator pricing to the sheet"). Upload -> a review of what would be added and what would change ->
+# Apply (a person's press) writes only the ticked rows. Never deletes, never changes an item's name, labor or category.
+KOHLER_SUPPLIER = "Kohler"
+KOHLER_PRICE_CHOICES = [("list", "List Price"), ("net", "Net Price"), ("msrp", "MSRP"), ("map", "MAP")]
+KOHLER_PARTS_CHOICES = [("existing", "Update only the parts already on the Pricing Sheet"), ("skip", "Skip the Aftermarket Parts tab"),
+                        ("all", "Add every aftermarket part (thousands)")]
+KOHLER_KEEP = 10
+
+
+def kohler_dir():
+    path = os.path.join(app.instance_path, "pricelists")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def kohler_existing():
+    """{part number (upper): PriceItem} for every active item that carries a Kohler part number (its supplier part, Cooper's part
+    number field, or "(PART)" at the end of its name)."""
+    found = {}
+    rows = db.session.query(SupplierPartNumber.part_number, PriceItem).join(PriceItem).filter(
+        PriceItem.active.is_(True), db.func.lower(SupplierPartNumber.supplier).like("kohler%")).all()
+    for number, item in rows:
+        found.setdefault(number.strip().upper(), item)
+    for item in PriceItem.query.filter(PriceItem.active.is_(True), db.or_(PriceItem.name.ilike("%kohler%"), PriceItem.cooper_part_number != "")).all():
+        tail = re.search(r"\(([A-Za-z0-9][A-Za-z0-9\-./]{2,59})\)\s*$", item.name or "")
+        if tail and "kohler" in item.name.lower():
+            found.setdefault(tail.group(1).upper(), item)
+        if item.cooper_part_number:
+            found.setdefault(item.cooper_part_number.strip().upper(), item)
+    return found
+
+
+def kohler_plan(rows, column, multiplier, parts_mode):
+    """What the upload would do: [{part, name, category, price, item_id, old_price, action}] with action new · change · same · skip."""
+    existing = kohler_existing()
+    plan = []
+    for row in rows:
+        if row["kind"] == "part" and parts_mode == "skip":
+            continue
+        price = pricelists.pick_price(row, column, multiplier)
+        if price is None and row.get("net"):
+            price = round(row["net"], 2)          # a row priced only by Net ("multiplier does not apply"): Kohler's own figure
+        if price is None:
+            continue
+        item = existing.get(row["part"].upper())
+        if item is None:
+            action = "skip" if row["kind"] == "part" and parts_mode == "existing" else "new"
+        else:
+            action = "same" if abs((item.price or 0) - price) < 0.005 else "change"
+        plan.append({"part": row["part"], "name": row["name"], "category": row["category"], "kind": row["kind"], "price": price,
+                     "item_id": item.id if item else None, "item_name": item.name if item else "", "old_price": item.price if item else None,
+                     "action": action})
+    return plan
+
+
+def kohler_load(token):
+    if not re.fullmatch(r"[a-f0-9]{24}", token or ""):
+        abort(404)
+    path = os.path.join(kohler_dir(), f"kohler-{token}.json")
+    if not os.path.exists(path):
+        abort(404)
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle), path
+
+
+@app.route("/quoting/pricing/kohler", methods=["POST"])
+@login_required
+def kohler_upload():
+    check_csrf()
+    upload = request.files.get("price_list")
+    column = request.form.get("column", "list")
+    column = column if column in dict(KOHLER_PRICE_CHOICES) else "list"
+    parts_mode = request.form.get("parts", "existing")
+    parts_mode = parts_mode if parts_mode in dict(KOHLER_PARTS_CHOICES) else "existing"
+    multiplier = _num(request.form.get("multiplier"), 1) or 1
+    back = url_for("pricing_sheet") + "#kohler"
+    if not upload or not upload.filename:
+        flash("Choose Kohler's price list (.xlsx) to upload.", "error")
+        return redirect(back)
+    if not upload.filename.lower().endswith(".xlsx"):
+        flash("Upload the price list as Kohler sends it: an Excel .xlsx file.", "error")
+        return redirect(back)
+    if not 0 < multiplier <= 5:
+        flash("The multiplier is what Kohler's price is multiplied by (0.62 for 62%); it must be above 0 and at most 5.", "error")
+        return redirect(back)
+    data = upload.read(30 * 1024 * 1024 + 1)
+    if len(data) > 30 * 1024 * 1024:
+        flash("That file is over 30 MB.", "error")
+        return redirect(back)
+    try:
+        rows = pricelists.kohler_rows(pricelists.read_xlsx(data))
+    except pricelists.PriceListError as error:
+        flash(str(error), "error")
+        return redirect(back)
+    plan = kohler_plan(rows, column, multiplier, parts_mode)
+    token = secrets.token_hex(12)
+    record = {"token": token, "made_at": datetime.utcnow().isoformat(timespec="seconds"), "by": current_user.username,
+              "file": secure_filename(upload.filename)[:120], "column": column, "multiplier": multiplier, "parts": parts_mode, "applied_at": "", "plan": plan}
+    with open(os.path.join(kohler_dir(), f"kohler-{token}.json"), "w", encoding="utf-8") as handle:
+        json.dump(record, handle)
+    kept = sorted((f for f in os.listdir(kohler_dir()) if f.startswith("kohler-")), key=lambda f: os.path.getmtime(os.path.join(kohler_dir(), f)))
+    for old in kept[:-KOHLER_KEEP]:
+        os.remove(os.path.join(kohler_dir(), old))
+    return redirect(url_for("kohler_review", token=token))
+
+
+@app.route("/quoting/pricing/kohler/<token>")
+@login_required
+def kohler_review(token):
+    record, _path = kohler_load(token)
+    plan = record["plan"]
+    groups = {a: [(i, r) for i, r in enumerate(plan) if r["action"] == a] for a in ("new", "change", "same", "skip")}
+    return render_template("kohler_review.html", record=record, groups=groups, price_choices=dict(KOHLER_PRICE_CHOICES),
+                           parts_choices=dict(KOHLER_PARTS_CHOICES))
+
+
+@app.route("/quoting/pricing/kohler/<token>/apply", methods=["POST"])
+@login_required
+def kohler_apply(token):
+    check_csrf()
+    record, path = kohler_load(token)
+    if record.get("applied_at"):
+        flash("This upload was already applied.", "error")
+        return redirect(url_for("kohler_review", token=token))
+    ticked = {int(i) for i in request.form.getlist("take") if str(i).isdigit()}
+    plan = record["plan"]
+    added = changed = 0
+    stamp = f"{datetime.utcnow():%b %-d, %Y}"
+    for i in sorted(ticked):
+        if i >= len(plan):
+            continue
+        row = plan[i]
+        if row["action"] == "change":
+            item = db.session.get(PriceItem, row["item_id"])
+            if item is None or not item.active:
+                continue
+            item.price = row["price"]
+            if not any(p.supplier.lower().startswith("kohler") and p.part_number.upper() == row["part"].upper() for p in item.supplier_parts):
+                item.supplier_parts.append(SupplierPartNumber(supplier=KOHLER_SUPPLIER, part_number=row["part"]))
+            changed += 1
+        elif row["action"] == "new":
+            lookup = normalize_item_name(row["name"])
+            if PriceItem.query.filter_by(lookup_key=lookup).first() is not None:
+                continue
+            item = PriceItem(name=row["name"], lookup_key=lookup, category=row["category"], unit="ea", price=row["price"], labor_hours_per_unit=0,
+                             cooper_part_number="", active=True, notes=f"Added from Kohler's price list {stamp}")
+            item.supplier_parts.append(SupplierPartNumber(supplier=KOHLER_SUPPLIER, part_number=row["part"]))
+            db.session.add(item)
+            added += 1
+        if (added + changed) % 500 == 0:
+            db.session.flush()
+    record["applied_at"] = datetime.utcnow().isoformat(timespec="seconds")
+    record["applied"] = {"added": added, "changed": changed}
+    db.session.commit()
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(record, handle)
+    flash(f"Kohler's prices applied: {added} item{'' if added == 1 else 's'} added, {changed} price{'' if changed == 1 else 's'} updated. "
+          "Services that use them follow on their own.", "success")
+    return redirect(url_for("pricing_sheet", supplier=KOHLER_SUPPLIER))
 
 PRICING_PAGE_SIZE = 250
 

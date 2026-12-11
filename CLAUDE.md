@@ -341,3 +341,13 @@ manual editor (`then=remove-<id>`), both through `remove_quote_option`: never th
 `JobMaterialOrder` points at (`option_held`); the rest are renumbered and `option_count` follows. **Add another manual line** searches the
 Pricing Sheet as it is typed (`find_pricing_items?items=1`, with each item's `labor`): a pick (`new_line_item`) prices the line from the
 sheet (`price_line_from_item`); anything else is added as typed, as before. `tests/test_quote_services_first.py`.
+
+## Kohler's price list on the Pricing Sheet (1.78.0, the user, Dec 11, 2026: "on the pricing sheet id like to be able to uplaod this document to add / update kohler generator pricing to the sheet")
+Pricing Sheet → **Upload Kohler's price list** (`#kohler`, `kohler_upload`: .xlsx only, read with the standard library by `pricelists.read_xlsx`
+/ `kohler_rows`: US Generators, US ATS, Generator_Accessories, Aftermarket_Parts; Canada's tabs are skipped). The person picks the price column
+(`KOHLER_PRICE_CHOICES`: List · Net · MSRP · MAP; an empty column falls back to Net, which the multiplier never touches), a multiplier, and
+whether aftermarket parts only update items already on the sheet (`KOHLER_PARTS_CHOICES`). Nothing changes on upload: the plan is kept in
+`instance/pricelists/kohler-<token>.json` (`KOHLER_KEEP`) and shown by `kohler_review` (to add · price changes · same · left out). An item is
+matched by its Kohler part number (`SupplierPartNumber` Kohler, a "(PART)" name tail, or `cooper_part_number`; `kohler_existing`). **Apply**
+(`kohler_apply`) writes only the ticked rows, once: a change sets the price only (name, labor, category kept) and records Kohler's part number;
+a new row is a PriceItem with its category and part number. Nothing is ever deleted. `tests/test_kohler_prices.py`.
