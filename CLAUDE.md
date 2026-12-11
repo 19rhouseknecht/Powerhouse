@@ -383,3 +383,15 @@ example" (`forget_quote_memory`) only sets `active` False. `tests/test_quote_mem
 typed (General, "Added from the Service …"); a row renamed from a picked item whose price box still shows that item's price starts at $0.
 A part matching one of Cooper's Unconfirmed items confirms it (`confirm_sheet_item`). The page says what was added / confirmed
 (`flash_sheet_additions`). This is the one place a typed part goes straight onto the Pricing Sheet. `tests/test_service_sheet_add.py`.
+
+## Adding an item is instant; paste a list (1.82.0, the user, Dec 11, 2026: "adding a new pricing sheet item should be instant not take forever. also add a little chat bot for bulk adding where i can paste a bunch of materials and prices and it goes to a review the proposed and adds them")
+The duplicate check (`find_duplicate_price_item`) no longer reads every item: it looks up indexed keys kept on every row by the `before_flush`
+hook `_sheet_keys_before_flush` (`PriceItem.dup_key` = `duplicate_name_key(name)`, `PriceItem.part_key`, `SupplierPartNumber.part_key` /
+`supplier_key`); rows written without the hook (bulk inserts, older rows) are filled by `fill_sheet_keys` (boot, and before each check, inside
+the caller's transaction). Never compare names or part numbers by reading every item again. Pricing Sheet → **Paste a list** (`#paste`,
+`paste_list`): a paste or a message about the proposed rows is ONE AI call when sent, after a commit (`paste_rows_by_ai`, `PASTE_SCHEMA`,
+`powerhouse_paste_items`, never a price invented, given the sheet's categories, never the sheet), else `paste_rows_by_rules`; the conversation and
+rows are kept in `instance/pricelists/paste-<token>.json` (`PASTE_KEEP`) and shown by `paste_review` (each row new · change · same · noprice ·
+twice, editable; `paste_rows_from_form` reads the table as left). Nothing is written until **Add the ticked rows** (`paste_apply`, once): a new
+row becomes a PriceItem; one already on the sheet only gets its price (and a part number given), Cooper's Unconfirmed one is confirmed. Never
+deletes. `tests/test_pricing_paste.py`.
