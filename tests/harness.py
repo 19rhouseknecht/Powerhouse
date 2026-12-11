@@ -74,3 +74,10 @@ def sign_in(appmod, username="owner", admin=True):
 
 
 CSRF = {"csrf_token": "test-token"}
+
+
+def skip_quote_setup(m):
+    """1.85.0: a new draft asks Residential/Commercial and the number of options before any quoting. Tests that are not about that popup
+    call this so their drafts count as confirmed (tests/test_quote_setup_popup.py covers the popup itself)."""
+    m.quote_needs_setup = lambda quote: False
+    m.app.jinja_env.globals["quote_needs_setup"] = m.quote_needs_setup

@@ -423,3 +423,11 @@ A Service save read every other Service: the duplicate-name check loaded every S
 Pricing Sheet item loaded all its Service links up front (`PriceItem.service_links` was `selectin`), so a common part dragged in every Service
 using it. The name check reads names only; `service_links` loads only when read (`lazy="select"`); the Pricing Sheet page asks for its rows'
 links at once (`selectinload`). Never make a Pricing Sheet item load what uses it by default again. `tests/test_service_save_fast.py`.
+
+## Confirm the kind and the number of options first (1.85.0, the user, Dec 11, 2026: "in generate a quote make the number of options selector and the residential commercial selector to popup on screen and make you confirm what it is before any quoting can be done. you cant click off the popup you have to confirm")
+A draft with nothing built whose setup nobody confirmed (`quote_needs_setup`: draft, `Quote.setup_confirmed_at` empty, no options) opens Generate
+quote under a modal popup (`dialog.quote-setup`, `data-quote-setup`, `showModal()`; Escape and clicks outside do nothing): Residential or
+Commercial (Commercial suggests 1 option, Residential 6) and how many options, then **Confirm and start quoting** (`confirm_quote_setup`, sets
+both and `setup_confirmed_at`). Until then the server refuses Caden's message, Rework and Read the bid documents (`SETUP_FIRST`). A started-over
+draft asks again; drafts built before 1.85.0 are never asked. The toolbar's switches still change either afterwards. Tests not about the popup
+call `harness.skip_quote_setup(m)`. `tests/test_quote_setup_popup.py`.

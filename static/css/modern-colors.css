@@ -582,3 +582,8 @@
 :where(html[data-theme="modern"]) .paste-bubble.bot { background: rgba(1, 62, 138, .10); }
 :where(html[data-theme="modern"]) .paste-bubble.you { background: rgba(29, 185, 86, .10); }
 :where(html[data-theme="modern"]) .labor-calc-missing, :where(html[data-theme="modern"]) .svc-part-labor-none { color: #7238fa; }
+:where(html[data-theme="modern"]) dialog.quote-setup { border: 1px solid var(--border, #ebeef3); background: var(--panel, #f4f3f9); }
+:where(html[data-theme="modern"]) dialog.quote-setup::backdrop { background: rgba(244, 243, 248, .72); }
+:where(html[data-theme="modern"]) dialog.quote-setup[open]:not(:modal) { box-shadow: 0 0 0 100vmax rgba(244, 243, 248, .72); }
+:where(html[data-theme="modern"]) .quote-setup-kind { border: 1px solid var(--border, #ebeef3); }
+:where(html[data-theme="modern"]) .quote-setup-kind:has(input:checked) { border-color: var(--accent, #7238fa); box-shadow: 0 0 0 2px rgba(108, 78, 255, .25); }
