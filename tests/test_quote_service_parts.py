@@ -51,7 +51,8 @@ with app.app_context():
 
 page = owner.get(url).get_data(as_text=True)
 check('src="/static/uploads/services/cccccccccccccccc-drawing.png"' in page, "the draft shows the drawing beside the service")
-check('id="svc-parts-%d"' % line_id in page and "2 parts in this service" in page and 'value="2/0 aluminum SER"' in page, "the service's parts drop down under it")
+check('id="svc-line-%d"' % line_id in page and "2 parts" in page and 'value="2/0 aluminum SER"' in page and 'form="svc-parts-form-%d"' % line_id in page
+      and 'id="svc-parts-form-%d"' % line_id in page, "the service's parts drop down under its arrow, ready to edit (1.77.0)")
 
 # swap the 200A meter for the 320A, 25 -> 40 ft of SER, add 2 ground rods
 r = owner.post("/quotes/lines/%d/parts" % line_id, data=dict(CSRF, **{
@@ -70,7 +71,7 @@ with app.app_context():
     other = db.session.get(m.Quote, quote_id).options[1].lines[0]
     check(not other.parts and abs(other.material_unit_price - service.material_total) < 1e-6, "other options keep the service as it is")
 page = owner.get(url).get_data(as_text=True)
-check("changed for this quote" in page and "Back to the service" in page, "the draft says the parts were changed, with a way back")
+check("changed for this quote" in page and "Back to the Service's own parts" in page, "the draft says the parts were changed, with a way back")
 owner.post("/quotes/lines/%d/parts" % line_id, data=dict(CSRF, reset="1"))
 with app.app_context():
     line = db.session.get(m.QuoteOptionService, line_id)
@@ -117,9 +118,8 @@ with sync_playwright() as pw:
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(base + "/login"); page.fill("input[name=username]", "owner"); page.fill("input[name=password]", "a-long-password-1"); page.click("form button")
     page.goto(base + url)
-    box = page.locator("#svc-parts-%d" % line_id)
-    box.locator("xpath=ancestor::details[contains(@class,'price-detail')]/summary").click()      # the folded price list
-    box.locator("summary").click()
+    box = page.locator("#svc-line-%d" % line_id)
+    box.locator("summary").first.click()                          # 1.77.0: the arrow on the Service line in the option editor
     first = box.locator("[data-part-row]").first
     first.locator("[data-part-name]").fill("320A")
     first.locator(".price-suggestion").first.wait_for(timeout=5000)
@@ -132,8 +132,8 @@ with sync_playwright() as pw:
         line = db.session.get(m.QuoteOptionService, line_id)
         check([p.name for p in line.parts][:1] == ["320A meter base"], "and saving keeps it on this quote")
     if os.environ.get("PARTS_SHOT"):
-        page.goto(base + url); page.locator("#svc-parts-%d" % line_id).locator("xpath=ancestor::details[contains(@class,'price-detail')]/summary").click(); page.locator("#svc-parts-%d summary" % line_id).click()
-        page.locator("#svc-parts-%d" % line_id).locator("xpath=..").screenshot(path=os.environ["PARTS_SHOT"])
+        page.goto(base + url); page.locator("#svc-line-%d summary" % line_id).first.click()
+        page.locator("#svc-line-%d" % line_id).locator("xpath=..").screenshot(path=os.environ["PARTS_SHOT"])
     check(not errors, "no script errors" + ("" if not errors else ": " + "; ".join(errors)))
     browser.close()
 done()

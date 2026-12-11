@@ -329,5 +329,15 @@ swapped. `tests/test_generator_sizes.py`.
 On a draft quote's option editor a line from the Services library (`line.service_id`) is drawn as `.service-line` with
 `_service_line_head.html`: a Service badge, its total, its labor hours (and what they come to at the line's rate), how many parts, and a
 ▸ arrow (`<details class="svc-line-head">`, closed) that lists every part (`line.part_rows`, quantity × the line's multiplier) with parts
-and labor totals. Read only; parts are still changed under "Prices, where they come from…" (`_quote_service_parts.html`).
-`tests/test_service_line_look.py`.
+and labor totals. `tests/test_service_line_look.py`.
+
+## Services first, their parts edited in place, removing an option, Pricing Sheet picks for a new line (1.77.0, the user, Dec 11, 2026: "keep all services even the ones i manually add at the top of the option", "edit all the items in the service which only edits it for the quote not the actual service", "remove an option during the quote editing", "when adding line items i want to be able to see existing pricing sheet materials below to select. but if its not in the pricing sheet thats fine to")
+`QuoteOption.lines` is ordered Service lines first, then by position (the relationship's `order_by`), so every page lists them first.
+The parts under a Service line's arrow are edited there (`_service_line_head.html`): the fields sit inside the option's own form, so each
+names `form="svc-parts-form-<line>"`, a hidden form drawn once after the option's form, posting to `save_line_parts` (this quote's
+QuoteLineParts only; the Service never changes); it comes back to `?open_line=<id>#svc-line-<id>` with the arrow open. The price list's
+old parts editor is a link up to it. **Remove this option**: the draft's option editor (`remove_draft_option`, asked first) and the
+manual editor (`then=remove-<id>`), both through `remove_quote_option`: never the last option, never one a `JobAgreement` or
+`JobMaterialOrder` points at (`option_held`); the rest are renumbered and `option_count` follows. **Add another manual line** searches the
+Pricing Sheet as it is typed (`find_pricing_items?items=1`, with each item's `labor`): a pick (`new_line_item`) prices the line from the
+sheet (`price_line_from_item`); anything else is added as typed, as before. `tests/test_quote_services_first.py`.

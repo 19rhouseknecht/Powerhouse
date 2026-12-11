@@ -561,3 +561,8 @@
 :where(html[data-theme="modern"]) .svc-line-hours, :where(html[data-theme="modern"]) .svc-line-count { color: #524d6b; }
 :where(html[data-theme="modern"]) .svc-line-parts th, :where(html[data-theme="modern"]) .svc-line-parts td { border-bottom: 1px solid #eae8f3; }
 :where(html[data-theme="modern"]) .svc-line-note { color: #7238fa; }
+:where(html[data-theme="modern"]) .svc-line-parts tr.svc-row-new td { border-top: 1px dashed #eae8f3; }
+:where(html[data-theme="modern"]) .svc-line-parts .svc-part-remove { color: #830101; }
+@media (max-width:700px) {
+  :where(html[data-theme="modern"]) .svc-line-parts tr.svc-row { border-bottom: 1px solid #eae8f3; }
+}
