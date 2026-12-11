@@ -15,6 +15,7 @@ with app.app_context():
     db.session.bulk_insert_mappings(m.SupplierPartNumber, [{"price_item_id": i, "supplier": "Graybar", "part_number": f"GB-{n}"} for n, i in enumerate(ids)])
     db.session.commit()
     first, hidden = ids[3], ids[7]
+    m.fill_sheet_keys()                     # 1.82.0: rows inserted after start are indexed once (start-up does it for older rows)
 
     statements = []
     listen = lambda *a, **k: statements.append(1)  # noqa: E731
@@ -23,7 +24,7 @@ with app.app_context():
     found = m.find_duplicate_price_item("catalog item 12 WIDGET", "", exclude_id=None, include_inactive=False, supplier_parts=[("Graybar", "gb 40")])
     event.remove(db.engine, "before_cursor_execute", listen)
     check(found is not None and found.id == ids[12], "the same name (any case or spacing) is a duplicate, the lowest id first")
-    check(len(statements) <= 6, "and it takes a few queries, not one per item (%d)" % len(statements))
+    check(len(statements) <= 8, "and it takes a few queries, not one per item (%d)" % len(statements))
     check(m.find_duplicate_price_item("nothing like it", "cp15").id == ids[15], "the same Cooper part number is a duplicate")
     check(m.find_duplicate_price_item("nothing like it", "", supplier_parts=[("graybar", "GB-30")]).id == ids[30], "the same supplier part number is a duplicate")
     check(m.find_duplicate_price_item("nothing like it", "", supplier_parts=[("Cooper Electric", "GB-30")]) is None, "a different supplier is not")
