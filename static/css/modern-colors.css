@@ -573,3 +573,8 @@
 :where(html[data-theme="modern"]) .svc-line-parts .svc-part-remove { color: #830101; border-color: rgba(222, 30, 30, .45); }
 :where(html[data-theme="modern"]) .autosave-said.is-ok { color: #0d7834; }
 :where(html[data-theme="modern"]) .autosave-said.is-bad { color: #830101; }
+:where(html[data-theme="modern"]) .memory-store > summary { color: #b4b1c6; }
+:where(html[data-theme="modern"]) .memory-store .memory-box { background: #16141f; color: #f0eef6; border: 1px solid #444059; box-shadow: 0 10px 30px rgba(30, 22, 70, 0.052); }
+:where(html[data-theme="modern"]) .memory-store .memory-box p { color: #b4b1c6; }
+:where(html[data-theme="modern"]) .memory-store .memory-box textarea { color: #f0eef6; background: #1b1825; border: 1px solid #444059; }
+:where(html[data-theme="modern"]) .memory-store .memory-forget { color: #e74242 !important; }

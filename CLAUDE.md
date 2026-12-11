@@ -368,3 +368,12 @@ sorts (`PRICING_SORTS`, confirmed items first when searching) and pages it, and 
 Review duplicates loads them all. Every page slower than `SLOW_SECONDS` is written to `instance/slow-pages.jsonl` (`_record_slow_request`,
 with what else this server was running, `_IN_FLIGHT`; the last `SLOW_KEEP`) and listed on Settings → Bug Reports → **Slow pages**
 (`slow_pages()`). `tests/test_pricing_search_fast.py`.
+
+## Store in memory (1.80.0, the user, Dec 11, 2026: "on a quote that i have saved ... "store in memory" button so that our ai can see what was described, what was produced, how the final client facing wording looks, etc to help fix future quotes generated")
+A saved quote's page (`quote_presentation`, `#memory`) stores it for Caden (`store_quote_memory`: one `QuoteMemory` per quote, updated when stored
+again; an optional note from the office): `quote_memory_parts` keeps what was described (the job's request, what the office said, never the
+"Manual option edit" notes; the site visit), what was built (each option's lines and quantities) and what the client read (titles,
+descriptions, bullets, information lines, introduction, scope, exclusions), NEVER a price, plus `words` to find it. Caden's build
+(`build_ai_quote_response`) gets `memory_prompt(quote_memories_for(job, quote, …))`: the same kind's stored quotes sharing at least
+`MEMORY_MIN_SHARED` words with the job, the closest `MEMORY_PICK`, each cut to `MEMORY_CHARS`; no AI call is added. "Stop using it as an
+example" (`forget_quote_memory`) only sets `active` False. `tests/test_quote_memory.py`.
