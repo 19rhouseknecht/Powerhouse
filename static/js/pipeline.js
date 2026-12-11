@@ -1,5 +1,5 @@
-/* The Pipeline (1.68.0): one column per stage, every job a card. Dropping a card in another column (or picking a stage in its
- * "Move to") posts /pipeline/move, which changes the job itself. A column that carries a day (the assessment, the day to go back
+/* The Pipeline (1.68.0): one column per stage, every job a card. Dropping a card in another column (1.74.0: dragging is the only
+ * way; the "Move to" list is gone, the user, Dec 11, 2026) posts /pipeline/move, which changes the job itself. A column that carries a day (the assessment, the day to go back
  * with the quote) asks for it first; it can be skipped. Refreshed every minute while the tab is showing. */
 (function () {
   'use strict';
@@ -23,11 +23,6 @@
     if (job.when_text) { var w = document.createElement('em'); w.textContent = job.when_said + ' ' + job.when_text; el.append(w); }
     if (job.materials) { var mat = document.createElement('span'); mat.className = 'pl-mat' + (job.materials_ready ? ' is-ready' : ''); mat.textContent = job.materials; el.append(mat); }
     if (job.who) { var who = document.createElement('span'); who.className = 'pl-who'; who.textContent = job.who; el.append(who); }
-    var move = document.createElement('select'); move.className = 'pl-move'; move.setAttribute('aria-label', 'Move job #' + job.number + ' to');
-    var first = document.createElement('option'); first.value = ''; first.textContent = 'Move to…'; move.append(first);
-    data.stages.forEach(function (s) { if (s.key !== job.status) { var o = document.createElement('option'); o.value = s.key; o.textContent = s.label; move.append(o); } });
-    move.addEventListener('change', function () { if (move.value) ask(job, move.value); move.value = ''; });
-    el.append(move);
     el.addEventListener('dragstart', function (e) { dragging = job; el.classList.add('is-dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(job.id)); });
     el.addEventListener('dragend', function () { dragging = null; el.classList.remove('is-dragging'); board.querySelectorAll('.is-over').forEach(function (c) { c.classList.remove('is-over'); }); });
     return el;

@@ -3,7 +3,7 @@
 {% block content %}
 <div class="pipeline-page" id="pipeline" data-url="{{ url_for('pipeline_jobs') }}" data-move="{{ url_for('pipeline_move') }}" data-csrf="{{ csrf_token() }}">
   <div class="page-heading heading-actions">
-    <div><span class="eyebrow">Jobs</span><h1>Pipeline</h1><p>Every job from a new request to an approved quote. Drag a job to another column (or use its Move to) and the job itself changes.</p></div>
+    <div><span class="eyebrow">Jobs</span><h1>Pipeline</h1><p>Every job from a new request to an approved quote. Drag a job to another column and the job itself changes.</p></div>
     <label class="pl-find"><span class="sr-only">Find a client or job</span><input type="search" placeholder="Find a client or job #" data-pl-find></label>
   </div>
   <p class="pl-said" data-pl-said aria-live="polite"></p>

@@ -1,0 +1,10 @@
+{# 1.74.0: a Service's options (Standard · Premium …): swap between them, or make a new one from this one. #}
+{% set opts = service_options(service) %}
+<section class="panel section-panel service-options" id="options"><div class="section-title"><div><span class="eyebrow">Options of this service</span><h2>{{ opts|length }} option{{ '' if opts|length == 1 else 's' }}</h2>
+  <p class="muted">Each option is the same work with slightly different parts. The sort order (10, 20, 30 …) tells Caden which is more premium: higher is better, so the upper tiers of a quote get the higher options.</p></div></div>
+  {% if opts|length > 1 %}<nav class="option-tabs" aria-label="Options">{% for o in opts %}<a class="option-tab {{ 'is-current' if o.id == service.id }}" href="{{ url_for(endpoint or 'service_detail', service_id=o.id) }}" {{ 'aria-current=page' if o.id == service.id }}><strong>{{ option_label(o) }}</strong><small>sort {{ o.option_sort }} · ${{ '{:,.2f}'.format(o.example_total) }}</small></a>{% endfor %}</nav>{% endif %}
+  <div class="option-acts">
+    <form method="POST" action="{{ url_for('new_service_option', service_id=service.id) }}" class="pay-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input name="option_name" maxlength="60" placeholder="New option's name (e.g. Premium)" aria-label="New option's name"><button class="btn btn-small btn-primary" data-busy="Making the option…">＋ New option from this one</button></form>
+    {% if opts|length > 1 %}<form method="POST" action="{{ url_for('leave_service_options', service_id=service.id) }}" onsubmit="return confirm('Take this one out of the options? It stays as a Service of its own.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-small btn-ghost">Take this one out of the options</button></form>{% endif %}
+  </div>
+</section>

@@ -137,6 +137,13 @@ class Service(db.Model):
     drawing_spots_json = db.Column(db.Text, nullable=False, default="")       # where each part is on the drawing: {spot_key: [{x, y}]} in % of the picture
     info_json = db.Column(db.Text, nullable=False, default="")                # 1.61.0: information lines, no cost: ["Permit and inspection included", …]
     markets = db.Column(db.String(20), nullable=False, default="both")        # 1.65.0: residential · commercial · both (which quotes may use it)
+    # 1.74.0: options of one Service (the user, Dec 11, 2026: "each service should have options that you should be able to swap between or
+    # duplicate an option to a second option that would have slightly different parts. and then each option gets a sort order 10 20 30 so
+    # that the auto quoter would know that one is more premium than the other"). Each option is a Service of its own (its own parts, labor,
+    # tools, steps); options share option_group_id (the first Service's id). NULL = a Service with no other options.
+    option_group_id = db.Column(db.Integer, nullable=True, index=True)
+    option_name = db.Column(db.String(60), nullable=False, default="")
+    option_sort = db.Column(db.Integer, nullable=False, default=10)          # 10 · 20 · 30: higher is more premium
     items = db.relationship("ServiceItem", backref=db.backref("service", lazy="joined"), cascade="all, delete-orphan", order_by="ServiceItem.position", lazy="selectin")
     tools = db.relationship("ServiceTool", backref="service", cascade="all, delete-orphan", order_by="ServiceTool.position", lazy="selectin")
     steps = db.relationship("ServiceStep", backref="service", cascade="all, delete-orphan", order_by="ServiceStep.position")
@@ -1126,8 +1133,54 @@ def services_for(quote_or_kind):
 
 def service_fits(service, quote):
     return service is not None and (service.markets or "both") in (market_of(quote), "both")
+
+
+OPTION_SORT_MAX = 9990
+OPTION_NAME_MAX = 60
+
+
+def service_options(service):
+    """Every option of this Service, its own included, cheapest-level first (option_sort, then id). [service] when it has none."""
+    if service is None:
+        return []
+    if not service.option_group_id:
+        return [service]
+    rows = Service.query.filter(Service.option_group_id == service.option_group_id).all()
+    return sorted(rows, key=lambda s: (s.option_sort or 0, s.id)) or [service]
+
+
+def option_label(service):
+    """How an option is named: its option name, else 'Option <sort>'."""
+    return (service.option_name or "").strip() or f"Option {service.option_sort or 10}"
+
+
+def order_service_options(result, tiers):
+    """1.74.0: in Caden's plan, a higher tier never uses a less premium option of a Service than a lower tier used. Walking the tiers from
+    the lowest up, a pick below the best option already used in that group becomes that option. Returns what was changed, in words."""
+    options = [o for o in result.get("options") or [] if isinstance(o, dict)]
+    order = {tier: i for i, tier in enumerate(tiers)}
+    options.sort(key=lambda o: order.get(o.get("tier"), len(order)))
+    ids = {int(p["service_id"]) for o in options for p in o.get("services") or [] if isinstance(p, dict) and str(p.get("service_id", "")).lstrip("-").isdigit()}
+    rows = {s.id: s for s in Service.query.filter(Service.id.in_(ids), Service.option_group_id.isnot(None)).all()} if ids else {}
+    best, said = {}, []
+    for opt in options:
+        for pick in opt.get("services") or []:
+            if not isinstance(pick, dict):
+                continue
+            service = rows.get(pick.get("service_id"))
+            if service is None:
+                continue
+            top = best.get(service.option_group_id)
+            if top is not None and (top.option_sort, top.id) > (service.option_sort, service.id) and top.id != service.id:
+                said.append(f"{opt.get('tier')}: used {top.name} ({option_label(top)}) instead of {service.name}, so it is at least the option below it.")
+                pick["service_id"] = top.id
+            elif top is None or (service.option_sort, service.id) > (top.option_sort, top.id):
+                best[service.option_group_id] = service
+    return said
 WARRANTY_LINE = "Lifetime craftsmanship warranty"     # listed under every option for the client; never a cost item
 app.jinja_env.globals["WARRANTY_LINE"] = WARRANTY_LINE
+app.jinja_env.globals["service_options"] = lambda service: service_options(service)
+app.jinja_env.globals["option_label"] = lambda service: option_label(service)
 
 
 def describe_ai_error(error):
@@ -2309,7 +2362,7 @@ def enforce_role_permissions():
         abort(403)
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
-        "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services",
+        "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting",
         "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
@@ -3189,7 +3242,16 @@ def duplicate_service(service_id):
     original: they show its parts."""
     check_csrf()
     source = db.get_or_404(Service, service_id)
-    copy = Service(name=copy_name(source.name), category=source.category, description=source.description,
+    copy = copy_service(source, copy_name(source.name))
+    db.session.commit()
+    flash(f'Made "{copy.name}" from "{source.name}": rename it and change what\'s different. The original is unchanged.', "success")
+    return redirect(url_for("edit_service", service_id=copy.id))
+
+
+def copy_service(source, name):
+    """A new Service with everything the source has (not its options group): details, labor, materials with their Pricing Sheet links,
+    tools, steps, the drawing and its marks, its own copies of the pictures."""
+    copy = Service(name=name, category=source.category, description=source.description,
                    example_quantity=source.example_quantity, estimated_labor_hours=source.estimated_labor_hours,
                    has_steps=source.has_steps, drawing_filename=_copy_service_file(source.drawing_filename),
                    drawing_spots_json=source.drawing_spots_json if source.drawing_filename else "", info_json=source.info_json or "", markets=source.markets or "both")
@@ -3204,9 +3266,91 @@ def duplicate_service(service_id):
                                       notes=tool.notes, is_critical=tool.is_critical, position=tool.position))
     for step in source.steps:
         copy.steps.append(ServiceStep(position=step.position, title=step.title, body=step.body, image_filename=_copy_service_file(step.image_filename)))
+    db.session.flush()
+    return copy
+
+
+def unique_service_name(name):
+    taken = {canonical_item_name(s.name) for s in Service.query.with_entities(Service.name).all()}
+    name = name.strip()[:160]
+    if canonical_item_name(name) not in taken:
+        return name
+    return copy_name(name)
+
+
+@app.route("/quoting/services/<int:service_id>/new-option", methods=["POST"])
+@login_required
+def new_service_option(service_id):
+    """＋ New option: a copy of this option (its parts, labor, tools, steps, drawing) in the same Service, one step more premium (sort + 10),
+    ready to change the parts that differ. The first time, this Service becomes the group's first option."""
+    check_csrf()
+    source = db.get_or_404(Service, service_id)
+    if not source.option_group_id:
+        source.option_group_id = source.id
+        source.option_name = source.option_name or "Standard"
+    group = service_options(source)
+    sort = min(max(s.option_sort or 0 for s in group) + 10, OPTION_SORT_MAX)
+    label = " ".join(request.form.get("option_name", "").split())[:OPTION_NAME_MAX] or f"Option {sort}"
+    if any(option_label(s).casefold() == label.casefold() for s in group):
+        flash(f'This service already has an option called "{label}". Pick another name.', "error")
+        return redirect(url_for("service_detail", service_id=source.id) + "#options")
+    base = re.sub(r"\s+[—-]\s+" + re.escape(option_label(source)) + r"$", "", source.name).strip() or source.name
+    copy = copy_service(source, unique_service_name(f"{base} — {label}"))
+    copy.option_group_id, copy.option_name, copy.option_sort = source.option_group_id, label, sort
     db.session.commit()
-    flash(f'Made "{copy.name}" from "{source.name}": rename it and change what\'s different. The original is unchanged.', "success")
+    flash(f'Made the option "{label}" (sort {sort}) from {option_label(source)}: change the parts that differ.', "success")
     return redirect(url_for("edit_service", service_id=copy.id))
+
+
+@app.route("/quoting/services/<int:service_id>/leave-options", methods=["POST"])
+@login_required
+def leave_service_options(service_id):
+    """Take this Service out of its options: it stays as a Service of its own (nothing is deleted)."""
+    check_csrf()
+    service = db.get_or_404(Service, service_id)
+    group = [s for s in service_options(service) if s.id != service.id]
+    service.option_group_id = None
+    if len(group) == 1:
+        group[0].option_group_id = None
+    db.session.commit()
+    flash(f"{service.name} is a Service of its own again.", "success")
+    return redirect(url_for("service_detail", service_id=service.id))
+
+
+@app.route("/quotes/lines/<int:line_id>/option", methods=["POST"])
+@login_required
+def swap_line_option(line_id):
+    """Swap a Service line on a draft quote to another option of the same Service (Standard -> Premium): priced from that option.
+    Changes made to the old option's parts for this quote go with it."""
+    check_csrf()
+    line = db.get_or_404(QuoteOptionService, line_id)
+    quote = line.option.quote
+    back = url_for("quote_assistant", job_id=quote.job_id) + f"#line-{line.id}"
+    raw = str(request.form.get("service_id", ""))
+    target = db.session.get(Service, int(raw)) if raw.isdigit() else None
+    if quote.status != "draft" or not line.service:
+        flash("Only a Service on a draft quote can be swapped.", "error")
+        return redirect(back)
+    if target is None or not line.service.option_group_id or target.option_group_id != line.service.option_group_id:
+        flash("Pick one of this Service's options.", "error")
+        return redirect(back)
+    if not service_fits(target, quote):
+        flash(f"{target.name} is a {target.markets} Service: this is a {market_of(quote)} quote.", "error")
+        return redirect(back)
+    if target.id == line.service_id:
+        return redirect(back)
+    was = line.service_name
+    line.parts.clear()
+    line.service, line.service_name, line.example_quantity = target, target.name, target.example_quantity
+    reprice_service_line(line)
+    line.manually_edited = True
+    db.session.flush()
+    quote.messages.append(QuoteMessage(role="assistant", content=f"Swapped {was} for {target.name} in {line.option.tier}."))
+    for said in put_options_in_price_order(quote):
+        quote.messages.append(QuoteMessage(role="assistant", content=said))
+    db.session.commit()
+    flash(f"{line.option.tier} now has {target.name} ({option_label(target)}): ${line.total:,.2f} for this line.", "success")
+    return redirect(back)
 
 
 @app.route("/quoting/services/<int:service_id>/delete", methods=["POST"])
@@ -11208,8 +11352,10 @@ def build_ai_quote_response(job, quote):
     QUOTE_STEPS.clear()
     BUILD_STARTED[0] = time.monotonic()
     caden_stage("Reading the request and your services")
-    services = [{"service_id": s.id, "name": s.name, "description": (s.description or "")[:240], "covers": s.example_quantity,
-                 "parts": [i.current_name for i in s.items][:12]} for s in services_for(quote).order_by(Service.name).all()]
+    services = [dict({"service_id": s.id, "name": s.name, "description": (s.description or "")[:240], "covers": s.example_quantity,
+                      "parts": [i.current_name for i in s.items][:12]},
+                     **({"option_group": s.option_group_id, "option": option_label(s), "option_sort": s.option_sort} if s.option_group_id else {}))
+                for s in services_for(quote).order_by(Service.name).all()]
     tiers = quote_tiers(getattr(quote, "option_count", 6))
     agent = AiAgent.query.filter(db.func.lower(AiAgent.name) == "caden", AiAgent.active.is_(True)).first()
     inspection = OnsiteInspection.query.filter_by(job_id=job.id).order_by(OnsiteInspection.updated_at.desc()).first() if getattr(job, "id", None) else None
@@ -11233,6 +11379,9 @@ Build EXACTLY {len(tiers)} option{'' if len(tiers) == 1 else 's'}, one for each 
 better) than the one below it. Always use a premade Service from SERVICE_LIBRARY when one covers the work (service_id and how many: if a
 Service covers 1 light and the job needs 4, multiplier 4). For anything a Service does not cover, list the parts in "parts": a plain
 name with its size and type ("100A #2 SER aluminum cable", "3/4 in PVC conduit", "50A 2-pole QO breaker"), the quantity and the unit.
+Services with the same "option_group" are the same work at different levels: a higher "option_sort" is more premium (10 basic, 20 better,
+30 best). Use ONE option of a group per tier: the lower tiers take the lower options, the upper tiers the higher ones, never a less premium
+option in a higher tier than in the tier below it.
 Never give a price and never pick a catalog item: the office picks each part's Pricing Sheet item itself. Use the quantities the
 office typed. {COMMERCIAL_RULES if getattr(quote, "kind", "") == "commercial" else "Write titles, descriptions and bullets for a homeowner (plain words, no trade jargon, no prices)."}
 {lighting_note}
@@ -11274,7 +11423,7 @@ ground, conduit and gas pipe sizes it lists, the pad, the rip-out of an old unit
             opt["missing_services"] = [p for p in parts or [] if isinstance(p, dict) and str(p.get("name") or "").strip()]
             opt["items"], opt["direct_priced_items"] = [], []
             opt.setdefault("services", [])
-    rule_notes = apply_golden_rules(job, quote, result) if result.get("ready") else []
+    rule_notes = (order_service_options(result, tiers) + apply_golden_rules(job, quote, result)) if result.get("ready") else []
     if rule_notes:
         result["message"] = ((result.get("message") or "").strip() + " " + " ".join(rule_notes)).strip()
     result.setdefault("pricing_needed", [])
@@ -12679,6 +12828,17 @@ def populate_service_from_form(service):
         if not picked:
             return "Pick Residential, Commercial or both: which quotes may use this service."
         service.markets = picked[0] if len(picked) == 1 else "both"
+    if request.form.get("option_sent") and service.option_group_id:     # 1.74.0: this option's name and sort order
+        label = " ".join(request.form.get("option_name", "").split())[:OPTION_NAME_MAX]
+        try:
+            sort = int(request.form.get("option_sort", "") or 10)
+        except ValueError:
+            return "The option's sort order must be a whole number (10, 20, 30 …)."
+        if sort < 0 or sort > OPTION_SORT_MAX:
+            return f"The option's sort order must be between 0 and {OPTION_SORT_MAX}."
+        if label and any(s.id != service.id and option_label(s).casefold() == label.casefold() for s in service_options(service)):
+            return f'Another option of this service is already called "{label}".'
+        service.option_name, service.option_sort = label, sort
     if request.form.get("info_sent"):
         service.info_json = json.dumps([t.strip()[:300] for t in request.form.getlist("info_line[]") if t.strip()][:INFO_LINES_MAX])
     error = save_service_steps(service)
@@ -14921,6 +15081,9 @@ with app.app_context():
     add_column_if_missing("service_tool", "rental_cost", "FLOAT NOT NULL DEFAULT 0")
     add_column_if_missing("price_sync_run", "only_zero_prices", "BOOLEAN NOT NULL DEFAULT 0")
     add_column_if_missing("service", "markets", "VARCHAR(20) NOT NULL DEFAULT 'both'")
+    add_column_if_missing("service", "option_group_id", "INTEGER")
+    add_column_if_missing("service", "option_name", "VARCHAR(60) NOT NULL DEFAULT ''")
+    add_column_if_missing("service", "option_sort", "INTEGER NOT NULL DEFAULT 10")
     add_column_if_missing("quote", "exclusions_json", "TEXT NOT NULL DEFAULT ''")
     add_column_if_missing("quote", "proposal_saved_at", "DATETIME")
     add_column_if_missing("quote", "scope_of_work", "TEXT NOT NULL DEFAULT ''")

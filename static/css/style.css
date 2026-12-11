@@ -2453,3 +2453,19 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .qb-h { margin: 18px 0 6px; font-size: 15px; }
 .qb-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
 .qb-row span { color: var(--muted); font-size: 13px; }
+
+/* 1.74.0: a Service's options */
+.option-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.option-tab { display: flex; flex-direction: column; gap: 2px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 10px; color: var(--text); text-decoration: none; min-width: 120px; }
+.option-tab small { color: var(--muted); font-size: 12px; }
+.option-tab.is-current { border-color: #fbbf24; box-shadow: inset 0 0 0 1px #fbbf24; }
+.option-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.option-acts input { min-height: 34px; min-width: 220px; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; }
+.service-option-fields { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; padding: 12px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.service-option-fields > span { font-weight: 600; align-self: center; }
+.service-option-fields label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+.service-option-fields small { flex-basis: 100%; }
+.option-badge { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; font-style: normal; font-size: 11px; background: rgba(251, 191, 36, .15); color: #fbbf24; }
+.line-option-form { display: inline-flex; margin: 4px 0; }
+.line-option-form label { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+.line-option-form select { min-height: 32px; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; }
