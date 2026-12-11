@@ -32,6 +32,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const choose = item => {
       input.value = item.name; hidden.value = item.id; unit.value = item.unit; price.value = Number(item.price).toFixed(2);
       if (cooperPart) cooperPart.value = item.cooper_part_number || "";
+      const laborBox = row.querySelector(".item-labor-input");
+      if (laborBox && item.labor !== undefined) { laborBox.value = item.labor ? String(item.labor) : ""; laborBox.dispatchEvent(new Event("input", {bubbles: true})); }
       if (pictureBox) pictureBox.replaceChildren(thumb(item, "line-thumb"));
       menu.classList.remove("open");
     };
@@ -52,7 +54,7 @@ document.addEventListener("DOMContentLoaded", () => {
             .then(r => r.json())
             .then(data => {
               if (input.value.trim() !== asked) return;
-              render((data.results || []).slice(0, 8).map(row => ({id: row.id, name: row.name, unit: row.unit, price: row.price, cooper_part_number: row.part || "", image: row.image || "", unconfirmed: (row.kind || "").includes("Unconfirmed")})));
+              render((data.results || []).slice(0, 8).map(row => ({id: row.id, name: row.name, unit: row.unit, price: row.price, cooper_part_number: row.part || "", image: row.image || "", labor: row.labor, unconfirmed: (row.kind || "").includes("Unconfirmed")})));
               if (data.picture_watch && window.PHWatchPictures) window.PHWatchPictures(data.picture_watch);
             }).catch(() => {});
         }, 200);

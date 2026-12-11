@@ -580,3 +580,4 @@
 :where(html[data-theme="modern"]) .memory-store .memory-forget { color: #e74242 !important; }
 :where(html[data-theme="modern"]) .paste-bubble.bot { background: rgba(1, 62, 138, .10); }
 :where(html[data-theme="modern"]) .paste-bubble.you { background: rgba(29, 185, 86, .10); }
+:where(html[data-theme="modern"]) .labor-calc-missing, :where(html[data-theme="modern"]) .svc-part-labor-none { color: #7238fa; }

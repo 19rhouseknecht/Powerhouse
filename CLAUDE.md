@@ -395,3 +395,13 @@ rows are kept in `instance/pricelists/paste-<token>.json` (`PASTE_KEEP`) and sho
 twice, editable; `paste_rows_from_form` reads the table as left). Nothing is written until **Add the ticked rows** (`paste_apply`, once): a new
 row becomes a PriceItem; one already on the sheet only gets its price (and a part number given), Cooper's Unconfirmed one is confirmed. Never
 deletes. `tests/test_pricing_paste.py`.
+
+## A Service's time from its parts (1.83.0, the user, Dec 11, 2026: "within a service the total labor hours to be a calculation of all the parts and materials with their time per whatever ... dont delete the labor hours i have typed for each service just call it like proposed time and the calculated one actual time")
+`Service.estimated_labor_hours` is the **Proposed time** (kept as typed); `Service.calculated_labor_hours` is Σ each part's quantity × its Pricing
+Sheet item's `labor_hours_per_unit` (`ServiceItem.current_labor_hours`; `parts_without_labor` names the ones with none). What a quote charges is
+`Service.labor_hours`: the proposed time until the Service's switch **Quotes use the calculated time** (`Service.use_calculated_labor`, saved only
+when the form carries `labor_sent`, copied by `copy_service`) is on. Read `labor_hours` for pricing, never `estimated_labor_hours`. Switched on, a
+quote line with its own parts (`reprice_service_line`) is Σ those parts' quantity × labor, so a part removed on the quote takes its time with it;
+switched off it is the proposed time plus what changed, as before. Each part row of the Service form has **Labor hr / unit** (`item_labor[]`):
+a number typed there is kept on the part's Pricing Sheet item, blank changes nothing; the form's calculated time follows the boxes as typed.
+The Service page and a quote's Service line show both times and which one is charged. `tests/test_service_labor_calc.py`.

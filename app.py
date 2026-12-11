@@ -145,6 +145,11 @@ class Service(db.Model):
     option_group_id = db.Column(db.Integer, nullable=True, index=True)
     option_name = db.Column(db.String(60), nullable=False, default="")
     option_sort = db.Column(db.Integer, nullable=False, default=10)          # 10 · 20 · 30: higher is more premium
+    # 1.83.0: labor from the parts (the user, Dec 11, 2026: "the total labor hours to be a calculation of all the parts and materials with their
+    # time per whatever ... dont delete the labor hours i have typed for each service just call it like proposed time and the calculated one actual
+    # time"). estimated_labor_hours is the Proposed time (typed); calculated_labor_hours is Σ part quantity × its Pricing Sheet labor per unit.
+    # Quotes charge the Proposed time until this switch is on for the Service (the user chose a switch per Service).
+    use_calculated_labor = db.Column(db.Boolean, nullable=False, default=False)
     items = db.relationship("ServiceItem", backref=db.backref("service", lazy="joined"), cascade="all, delete-orphan", order_by="ServiceItem.position", lazy="selectin")
     tools = db.relationship("ServiceTool", backref="service", cascade="all, delete-orphan", order_by="ServiceTool.position", lazy="selectin")
     steps = db.relationship("ServiceStep", backref="service", cascade="all, delete-orphan", order_by="ServiceStep.position")
@@ -186,8 +191,23 @@ class Service(db.Model):
         return sum(tool.current_cost for tool in self.tools)
 
     @property
+    def calculated_labor_hours(self):
+        """The Calculated time: every part's quantity × its labor per unit on the Pricing Sheet (a part not on the sheet adds none)."""
+        return sum((item.quantity or 0) * (item.current_labor_hours or 0) for item in self.items)
+
+    @property
+    def parts_without_labor(self):
+        """The parts that add no time to the Calculated time yet (no labor per unit on the Pricing Sheet)."""
+        return [item for item in self.items if not item.current_labor_hours]
+
+    @property
+    def labor_hours(self):
+        """The hours a quote charges for one of this Service: the Calculated time once switched on, else the Proposed time."""
+        return self.calculated_labor_hours if self.use_calculated_labor else (self.estimated_labor_hours or 0)
+
+    @property
     def labor_total(self):
-        return (self.estimated_labor_hours or 0) * get_labor_rate()
+        return self.labor_hours * get_labor_rate()
 
 
 class ServiceRender(db.Model):
@@ -386,6 +406,11 @@ class ServiceItem(db.Model):
     @property
     def current_unit_price(self):
         return self.catalog_item.price if self.catalog_item else (self.unit_price or 0)
+
+    @property
+    def current_labor_hours(self):
+        """1.83.0: labor per unit, from its Pricing Sheet item (a part not on the sheet has none)."""
+        return (self.catalog_item.labor_hours_per_unit or 0) if self.catalog_item else 0
 
 
 class ServiceItemPricingLink(db.Model):
@@ -1702,12 +1727,13 @@ class QuoteOptionService(db.Model):
         """A Service line's parts as the draft shows them: this quote's own (when changed), else the Service's."""
         if self.parts:
             return [{"item_id": p.price_item_id, "name": p.name, "qty": p.quantity, "unit": p.unit, "price": p.unit_price, "base": p.base_quantity,
+                     "labor": p.labor_hours or 0,
                      "image": p.price_item.image_path if p.price_item and p.price_item.image_path else "", "part": p.price_item.cooper_part_number if p.price_item else ""}
                     for p in self.parts]
         if not (self.service_id and self.service):
             return []
         return [{"item_id": i.catalog_item.id if i.catalog_item else None, "name": i.current_name, "qty": i.quantity or 0, "unit": i.current_unit,
-                 "price": i.current_unit_price, "base": i.quantity or 0,
+                 "price": i.current_unit_price, "base": i.quantity or 0, "labor": i.current_labor_hours,
                  "image": i.catalog_item.image_path if i.catalog_item and i.catalog_item.image_path else "",
                  "part": i.catalog_item.cooper_part_number if i.catalog_item else ""} for i in self.service.items]
 
@@ -3858,6 +3884,7 @@ def copy_service(source, name):
     tools, steps, the drawing and its marks, its own copies of the pictures."""
     copy = Service(name=name, category=source.category, description=source.description,
                    example_quantity=source.example_quantity, estimated_labor_hours=source.estimated_labor_hours,
+                   use_calculated_labor=bool(source.use_calculated_labor),
                    has_steps=source.has_steps, drawing_filename=_copy_service_file(source.drawing_filename),
                    drawing_spots_json=source.drawing_spots_json if source.drawing_filename else "", info_json=source.info_json or "", markets=source.markets or "both")
     db.session.add(copy)
@@ -4913,7 +4940,7 @@ def build_ai_pricing_repair(quote, repair_instructions, only_missing_key=""):
         missing_groups = [group for group in missing_groups if group["key"] == only_missing_key]
     if not missing_groups:
         raise ValueError("That missing pricing issue is no longer available.")
-    services = [{"service_id": row.id, "name": row.name, "example_quantity": row.example_quantity, "material_price": round(row.material_total, 2), "labor_hours": round(row.estimated_labor_hours, 4), "installed_price": round(row.example_total, 2)} for row in services_for(quote).order_by(Service.name).all()]
+    services = [{"service_id": row.id, "name": row.name, "example_quantity": row.example_quantity, "material_price": round(row.material_total, 2), "labor_hours": round(row.labor_hours, 4), "installed_price": round(row.example_total, 2)} for row in services_for(quote).order_by(Service.name).all()]
     def _repair_row(row):
         return {"price_item_id": row.id, "name": row.name, "unit": row.unit, "material_unit_price": round(row.price, 2), "labor_hours_per_unit": round(row.labor_hours_per_unit, 4)}
     items = [_repair_row(row) for row in relevant_price_items([repair_instructions] + [group["name"] for group in missing_groups], limit=400)]
@@ -4999,7 +5026,7 @@ def apply_ai_pricing_repair(quote, result):
                 if existing:
                     existing.multiplier += quantity
                 else:
-                    option.lines.append(QuoteOptionService(service=service, service_name=service.name, example_quantity=service.example_quantity, multiplier=quantity, unit_price=service.example_total, material_unit_price=service.material_total, labor_hours_per_unit=service.estimated_labor_hours, labor_rate_snapshot=rate, position=position))
+                    option.lines.append(QuoteOptionService(service=service, service_name=service.name, example_quantity=service.example_quantity, multiplier=quantity, unit_price=service.example_total, material_unit_price=service.material_total, labor_hours_per_unit=service.labor_hours, labor_rate_snapshot=rate, position=position))
                     position += 1
             for item, quantity in selected_items:
                 existing = next((line for line in option.lines if line.price_item_id == item.id), None)
@@ -5228,7 +5255,7 @@ def repair_quote_missing(quote_id):
         for line in lines:
             line.service = service; line.price_item = None; line.service_name = service.name
             line.example_quantity = service.example_quantity; line.multiplier = quantity; line.unit_price = service.example_total
-            line.material_unit_price = service.material_total; line.labor_hours_per_unit = service.estimated_labor_hours; line.labor_rate_snapshot = get_labor_rate()
+            line.material_unit_price = service.material_total; line.labor_hours_per_unit = service.labor_hours; line.labor_rate_snapshot = get_labor_rate()
         mapping_message = f'Pricing repair: "{original_name}" was mapped to service #{service.id} "{service.name}" at a {quantity:g}× multiplier. Respect this explicit mapping if the quote is reworked.'
         flash(f'Linked "{original_name}" to {quantity:g} × {service.name}.', "success")
     elif strategy == "new_item":
@@ -5350,7 +5377,7 @@ def use_service_for_missing(quote, key, service):
     for line in lines:
         line.service = service; line.price_item = None; line.manual_priced = False; line.service_name = service.name
         line.example_quantity = service.example_quantity; line.unit_price = service.example_total
-        line.material_unit_price = service.material_total; line.labor_hours_per_unit = service.estimated_labor_hours; line.labor_rate_snapshot = rate
+        line.material_unit_price = service.material_total; line.labor_hours_per_unit = service.labor_hours; line.labor_rate_snapshot = rate
     quote.messages.append(QuoteMessage(role="assistant", content=f"Priced from the Services library: {asked} → {service.name}."))
     db.session.commit()
     flash(f"{asked} is priced from the service {service.name}.", "success")
@@ -5750,7 +5777,7 @@ def confirm_quote(quote_id):
                 line.example_quantity = line.service.example_quantity
                 line.unit_price = line.service.example_total
                 line.material_unit_price = line.service.material_total
-                line.labor_hours_per_unit = line.service.estimated_labor_hours
+                line.labor_hours_per_unit = line.service.labor_hours
                 line.labor_rate_snapshot = get_labor_rate()
             elif line.price_item:
                 line.service_name = line.price_item.name
@@ -11131,7 +11158,7 @@ def ask_mike_labor_question(mike, question):
     related = relevant_price_items([question], limit=250, include_unconfirmed=True)
     timed = PriceItem.query.filter(PriceItem.active.is_(True), PriceItem.labor_hours_per_unit > 0, PriceItem.category != UNCONFIRMED).order_by(PriceItem.name).limit(250).all()
     catalog = [{"name": item.name, "unit": item.unit, "labor_hours_per_unit": item.labor_hours_per_unit} for item in dict.fromkeys(related + timed)]
-    services = [{"name":service.name,"example_quantity":service.example_quantity,"labor_hours":service.estimated_labor_hours} for service in Service.query.order_by(Service.name).all()]
+    services = [{"name":service.name,"example_quantity":service.example_quantity,"labor_hours":service.labor_hours} for service in Service.query.order_by(Service.name).all()]
     instructions = f"""You are Mike, Power House Electrical Solutions' labor-time advisor.
 {build_agent_context(mike)}
 
@@ -12678,7 +12705,7 @@ def apply_ai_quote_options(quote, option_data):
                 pending(option, f"Service #{selection.get('service_id')} (no longer in the library)", max(multiplier, 1))
                 notes.append(f"{data['tier']}: a service Caden picked is not in the library; it is marked to price.")
                 continue
-            option.lines.append(QuoteOptionService(service=service, service_name=service.name, example_quantity=service.example_quantity, multiplier=multiplier, unit_price=service.example_total, material_unit_price=service.material_total, labor_hours_per_unit=service.estimated_labor_hours, labor_rate_snapshot=get_labor_rate(), position=len(option.lines)))
+            option.lines.append(QuoteOptionService(service=service, service_name=service.name, example_quantity=service.example_quantity, multiplier=multiplier, unit_price=service.example_total, material_unit_price=service.material_total, labor_hours_per_unit=service.labor_hours, labor_rate_snapshot=get_labor_rate(), position=len(option.lines)))
         for selection in data.get("items", []):
             price_item = item_lookup.get(selection.get("price_item_id"))
             try:
@@ -13362,9 +13389,13 @@ def reprice_service_line(line):
     rate = line.labor_rate_snapshot or get_labor_rate()
     if line.parts:
         material = sum((p.quantity or 0) * (p.unit_price or 0) for p in line.parts) + service.rental_total
-        labor = max((service.estimated_labor_hours or 0) + sum(((p.quantity or 0) - (p.base_quantity or 0)) * (p.labor_hours or 0) for p in line.parts), 0)
+        if service.use_calculated_labor:
+            # 1.83.0: the Calculated time is this quote's own parts × their labor per unit, so a part removed takes its time with it
+            labor = sum((p.quantity or 0) * (p.labor_hours or 0) for p in line.parts)
+        else:
+            labor = max((service.estimated_labor_hours or 0) + sum(((p.quantity or 0) - (p.base_quantity or 0)) * (p.labor_hours or 0) for p in line.parts), 0)
     else:
-        material, labor = service.material_total, service.estimated_labor_hours or 0
+        material, labor = service.material_total, service.labor_hours
     line.material_unit_price = round(material, 4)
     line.labor_hours_per_unit = round(labor, 4)
     line.labor_rate_snapshot = rate
@@ -13401,7 +13432,7 @@ def add_service_to_option(option_id):
         return redirect(back)
     rate = get_labor_rate()
     line = QuoteOptionService(service=service, service_name=service.name, example_quantity=service.example_quantity, multiplier=round(quantity, 4),
-                              unit_price=service.example_total, material_unit_price=service.material_total, labor_hours_per_unit=service.estimated_labor_hours,
+                              unit_price=service.example_total, material_unit_price=service.material_total, labor_hours_per_unit=service.labor_hours,
                               labor_rate_snapshot=rate, manually_edited=True, position=len(option.lines))
     option.lines.append(line)
     db.session.flush()
@@ -13880,7 +13911,9 @@ def populate_service_from_form(service):
     try:
         service.estimated_labor_hours = max(float(request.form.get("estimated_labor_hours", "0") or 0), 0)
     except ValueError:
-        return "Estimated labor time must be a number."
+        return "The proposed time must be a number of hours."
+    if request.form.get("labor_sent"):                 # 1.83.0: the switch is saved only by a form that shows it
+        service.use_calculated_labor = request.form.get("use_calculated_labor") == "1"
 
     drawing = request.files.get("drawing")
     if drawing and drawing.filename:
@@ -13916,7 +13949,6 @@ def populate_service_from_form(service):
     if error:
         return error
 
-    service.items.clear()
     item_names = request.form.getlist("item_name[]")
     quantities = request.form.getlist("item_quantity[]")
     units = request.form.getlist("item_unit[]")
@@ -13924,6 +13956,13 @@ def populate_service_from_form(service):
     cooper_part_numbers = request.form.getlist("item_cooper_part_number[]")
     notes = request.form.getlist("item_notes[]")
     price_item_ids = request.form.getlist("item_price_id[]")
+    labors = request.form.getlist("item_labor[]")      # 1.83.0: each part's labor time, kept on its Pricing Sheet item
+    if len(labors) != len(item_names):
+        labors = []                                    # a form without the boxes (or a mismatched one) changes no labor time
+    for position, typed in enumerate(labors):          # checked before anything on the Service changes
+        if typed.strip() and _num(typed) is None:
+            return f'The labor time for "{item_names[position].strip() or "a part"}" must be a number of hours.'
+    service.items.clear()
     service_lines_by_price_item = {}
     added_to_sheet, confirmed_on_sheet = [], []
     g.service_sheet_added, g.service_sheet_confirmed = added_to_sheet, confirmed_on_sheet
@@ -13985,6 +14024,9 @@ def populate_service_from_form(service):
             else:
                 for row in cooper_rows:
                     price_item.supplier_parts.remove(row)
+        typed_labor = labors[position].strip() if labors else ""
+        if typed_labor:
+            price_item.labor_hours_per_unit = _num(typed_labor, 0)
         db.session.flush()
         if price_item.id in service_lines_by_price_item:
             existing_line = service_lines_by_price_item[price_item.id]
@@ -15413,7 +15455,7 @@ def caleb_run_tool(name, args, user):
             query = query.filter(db.or_(Service.name.ilike(like), Service.category.ilike(like), Service.description.ilike(like)))
         prices = user.can("view_pricing")
         return {"services": [{"name": service.name, "category": service.category, "description": service.description[:600],
-                              "example_quantity": service.example_quantity, "labor_hours": service.estimated_labor_hours,
+                              "example_quantity": service.example_quantity, "labor_hours": service.labor_hours,
                               "parts": [item.name for item in service.items][:15],
                               "example_total": round(service.example_total, 2) if prices else "hidden for this role"}
                              for service in query.order_by(Service.name).limit(CALEB_LIMIT).all()]}
@@ -16168,6 +16210,7 @@ with app.app_context():
     add_column_if_missing("quote", "exclusions_json", "TEXT NOT NULL DEFAULT ''")
     add_column_if_missing("quote", "proposal_saved_at", "DATETIME")
     add_column_if_missing("quote", "scope_of_work", "TEXT NOT NULL DEFAULT ''")
+    add_column_if_missing("service", "use_calculated_labor", "BOOLEAN NOT NULL DEFAULT 0")
     add_column_if_missing("price_item", "dup_key", "VARCHAR(180)")
     add_column_if_missing("price_item", "part_key", "VARCHAR(100)")
     add_column_if_missing("supplier_part_number", "part_key", "VARCHAR(120)")
@@ -16294,7 +16337,7 @@ with app.app_context():
                     continue
                 if line.service:
                     line.material_unit_price = line.service.material_total
-                    line.labor_hours_per_unit = line.service.estimated_labor_hours
+                    line.labor_hours_per_unit = line.service.labor_hours
                     line.labor_rate_snapshot = draft_rate
                     line.unit_price = line.service.example_total
                 elif line.price_item:
