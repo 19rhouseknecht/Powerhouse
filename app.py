@@ -3282,6 +3282,7 @@ def create_service():
         db.session.add(service)
         db.session.commit()
         flash(f'Created service "{service.name}".', "success")
+        flash_sheet_additions()
         quote_id = request.form.get("return_quote_id", type=int)
         quote = db.session.get(Quote, quote_id) if quote_id else None
         if quote and quote.status == "draft":
@@ -3519,6 +3520,7 @@ def edit_service(service_id):
             return render_template("service_form.html", service=service, form=request.form, pricing_items=[], tool_catalog=ToolCatalog.query.filter_by(active=True).order_by(ToolCatalog.name).all()), 400
         db.session.commit()
         flash(f'Updated service "{service.name}".', "success")
+        flash_sheet_additions()
         return redirect(url_for("service_detail", service_id=service.id))
     return render_template("service_form.html", service=service, form={}, pricing_items=[], tool_catalog=ToolCatalog.query.filter_by(active=True).order_by(ToolCatalog.name).all(),
                            picture_watch=ask_cooper_for_pictures([item.catalog_item for item in service.items if item.catalog_item]))
@@ -13518,6 +13520,15 @@ def save_service_steps(service):
 INFO_LINES_MAX = 40        # 1.61.0: a Service's information lines (no cost)
 
 
+def flash_sheet_additions():
+    """1.81.0: tell the office which of a Service's parts were added to the Pricing Sheet (or confirmed there)."""
+    added, confirmed = getattr(g, "service_sheet_added", []), getattr(g, "service_sheet_confirmed", [])
+    if added:
+        flash("Added to the Pricing Sheet: " + "; ".join(added) + ".", "success")
+    if confirmed:
+        flash("Confirmed on the Pricing Sheet (from Cooper's catalog): " + "; ".join(confirmed) + ".", "success")
+
+
 def populate_service_from_form(service):
     name = request.form.get("name", "").strip()
     if not name:
@@ -13577,6 +13588,8 @@ def populate_service_from_form(service):
     notes = request.form.getlist("item_notes[]")
     price_item_ids = request.form.getlist("item_price_id[]")
     service_lines_by_price_item = {}
+    added_to_sheet, confirmed_on_sheet = [], []
+    g.service_sheet_added, g.service_sheet_confirmed = added_to_sheet, confirmed_on_sheet
     for position, item_name in enumerate(item_names):
         item_name = item_name.strip()
         if not item_name:
@@ -13589,6 +13602,7 @@ def populate_service_from_form(service):
         unit = (units[position].strip() if position < len(units) else "ea") or "ea"
         cooper_part_number = cooper_part_numbers[position].strip() if position < len(cooper_part_numbers) else ""
         price_item = None
+        renamed_from = None
         if position < len(price_item_ids) and price_item_ids[position].isdigit():
             price_item = db.session.get(PriceItem, int(price_item_ids[position]))
             if price_item and not price_item.active:
@@ -13596,17 +13610,24 @@ def populate_service_from_form(service):
             elif price_item and canonical_item_name(price_item.name) != canonical_item_name(item_name):
                 # The user renamed the Service row instead of selecting the
                 # existing catalog suggestion, so this is a new catalog item.
-                price_item = None
+                renamed_from, price_item = price_item, None
         if price_item is None:
             price_item = find_duplicate_price_item(item_name, cooper_part_number, include_inactive=True, supplier_parts=[("Cooper Electric", cooper_part_number)] if cooper_part_number else [])
         if price_item is None:
-            # A renamed Service material is a new central catalog item. Never
-            # inherit the previous row's price; require Pricing Sheet review.
-            price_item = PriceItem(name=item_name, lookup_key=normalize_item_name(item_name), category="General", unit=unit, price=0, cooper_part_number=cooper_part_number)
+            # 1.81.0 (the user, Dec 11, 2026: "when adding items in a service on the services page, if they dont exist in the pricing sheet they
+            # should be added, that is like the only spot where a manual enry can just be added straight to the pricing sheet"): a part typed here
+            # that isn't on the sheet is added to it with the price typed. A renamed row whose price box still shows the old item's price
+            # never passes that price on (it is left at $0 and the office is told).
+            stale = renamed_from is not None and abs((renamed_from.price or 0) - price) < 0.005 and price > 0
+            price_item = PriceItem(name=item_name, lookup_key=normalize_item_name(item_name), category="General", unit=unit, price=0 if stale else price,
+                                   cooper_part_number=cooper_part_number, notes=f"Added from the Service {service.name or 'form'}"[:255])
             if cooper_part_number:
                 price_item.supplier_parts.append(SupplierPartNumber(supplier="Cooper Electric", part_number=cooper_part_number))
             db.session.add(price_item)
+            added_to_sheet.append(item_name + (" (no price yet: type it on the Pricing Sheet)" if stale or not price else f" at ${price:,.2f}"))
         else:
+            if price_item.category == UNCONFIRMED and confirm_sheet_item(price_item, "from a Service"):
+                confirmed_on_sheet.append(price_item.name)     # one of Cooper's catalog items, now a normal Pricing Sheet item
             price_item.active = True
             price_item.price = price
             price_item.unit = unit

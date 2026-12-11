@@ -377,3 +377,9 @@ descriptions, bullets, information lines, introduction, scope, exclusions), NEVE
 (`build_ai_quote_response`) gets `memory_prompt(quote_memories_for(job, quote, …))`: the same kind's stored quotes sharing at least
 `MEMORY_MIN_SHARED` words with the job, the closest `MEMORY_PICK`, each cut to `MEMORY_CHARS`; no AI call is added. "Stop using it as an
 example" (`forget_quote_memory`) only sets `active` False. `tests/test_quote_memory.py`.
+
+## A Service's typed parts go on the Pricing Sheet (1.81.0, the user, Dec 11, 2026: "when adding items in a service on the services page, if they dont exist in the pricing sheet they should be added, that is like the only spot where a manual enry can just be added straight to the pricing sheet")
+`populate_service_from_form`: a part not on the sheet (no pick, no duplicate by `find_duplicate_price_item`) becomes a PriceItem with the price
+typed (General, "Added from the Service …"); a row renamed from a picked item whose price box still shows that item's price starts at $0.
+A part matching one of Cooper's Unconfirmed items confirms it (`confirm_sheet_item`). The page says what was added / confirmed
+(`flash_sheet_additions`). This is the one place a typed part goes straight onto the Pricing Sheet. `tests/test_service_sheet_add.py`.
