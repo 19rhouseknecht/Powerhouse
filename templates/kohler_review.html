@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Kohler price list — Pricing Sheet{% endblock %}
+{% block content %}
+<div class="page-heading"><div>
+  <span class="eyebrow">Quoting / Pricing Sheet / Kohler</span><h1>Kohler price list: review before applying</h1>
+  <p>{{ record.file }} · uploaded by {{ record.by }} · price used: <strong>{{ price_choices.get(record.column, record.column) }}{% if record.multiplier != 1 %} × {{ '%g'|format(record.multiplier) }}{% endif %}</strong> · aftermarket parts: {{ parts_choices.get(record.parts, record.parts) }}.
+  Nothing has changed yet: untick anything you don't want, then press Apply. Names, labor and categories of items already on the sheet are never changed.</p>
+</div><div class="button-row"><a class="btn btn-secondary" href="{{ url_for('pricing_sheet') }}#kohler">Back to the Pricing Sheet</a></div></div>
+{% if record.applied_at %}<div class="panel kohler-done"><strong>Applied {{ record.applied_at[:16].replace('T', ' ') }} UTC</strong>: {{ record.applied.added }} added, {{ record.applied.changed }} updated.</div>{% endif %}
+<div class="kohler-counts">
+  <span><b>{{ groups.new|length }}</b> to add</span><span><b>{{ groups.change|length }}</b> price changes</span><span><b>{{ groups.same|length }}</b> already at this price</span>{% if groups.skip %}<span><b>{{ groups.skip|length }}</b> aftermarket parts not on your sheet (left out)</span>{% endif %}
+</div>
+<form method="POST" action="{{ url_for('kohler_apply', token=record.token) }}" data-busy="Applying Kohler's prices…">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% for key, title, lead in [('change', 'Price changes', 'Items already on your Pricing Sheet whose price would change.'), ('new', 'New items', 'Kohler items not on your Pricing Sheet yet. Each is added with its Kohler part number.')] %}{% set rows = groups[key] %}
+  <section class="panel kohler-group" id="kohler-{{ key }}">
+    <div class="section-title"><div><h2>{{ title }} <small class="muted">({{ rows|length }})</small></h2><p class="muted">{{ lead }}</p></div>{% if rows and not record.applied_at %}<label class="kohler-all"><input type="checkbox" checked data-kohler-all="{{ key }}"> All</label>{% endif %}</div>
+    {% if rows %}<div class="table-wrap"><table class="kohler-table"><thead><tr><th></th><th>Kohler part</th><th>{{ 'On your sheet' if key == 'change' else 'Name it gets' }}</th><th>Category</th>{% if key == 'change' %}<th>Now</th>{% endif %}<th>{{ 'New price' if key == 'change' else 'Price' }}</th></tr></thead><tbody>
+    {% for i, r in rows %}<tr><td><input type="checkbox" name="take" value="{{ i }}" checked data-kohler-row="{{ key }}" {{ 'disabled' if record.applied_at }} aria-label="Apply {{ r.part }}"></td><td><code>{{ r.part }}</code></td><td>{{ r.item_name if key == 'change' else r.name }}</td><td>{{ r.category }}</td>{% if key == 'change' %}<td>${{ '{:,.2f}'.format(r.old_price or 0) }}</td>{% endif %}<td><strong>${{ '{:,.2f}'.format(r.price) }}</strong>{% if key == 'change' and r.old_price %} <small class="{{ 'up' if r.price > r.old_price else 'down' }}">{{ '+' if r.price > r.old_price }}{{ '%.1f'|format((r.price - r.old_price) / r.old_price * 100) }}%</small>{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>{% else %}<p class="muted">None.</p>{% endif %}
+  </section>{% endfor %}
+  {% if not record.applied_at and (groups.new or groups.change) %}<div class="button-row kohler-apply"><button class="btn btn-primary">Apply the ticked rows</button><span class="muted">Adds and updates only what is ticked. Nothing is deleted.</span></div>{% endif %}
+</form>
+<script>
+document.querySelectorAll('[data-kohler-all]').forEach(function (all) {
+  all.addEventListener('change', function () {
+    document.querySelectorAll('[data-kohler-row="' + all.dataset.kohlerAll + '"]').forEach(function (box) { box.checked = all.checked; });
+  });
+});
+</script>
+{% endblock %}
