@@ -107,5 +107,5 @@ with app.app_context():
     check(db.session.get(m.Service, ids["either"]).markets == "both" and "Pick Residential, Commercial or both" in r.get_data(as_text=True),
           "neither: nothing is saved and the form says to pick one")
 lib = owner.get("/quoting/services?market=commercial").get_data(as_text=True)
-check("Ceiling high bay install" in lib and "Ceiling fan install" not in lib and "market-badge" in lib, "the Service library filters by Residential / Commercial and badges each")
+check("Ceiling high bay install" in lib and "Ceiling fan install" not in lib and "market-badge" not in lib, "the Service library filters by Residential / Commercial (the tab says which; no bubble on each card)")
 done()

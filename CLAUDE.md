@@ -229,7 +229,7 @@ job carries `board_bucket`). Never load every job to count or filter the board a
 the top of the Service form (`market_residential` / `market_commercial`, saved only when the form carries `markets_sent`; neither is refused)
 and copied by Duplicate. Everything a quote pulls Services from goes through `services_for(quote)` (that market's and both, by `Quote.kind`):
 Caden's library, Needs a price, the pricing repair, the quote page's searches (`find_pricing_items?market=`), and saving Caden's picks;
-adding a Service by hand checks `service_fits`. The Service library filters and badges by market. `tests/test_service_markets.py`.
+adding a Service by hand checks `service_fits`. The Service library filters by market (its tabs; 1.74.0: no market bubble on each card, the user: "it is known by what tab youre in"). `tests/test_service_markets.py`.
 
 ## A commercial proposal and its Exclusions (1.66.0, the user, Dec 10, 2026: "In generate commercial quote there needs to be an ability for writing a proposal with the ai based on the job, a section for exclusions")
 A commercial draft has a Proposal panel (`_quote_commercial.html`, `#proposal`): **Write it with Caden** (`write_quote_proposal`, ONE AI call
@@ -250,7 +250,7 @@ Sidebar → **Pipeline** (`pipeline_page`, `/pipeline`; needs view_jobs; `/flow`
 (its `FlowChart` table and saved data stay). Six columns, `PIPELINE_STAGES` (each a `Job.status`): New request · Assessment scheduled
 (`review_at`) · Assessment done — needs a quote · Quote ready — return day set (`quote_presentation_at`) · Presented — waiting on client ·
 Quote approved (30 days after its last change). Archived jobs stay off. One query (`pipeline_data`, the client by a join, nothing else loaded).
-Dropping a card or its Move to posts `pipeline_move` (JSON, CSRF header): the job's status becomes the column's, and a column with a day asks
+Dropping a card (dragging is the only way since 1.74.0: the user, Dec 11, 2026, "get rid of the move to drop down") posts `pipeline_move` (JSON, CSRF header): the job's status becomes the column's, and a column with a day asks
 for it first (`static/js/pipeline.js`, skippable); a job past the pipeline (scheduled, active, done, declined, archived) is refused. The days are
 kept as typed (Pennsylvania's clock), like the job form. **The time clock**: Stop visit on a job still at New request / Assessment scheduled
 moves it to Assessment done and asks "When are you going back with the quote?" (`quote_return_day`, `return_day_job`). Confirming a quote
@@ -303,3 +303,14 @@ only, `MAX_PAGES`) into `instance/quickbooks/read-*.json` (`QB_KEEP`). The page 
 in QuickBooks, paid in QuickBooks but not here, missing on either side. **Nothing is written to QuickBooks and nothing is marked paid by the
 comparison**; `quickbooks.py` has no write (GETs to the API, POSTs only to Intuit's token address). Intuit is called only from `quickbooks.py`
 (tests replace `quickbooks.TRANSPORT`). `tests/test_quickbooks.py`.
+
+## A Service's options (1.74.0, the user, Dec 11, 2026: "each service should have options that you should be able to swap between or duplicate an option to a second option that would have slightly different parts. and then each option gets a sort order ir 10 20 30 so that the auto quoter would know that one is more premium than the other")
+Each option is a whole `Service` (its own parts, labor, tools, steps, drawing); options share `Service.option_group_id` (the first one's id;
+NULL = no other options) and carry `option_name` and `option_sort` (10 · 20 · 30, higher = more premium, 0 to `OPTION_SORT_MAX`). Read them only
+through `service_options(service)` (sorted by sort, then id) and `option_label`. The service page's Options panel (`_service_options.html`,
+`#options`) swaps between them and makes **＋ New option from this one** (`new_service_option`: `copy_service`, sort = the highest + 10; the first
+time the Service becomes "Standard", 10); the editor sets the name and sort (`option_sent`); "Take this one out of the options"
+(`leave_service_options`) never deletes. Plain Duplicate (`duplicate_service`) still makes a separate Service. **Caden** sees `option_group`,
+`option` and `option_sort` in SERVICE_LIBRARY and is told the upper tiers take the higher options; `order_service_options` enforces it (a higher
+tier never uses a less premium option of a group than a lower tier). A draft quote's Service line swaps to another option of its Service
+(`swap_line_option`: priced from that option, this quote's part changes to the old one cleared). `tests/test_service_options.py`.

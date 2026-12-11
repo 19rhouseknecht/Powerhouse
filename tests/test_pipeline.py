@@ -113,10 +113,11 @@ with sync_playwright() as pw:
     with app.app_context():
         j = db.session.get(m.Job, ids["approved"])
         check(j.status == "working_quote" and j.quote_presentation_at == datetime(2026, 12, 28, 8, 30), "and keeps it on the job")
-    page.select_option('[data-pl-job="%d"] .pl-move' % ids["new_request"], "approved")
+    check(page.locator(".pl-move").count() == 0, "no Move to list: a card moves by dragging")
+    page.locator('[data-pl-job="%d"]' % ids["new_request"]).drag_to(page.locator('[data-pl-stage="approved"]'))
     page.wait_for_function("document.querySelector('[data-pl-said]').textContent.indexOf('#500 is now') >= 0", timeout=4000)
     with app.app_context():
-        check(db.session.get(m.Job, ids["new_request"]).status == "approved", "Move to works without dragging (phones, keyboards)")
+        check(db.session.get(m.Job, ids["new_request"]).status == "approved", "dragging a new request to Quote approved moves it")
     page.fill("[data-pl-find]", "Client4")
     check(page.locator(".pl-card").count() == 1, "search finds a client's card")
     phone = browser.new_page(viewport={"width": 390, "height": 800})
