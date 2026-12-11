@@ -1181,6 +1181,10 @@ WARRANTY_LINE = "Lifetime craftsmanship warranty"     # listed under every optio
 app.jinja_env.globals["WARRANTY_LINE"] = WARRANTY_LINE
 app.jinja_env.globals["service_options"] = lambda service: service_options(service)
 app.jinja_env.globals["option_label"] = lambda service: option_label(service)
+app.jinja_env.globals["is_generator_service"] = lambda service: is_generator_service(service)
+app.jinja_env.globals["rows_kw"] = lambda names: rows_kw(names)
+app.jinja_env.globals["size_option"] = lambda service, kw: size_option(service, kw)
+app.jinja_env.globals["GENERATOR_KW"] = (14, 20, 26)
 
 
 def describe_ai_error(error):
@@ -2362,7 +2366,7 @@ def enforce_role_permissions():
         abort(403)
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
-        "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting",
+        "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting", "resize_line_generator":"view_quoting", "make_generator_size":"view_services",
         "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
@@ -3339,6 +3343,90 @@ def swap_line_option(line_id):
         return redirect(back)
     if target.id == line.service_id:
         return redirect(back)
+    _swap_line_to(line, target)
+    db.session.commit()
+    flash(f"{line.option.tier} now has {target.name} ({option_label(target)}): ${line.total:,.2f} for this line.", "success")
+    return redirect(back)
+
+
+# ---------------- Generator sizes on a Service (1.75.0) ----------------
+# The user, Dec 11, 2026: "if the service is generator related to be able to change or swap materials from 14kw to 20kw to 26kw".
+# A generator Service's size-specific parts are the ones whose name carries the size (20 kW, 20kW, 20RCA) and the breaker sized for that
+# generator (Kohler's own breaker per size, generators.MODEL_BY_KEY). Changing the size looks each of them up on the Pricing Sheet under the
+# new size's name; a part with no match is kept as it is and named, so the office changes it by hand. Nothing is guessed or made up.
+
+GENERATOR_KW = (14, 20, 26)
+KW_TOKEN = re.compile(r"(?<![\d.])(\d{1,2})(\s*-?\s*)(kw)\b", re.I)
+RCA_TOKEN = re.compile(r"\b(\d{2})(rcal?a?)\b", re.I)
+AMP_TOKEN = re.compile(r"(?<![\d.])(\d{2,3})(\s*-?\s*)(amps?|a)\b", re.I)
+
+
+def generator_breaker(kw):
+    row = gen.MODEL_BY_KEY.get(f"kohler-{kw}rca")
+    return row["breaker"] if row else None
+
+
+def name_kw(name):
+    """The generator size a part's name carries (20 kW, 20kW, 20RCA), else None."""
+    for pattern in (KW_TOKEN, RCA_TOKEN):
+        found = pattern.search(name or "")
+        if found:
+            return int(found.group(1))
+    return None
+
+
+def rows_kw(names):
+    """The size of a list of part names: the first one that says it."""
+    return next((kw for kw in (name_kw(n) for n in names) if kw), None)
+
+
+def is_generator_service(service):
+    """A Service whose parts say a generator size (20 kW, 20RCA), or that has a size option: only these get the size switch (a maintenance
+    plan or a Service without sized parts has nothing to swap)."""
+    if service is None:
+        return False
+    return bool(rows_kw(i.current_name for i in service.items)) or any(
+        name_kw(o.option_name) for o in service_options(service) if o.option_group_id)
+
+
+def resize_name(name, kw, amps_from=None, amps_to=None):
+    new = KW_TOKEN.sub(lambda m: f"{kw}{m.group(2)}{m.group(3)}", name)
+    new = RCA_TOKEN.sub(lambda m: f"{kw}{m.group(2)}", new)
+    if amps_from and amps_to and "breaker" in name.casefold():
+        new = AMP_TOKEN.sub(lambda m: f"{amps_to}{m.group(2)}{m.group(3)}" if int(m.group(1)) == amps_from else m.group(0), new)
+    return new
+
+
+def sheet_item_named(name):
+    """The active Pricing Sheet item with exactly this name (spacing, case and punctuation aside), else None."""
+    key = canonical_item_name(name)
+    numbers = re.findall(r"\d+", name)
+    query = PriceItem.query.filter(PriceItem.active.is_(True))
+    for number in numbers[:2]:
+        query = query.filter(PriceItem.name.ilike(f"%{number}%"))
+    matches = [item for item in query.limit(400).all() if canonical_item_name(item.name) == key]
+    return min(matches, key=lambda item: (item.category == UNCONFIRMED, item.id)) if matches else None
+
+
+def resize_plan(names, kw):
+    """For each part name: (old name, the new size's Pricing Sheet item or None, the name looked for); None for a part the size doesn't touch."""
+    now = rows_kw(names)
+    amps_from, amps_to = generator_breaker(now), generator_breaker(kw)
+    plan = []
+    for name in names:
+        wanted = resize_name(name, kw, amps_from, amps_to)
+        plan.append(None if canonical_item_name(wanted) == canonical_item_name(name) else (name, sheet_item_named(wanted), wanted))
+    return plan
+
+
+def size_option(service, kw):
+    """The option of this Service that is that size (its option name or its name says so), else None."""
+    return next((o for o in service_options(service) if o.option_group_id and (name_kw(o.option_name) or name_kw(o.name)) == kw), None)
+
+
+def _swap_line_to(line, target):
+    """A Service line on a draft quote becomes another option of its Service, priced from it (this quote's part changes go)."""
+    quote = line.option.quote
     was = line.service_name
     line.parts.clear()
     line.service, line.service_name, line.example_quantity = target, target.name, target.example_quantity
@@ -3348,9 +3436,125 @@ def swap_line_option(line_id):
     quote.messages.append(QuoteMessage(role="assistant", content=f"Swapped {was} for {target.name} in {line.option.tier}."))
     for said in put_options_in_price_order(quote):
         quote.messages.append(QuoteMessage(role="assistant", content=said))
+
+
+@app.route("/quotes/lines/<int:line_id>/generator-size", methods=["POST"])
+@login_required
+def resize_line_generator(line_id):
+    """Generator size on a draft quote's generator Service line: the Service's option of that size when it has one, else this quote's
+    size-specific parts swapped to the new size's Pricing Sheet items (the rest of the parts stay)."""
+    check_csrf()
+    line = db.get_or_404(QuoteOptionService, line_id)
+    quote = line.option.quote
+    back = url_for("quote_assistant", job_id=quote.job_id) + f"#line-{line.id}"
+    kw = request.form.get("kw", type=int)
+    if quote.status != "draft" or not line.service or not is_generator_service(line.service):
+        flash("Only a generator Service on a draft quote changes size.", "error")
+        return redirect(back)
+    if kw not in GENERATOR_KW:
+        flash("Pick 14, 20 or 26 kW.", "error")
+        return redirect(back)
+    option = size_option(line.service, kw)
+    if option is not None and service_fits(option, quote):
+        if option.id != line.service_id:
+            _swap_line_to(line, option)
+        db.session.commit()
+        flash(f"{line.option.tier} now has {option.name}: ${line.total:,.2f} for this line.", "success")
+        return redirect(back)
+    rows = line.part_rows
+    plan = resize_plan([r["name"] for r in rows], kw)
+    if not any(plan):
+        flash(f"None of {line.service_name}'s parts says its size, so nothing was swapped. Change the parts by hand below.", "error")
+        return redirect(back)
+    parts, swapped, missing = [], [], []
+    for row, change in zip(rows, plan):
+        item = change[1] if change else None
+        if change and item is None:
+            missing.append(f"{change[0]} (looked for “{change[2]}”)")
+        if item is not None:
+            swapped.append(f"{change[0]} → {item.name}")
+            old_item = db.session.get(PriceItem, row["item_id"]) if row["item_id"] else None
+            parts.append(QuoteLinePart(price_item=item, name=item.name[:180], unit=(item.unit or "ea")[:40], quantity=row["qty"], base_quantity=row["base"],
+                                       unit_price=item.price or 0, labor_hours=item.labor_hours_per_unit or (old_item.labor_hours_per_unit if old_item else 0) or 0,
+                                       position=len(parts)))
+        else:
+            old_item = db.session.get(PriceItem, row["item_id"]) if row["item_id"] else None
+            parts.append(QuoteLinePart(price_item=old_item, name=row["name"][:180], unit=(row["unit"] or "ea")[:40], quantity=row["qty"],
+                                       base_quantity=row["base"], unit_price=row["price"] or 0,
+                                       labor_hours=old_item.labor_hours_per_unit if old_item else 0, position=len(parts)))
+    if not swapped:
+        flash(f"No {kw} kW parts are on the Pricing Sheet for: {'; '.join(missing)}. Nothing was changed: add them to the Pricing Sheet or change them by hand.", "error")
+        return redirect(back)
+    line.parts.clear()
+    db.session.flush()
+    for part in parts:
+        line.parts.append(part)
+    reprice_service_line(line)
+    line.manually_edited = True
+    db.session.flush()
+    quote.messages.append(QuoteMessage(role="assistant", content=f"{line.service_name} in {line.option.tier} sized to {kw} kW: " + "; ".join(swapped)
+                                       + (f". Not found for {kw} kW, kept as they were: {'; '.join(missing)}." if missing else ".")))
+    for said in put_options_in_price_order(quote):
+        quote.messages.append(QuoteMessage(role="assistant", content=said))
     db.session.commit()
-    flash(f"{line.option.tier} now has {target.name} ({option_label(target)}): ${line.total:,.2f} for this line.", "success")
+    flash(f"Sized to {kw} kW: {len(swapped)} part{'s' if len(swapped) != 1 else ''} swapped (${line.total:,.2f} for this line)."
+          + (f" Not on the Pricing Sheet for {kw} kW, kept as they were: {'; '.join(missing)}." if missing else ""), "success" if not missing else "error")
     return redirect(back)
+
+
+@app.route("/quoting/services/<int:service_id>/generator-size", methods=["POST"])
+@login_required
+def make_generator_size(service_id):
+    """Make the 14 / 20 / 26 kW size of a generator Service as one of its options: a copy whose size-specific parts are the new size's
+    Pricing Sheet items. Sizes sort by kW (140, 200, 260), so the bigger generator is the more premium option."""
+    check_csrf()
+    source = db.get_or_404(Service, service_id)
+    kw = request.form.get("kw", type=int)
+    back = url_for("service_detail", service_id=source.id) + "#options"
+    if not is_generator_service(source) or kw not in GENERATOR_KW:
+        flash("Pick 14, 20 or 26 kW on a generator Service.", "error")
+        return redirect(back)
+    existing = size_option(source, kw)
+    if existing is not None:
+        flash(f"This service already has the {kw} kW size: {existing.name}.", "error")
+        return redirect(url_for("service_detail", service_id=existing.id))
+    names = [i.current_name for i in source.items]
+    plan = resize_plan(names, kw)
+    if not any(plan):
+        flash("None of this service's parts says its size (like “20 kW” or “20RCA”), so there is nothing to swap. Use ＋ New option and change the parts by hand.", "error")
+        return redirect(back)
+    now = rows_kw(names)
+    if not source.option_group_id:
+        source.option_group_id = source.id
+        if now:
+            source.option_name, source.option_sort = source.option_name or f"{now} kW", now * 10
+        else:
+            source.option_name = source.option_name or "Standard"
+    label = f"{kw} kW"
+    base = source.name
+    if now:
+        base = resize_name(source.name, kw) if name_kw(source.name) else source.name
+    copy = copy_service(source, unique_service_name(base if base != source.name else f"{source.name} — {label}"))
+    copy.option_group_id, copy.option_name, copy.option_sort = source.option_group_id, label, min(kw * 10, OPTION_SORT_MAX)
+    swapped, missing = [], []
+    for item, change in zip(copy.items, plan):
+        if not change:
+            continue
+        found = change[1]
+        if found is None:
+            missing.append(change[0])
+            continue
+        swapped.append(f"{change[0]} → {found.name}")
+        item.name, item.unit, item.unit_price = found.name[:180], (found.unit or "ea")[:40], found.price or 0
+        if item.pricing_link:
+            item.pricing_link.price_item_id = found.id
+        else:
+            item.pricing_link = ServiceItemPricingLink(price_item_id=found.id)
+    db.session.commit()
+    flash(f"Made the {label} size: {len(swapped)} part{'s' if len(swapped) != 1 else ''} swapped."
+          + (f" Not on the Pricing Sheet for {label}, still the old size, change by hand: {'; '.join(missing)}." if missing else ""),
+          "success" if not missing else "error")
+    return redirect(url_for("edit_service", service_id=copy.id))
 
 
 @app.route("/quoting/services/<int:service_id>/delete", methods=["POST"])
