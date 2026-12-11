@@ -2529,3 +2529,11 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .kohler-table code { font-size:12px; }
 .kohler-all { display:flex; align-items:center; gap:6px; }
 .kohler-apply { position:sticky; bottom:0; padding:12px 0; background:var(--bg); align-items:center; }
+/* 1.79.0: the option editor saves by itself; Remove this line is a button */
+.manual-line-editor .line-remove-btn { grid-column:1/-1; justify-self:start; color:#fca5a5; border-color:rgba(220,38,38,.45); }
+.manual-line-editor .line-remove-btn:hover { background:rgba(220,38,38,.14); color:#fecaca; }
+.svc-line-parts .svc-part-remove { padding:4px 8px; color:#fca5a5; border-color:rgba(220,38,38,.45); white-space:nowrap; }
+.manual-new-line .new-line-add { grid-column:1/-1; justify-self:start; }
+.autosave-said { display:inline-block; min-height:1.2em; margin-right:10px; font-size:13px; color:var(--muted); }
+.autosave-said.is-ok { color:#86efac; }
+.autosave-said.is-bad { color:#fca5a5; }

@@ -156,12 +156,12 @@ with sync_playwright() as pw:
     page.goto(base + "/quoting/generate/%d" % ids["job"])
     box = page.locator('[data-line-markup="%d"]' % ids["lug_line"])
     box.fill("50")
-    page.locator("#option-%d" % ids["option"]).locator("button:has-text('Save this option')").click()
-    page.wait_for_load_state("domcontentloaded")
-    page.wait_for_timeout(300)
+    box.press("Tab")                                                  # 1.79.0: saved by itself
+    page.wait_for_function("() => [...document.querySelectorAll('[data-autosave-said]')].some(e => e.textContent.includes('Saved'))", timeout=8000)
+    page.wait_for_function("() => document.body.textContent.includes('50% mark-up $15.00')", timeout=8000)
     with app.app_context():
         line = db.session.get(m.QuoteOptionService, ids["lug_line"])
-        check(line.markup_pct == 50 and abs(line.markup_amount - 15) < 1e-9, "a mark-up typed on the draft is saved with Save this option")
+        check(line.markup_pct == 50 and abs(line.markup_amount - 15) < 1e-9, "a mark-up typed on the draft saves by itself")
     check("50% mark-up $15.00" in page.content(), "and the draft shows it")
     if os.environ.get("SHOT"):
         page.screenshot(path=os.environ["SHOT"], full_page=True)

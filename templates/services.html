@@ -17,9 +17,9 @@
   <a class="service-card" href="{{ url_for('service_detail', service_id=service.id) }}">
     <div class="service-art">
       {% if service.drawing_filename and not service.drawing_filename.lower().endswith('.pdf') %}<img src="{{ url_for('static', filename='uploads/services/' + service.drawing_filename) }}" alt="{{ service.name }} drawing">{% else %}<span>⚡</span>{% endif %}
-      <b>{{ service.category }}</b>{% if service.option_group_id %}<i class="option-badge" title="Sort {{ service.option_sort }}: higher is more premium">{{ option_label(service) }} · {{ service.option_sort }}</i>{% endif %}
+      <b>{{ service.category }}</b>{% if service.card_options > 1 %}<i class="option-badge" title="Open it to see and swap between its options">{{ service.card_options }} options</i>{% endif %}
     </div>
-    <div class="service-card-body"><h2>{{ service.name }}</h2><p>{{ service.description or 'No service description yet.' }}</p><div class="service-stats"><span><strong>{{ service.items|length }}</strong> items</span><span><strong>{{ service.tools|length }}</strong> tools</span><span><strong>${{ '{:,.2f}'.format(service.example_total) }}</strong> example</span></div></div>
+    <div class="service-card-body"><h2>{{ service.card_name }}</h2><p>{{ service.description or 'No service description yet.' }}</p><div class="service-stats"><span><strong>{{ service.items|length }}</strong> items</span><span><strong>{{ service.tools|length }}</strong> tools</span><span><strong>${{ '{:,.2f}'.format(service.example_total) }}</strong> example</span></div></div>
   </a>
   {% endfor %}
 </div>

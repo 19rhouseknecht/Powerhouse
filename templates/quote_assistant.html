@@ -315,8 +315,8 @@
   {% if quote.options and quote.scope %}<details class="panel scope-site"><summary>What Caden assumed about the site</summary><p>{{ quote.scope.site }}</p>{% if quote.scope.assumptions %}<ul>{% for a in quote.scope.assumptions %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}</details>{% endif %}
   {% if quote.options %}<div class="draft-option-list">{% for option in quote.options %}
   <article class="draft-option tier-{{ option.tier|lower }}" id="option-{{ option.id }}">
-    <header><span>{{ option.tier }}</span><strong>{{ option.title }}</strong><b><span data-opt-total="{{ option.id }}">{{ 'Pricing pending' if option.has_missing_price else '$' + '{:,.2f}'.format(option.total) }}</span>{% if not option.has_missing_price and quote.tax_rate %}<small class="client-total" title="What the client sees: this total with {{ '%g'|format(quote.tax_rate) }}% tax folded in">client sees <span data-opt-client="{{ option.id }}">${{ '{:,.2f}'.format(option.client_total) }}</span></small>{% endif %}</b></header>
-    {% if option.price_typed %}<form method="POST" action="{{ url_for('use_lines_price', option_id=option.id) }}" class="typed-price-note"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><span>This option's price was typed by hand: <b>${{ '{:,.2f}'.format(option.manual_total_override) }}</b>. Its lines add up to <b>${{ '{:,.2f}'.format(option.lines_total) }}</b>. Change any line and the lines' total takes over.</span><button class="btn btn-small btn-secondary">Use the lines' total</button></form>{% endif %}<div class="option-cost-strip"><span><small>Materials</small><strong>{{ 'Pending' if option.has_missing_price else '$' + '{:,.2f}'.format(option.material_total) }}</strong></span><span><small>Labor time</small><strong><span data-opt-hours="{{ option.id }}">{{ '%g'|format(option.labor_hours) }}</span> hr</strong></span><span><small>Labor cost</small><strong data-opt-labor="{{ option.id }}">${{ '{:,.2f}'.format(option.labor_total) }}</strong></span></div>
+    <header data-live="opt-head-{{ option.id }}"><span>{{ option.tier }}</span><strong>{{ option.title }}</strong><b><span data-opt-total="{{ option.id }}">{{ 'Pricing pending' if option.has_missing_price else '$' + '{:,.2f}'.format(option.total) }}</span>{% if not option.has_missing_price and quote.tax_rate %}<small class="client-total" title="What the client sees: this total with {{ '%g'|format(quote.tax_rate) }}% tax folded in">client sees <span data-opt-client="{{ option.id }}">${{ '{:,.2f}'.format(option.client_total) }}</span></small>{% endif %}</b></header>
+    {% if option.price_typed %}<form method="POST" action="{{ url_for('use_lines_price', option_id=option.id) }}" class="typed-price-note"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><span>This option's price was typed by hand: <b>${{ '{:,.2f}'.format(option.manual_total_override) }}</b>. Its lines add up to <b>${{ '{:,.2f}'.format(option.lines_total) }}</b>. Change any line and the lines' total takes over.</span><button class="btn btn-small btn-secondary">Use the lines' total</button></form>{% endif %}<div class="option-cost-strip" data-live="opt-cost-{{ option.id }}"><span><small>Materials</small><strong>{{ 'Pending' if option.has_missing_price else '$' + '{:,.2f}'.format(option.material_total) }}</strong></span><span><small>Labor time</small><strong><span data-opt-hours="{{ option.id }}">{{ '%g'|format(option.labor_hours) }}</span> hr</strong></span><span><small>Labor cost</small><strong data-opt-labor="{{ option.id }}">${{ '{:,.2f}'.format(option.labor_total) }}</strong></span></div>
     {% if option.lighting %}<figure class="light-3d"><canvas data-light-layout="{{ option.lighting|tojson|forceescape }}" role="img" aria-label="3D lighting layout: {{ option.lighting.count }} lights"></canvas><figcaption>{{ option.lighting.count }} × {{ option.lighting.fixture }} ({{ '{:,.0f}'.format(option.lighting.lumens) }} lm) · {{ option.lighting.footcandles }} fc for a {{ option.lighting.target|round|int }} fc target{% if option.lighting.wire_feet %} · {{ option.lighting.wire_feet }} ft of wire{% endif %} · drag to turn</figcaption></figure>{% endif %}
     {% set worked = (quote.scope.tiers|selectattr('tier', 'equalto', option.tier)|first) if quote.scope else none %}
     {% if worked %}<details class="scope-plan"><summary>How Caden worked it out <small class="muted">{{ worked.components|length }} parts</small></summary>
@@ -325,12 +325,12 @@
     </details>{% endif %}
     {% if quote.status != 'draft' %}<p>{{ option.description }}</p><ul>{% for bullet in option.bullets %}<li>{{ bullet }}</li>{% endfor %}{% for text in option.info_lines %}<li class="info-line">{{ text }}</li>{% endfor %}</ul>{% endif %}
     {% if quote.status == 'draft' %}<section class="manual-option-editor is-open" aria-label="Edit the {{ option.tier }} option">
-      <form method="POST" action="{{ url_for('edit_quote_option', option_id=option.id) }}" data-keep-scroll data-busy="Saving the {{ option.tier }} option…"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <form method="POST" action="{{ url_for('edit_quote_option', option_id=option.id) }}" data-keep-scroll data-autosave data-busy="Saving the {{ option.tier }} option…"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label>Option title<input name="title" value="{{ option.title }}" required></label>
         <label>Description<textarea name="description" rows="3">{{ option.description }}</textarea></label>
         <label>Client-facing bullet list<textarea name="bullets" rows="5">{{ option.bullets|join('\n') }}</textarea><small>One bullet per line</small></label>
-        <div class="manual-line-editor">{% for line in option.lines %}<section class="{{ 'needs-price' if line.is_missing else '' }}{{ ' service-line' if line.service_id and line.service }}"><input type="hidden" name="line_id[]" value="{{ line.id }}">{% if line.service_id and line.service %}{% include '_service_line_head.html' %}{% endif %}<label>Line item<input name="line_name[]" value="{{ line.service_name }}" required></label><label>Quantity<input type="number" name="line_quantity[]" min="0.01" step="0.01" value="{{ '%g'|format(line.multiplier) }}" required></label><label>Material / unit<input type="number" name="line_material[]" min="0" step="0.01" value="{{ '%.2f'|format(line.material_unit_price if line.material_unit_price is not none else line.unit_price) }}" required></label><label class="line-markup-input" title="Marks up the part cost × quantity only. Labor is never marked up.">Mark-up % (parts)<input type="number" name="line_markup[]" min="0" max="{{ MARKUP_MAX }}" step="any" value="{{ '%g'|format(line.markup_pct or 0) }}" data-line-markup="{{ line.id }}"></label><label>Labor hr / unit<input type="number" name="line_labor_hours[]" min="0" step="any" value="{{ '%g'|format(line.labor_hours_per_unit) }}" required data-line-labor="{{ line.id }}" data-was="{{ '%g'|format(line.labor_hours_per_unit) }}"></label><label class="line-source-input">Price from<input name="line_source[]" value="{{ line.source_url or line.source_note }}" placeholder="Link or note (Cooper page, supplier quote…)" maxlength="400"></label><small class="manual-line-info"><b data-line-total="{{ line.id }}">{{ 'Pending' if line.is_missing else '$' + '{:,.2f}'.format(line.total) }}</b> · {{ line.source_label }}{% if not line.is_missing %} · <span data-line-hours="{{ line.id }}">{{ '%g'|format(line.labor_hours) }}</span> labor hr{% endif %}<span class="mike-time" data-line-mike="{{ line.id }}">{% if line.mike_labor %} · Mike's time: {{ line.mike_labor }}{% endif %}</span>{% if line.markup_pct and not line.is_missing %} · <span class="line-markup-said">parts ${{ '{:,.2f}'.format(line.part_cost) }} + {{ '%g'|format(line.markup_pct) }}% mark-up ${{ '{:,.2f}'.format(line.markup_amount) }}</span>{% endif %}</small><label class="manual-delete-line"><input type="checkbox" name="delete_line_ids" value="{{ line.id }}"> Remove this line</label>{% if line.is_missing %}<small>{{ 'Type its material price (and labor) to price it, and say where the price came from.' if quote.kind == 'commercial' else 'Pick its Pricing Sheet item under Needs a price.' }}</small>{% elif line.price_item and not line.price_item.labor_hours_per_unit %}<small>Labor entered here will also fill the empty labor value on {{ line.price_item.name }}.</small>{% endif %}</section>{% endfor %}{% for row in option.info_rows %}<section class="info-quote-line"><strong>ℹ {{ row.text }}</strong><small>Information from {{ row.service }} · listed for the client · never a cost</small></section>{% endfor %}<section class="warranty-quote-line"><strong>{{ WARRANTY_LINE }}</strong><small>Listed on every option for the client. Never a cost.</small></section><section class="manual-new-line" data-new-line><strong>Add another manual line</strong><label class="new-line-name">Line item<input type="hidden" name="new_line_item" value="" data-new-item><input name="new_line_name" placeholder="Type to see Pricing Sheet materials, or any name" autocomplete="off" data-new-name><div class="price-suggestions" data-new-menu></div></label><label>Quantity<input type="number" name="new_line_quantity" min="0.01" step="0.01" value="1"></label><label>Material / unit<input type="number" name="new_line_material" min="0" step="0.01" value="0" data-new-material></label><label class="line-markup-input" title="Marks up the part cost × quantity only. Labor is never marked up.">Mark-up % (parts)<input type="number" name="new_line_markup" min="0" max="{{ MARKUP_MAX }}" step="any" value="0"></label><label>Labor hr / unit<input type="number" name="new_line_labor_hours" min="0" step="0.01" value="0" data-new-labor></label><small class="new-line-said" data-new-said>Pick a Pricing Sheet material below the name, or type anything that isn't on it.</small><label class="line-source-input">Price from<input name="new_line_source" placeholder="Link or note" maxlength="400"></label></section></div>
-        <button class="btn btn-primary">Save this option</button>{% if quote.options|length > 1 %}
+        <div class="manual-line-editor">{% for line in option.lines %}<section class="{{ 'needs-price' if line.is_missing else '' }}{{ ' service-line' if line.service_id and line.service }}"><input type="hidden" name="line_id[]" value="{{ line.id }}">{% if line.service_id and line.service %}{% include '_service_line_head.html' %}{% endif %}<label>Line item<input name="line_name[]" value="{{ line.service_name }}" required></label><label>Quantity<input type="number" name="line_quantity[]" min="0.01" step="0.01" value="{{ '%g'|format(line.multiplier) }}" required></label><label>Material / unit<input type="number" name="line_material[]" min="0" step="0.01" value="{{ '%.2f'|format(line.material_unit_price if line.material_unit_price is not none else line.unit_price) }}" required></label><label class="line-markup-input" title="Marks up the part cost × quantity only. Labor is never marked up.">Mark-up % (parts)<input type="number" name="line_markup[]" min="0" max="{{ MARKUP_MAX }}" step="any" value="{{ '%g'|format(line.markup_pct or 0) }}" data-line-markup="{{ line.id }}"></label><label>Labor hr / unit<input type="number" name="line_labor_hours[]" min="0" step="any" value="{{ '%g'|format(line.labor_hours_per_unit) }}" required data-line-labor="{{ line.id }}" data-was="{{ '%g'|format(line.labor_hours_per_unit) }}"></label><label class="line-source-input">Price from<input name="line_source[]" value="{{ line.source_url or line.source_note }}" placeholder="Link or note (Cooper page, supplier quote…)" maxlength="400"></label><small class="manual-line-info" data-live="line-info-{{ line.id }}"><b data-line-total="{{ line.id }}">{{ 'Pending' if line.is_missing else '$' + '{:,.2f}'.format(line.total) }}</b> · {{ line.source_label }}{% if not line.is_missing %} · <span data-line-hours="{{ line.id }}">{{ '%g'|format(line.labor_hours) }}</span> labor hr{% endif %}<span class="mike-time" data-line-mike="{{ line.id }}">{% if line.mike_labor %} · Mike's time: {{ line.mike_labor }}{% endif %}</span>{% if line.markup_pct and not line.is_missing %} · <span class="line-markup-said">parts ${{ '{:,.2f}'.format(line.part_cost) }} + {{ '%g'|format(line.markup_pct) }}% mark-up ${{ '{:,.2f}'.format(line.markup_amount) }}</span>{% endif %}</small><button class="btn btn-small btn-ghost line-remove-btn" name="delete_line_ids" value="{{ line.id }}" formnovalidate data-remove-line="{{ line.service_name }}">✕ Remove this line</button>{% if line.is_missing %}<small>{{ 'Type its material price (and labor) to price it, and say where the price came from.' if quote.kind == 'commercial' else 'Pick its Pricing Sheet item under Needs a price.' }}</small>{% elif line.price_item and not line.price_item.labor_hours_per_unit %}<small>Labor entered here will also fill the empty labor value on {{ line.price_item.name }}.</small>{% endif %}</section>{% endfor %}{% for row in option.info_rows %}<section class="info-quote-line"><strong>ℹ {{ row.text }}</strong><small>Information from {{ row.service }} · listed for the client · never a cost</small></section>{% endfor %}<section class="warranty-quote-line"><strong>{{ WARRANTY_LINE }}</strong><small>Listed on every option for the client. Never a cost.</small></section><section class="manual-new-line" data-new-line><strong>Add another manual line</strong><label class="new-line-name">Line item<input type="hidden" name="new_line_item" value="" data-new-item><input name="new_line_name" placeholder="Type to see Pricing Sheet materials, or any name" autocomplete="off" data-new-name><div class="price-suggestions" data-new-menu></div></label><label>Quantity<input type="number" name="new_line_quantity" min="0.01" step="0.01" value="1"></label><label>Material / unit<input type="number" name="new_line_material" min="0" step="0.01" value="0" data-new-material></label><label class="line-markup-input" title="Marks up the part cost × quantity only. Labor is never marked up.">Mark-up % (parts)<input type="number" name="new_line_markup" min="0" max="{{ MARKUP_MAX }}" step="any" value="0"></label><label>Labor hr / unit<input type="number" name="new_line_labor_hours" min="0" step="0.01" value="0" data-new-labor></label><small class="new-line-said" data-new-said>Pick a Pricing Sheet material below the name, or type anything that isn't on it.</small><label class="line-source-input">Price from<input name="new_line_source" placeholder="Link or note" maxlength="400"></label><button class="btn btn-small btn-ghost new-line-add" data-new-add>＋ Add this line</button></section></div>
+        <span class="autosave-said" data-autosave-said aria-live="polite"></span><button class="btn btn-primary" data-autosave-button>Save this option</button>{% if quote.options|length > 1 %}
         <button class="btn btn-danger btn-small remove-option-btn" formaction="{{ url_for('remove_draft_option', option_id=option.id) }}" formnovalidate onclick="return confirm('Remove the {{ option.tier }} option and its lines from this quote?')">Remove this option</button>{% endif %}
       </form>{% for line in option.lines %}{% if line.service_id and line.service %}<form id="svc-parts-form-{{ line.id }}" method="POST" action="{{ url_for('save_line_parts', line_id=line.id) }}" data-keep-scroll data-busy="Saving the parts…" hidden><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"></form>{% endif %}{% endfor %}
     </section>{% endif %}
@@ -343,7 +343,7 @@
         <button class="btn btn-small btn-primary" data-service-add disabled>Add to {{ option.tier }}</button>
         <small class="muted" data-service-picked>Pick a service from the list.</small>
       </form></details>{% endif %}
-  </article>{% endfor %}</div><p class="draft-note">Every option is open to edit: change anything and press Save this option. Pick a price for each part under Needs a price; type each part's labor hours, or press Ask Mike for times.</p>
+  </article>{% endfor %}</div><p class="draft-note">Every option is open to edit: change anything and it saves by itself. Pick a price for each part under Needs a price; type each part's labor hours, or press Ask Mike for times.</p>
   {% else %}<div class="draft-empty"><span>✦</span><h3>Your options will appear here</h3><p>Caden proceeds with reasonable assumptions and only asks when one answer materially changes the scope.</p></div>{% endif %}
 </aside></div>
 {% if quote.options %}<section class="panel section-panel missing-pricing-panel"><div class="section-title"><div><span class="eyebrow">Quick quote repair</span><h2>Missing pricing</h2><p class="muted">Connect each missing line to a complete service or a Pricing Sheet item. Quantities multiply automatically.</p></div><span class="status-pill {{ 'status-active' if not missing_groups else 'status-in-works' }}">{{ 'All pricing connected' if not missing_groups else missing_groups|length ~ ' missing' }}</span></div>
@@ -471,6 +471,88 @@ document.addEventListener('DOMContentLoaded', function () {           /* 1.58.4:
     })
     .catch(function () { said.textContent = 'Mike could not be reached: type the hours in the option\'s lines.'; })
     .then(function () { ask.disabled = false; });
+  });
+})();
+</script>
+<script>
+(function () {   /* 1.79.0 (the user, Dec 11, 2026: "just always save after something is done"): an option, and a Service's parts, save by themselves.
+     A change saves when the field is left; a new line or a new part when its row is left with a name typed (or ＋ Add); ✕ Remove saves at once.
+     The page's figures are then read again from the page (one GET); a line added, removed or moved reloads in place. */
+  if (!window.fetch || !window.FormData || !window.DOMParser) return;
+  var queue = Promise.resolve(), signature = sig(document);
+  function sig(doc) {
+    return Array.prototype.map.call(doc.querySelectorAll('article.draft-option'), function (a) {
+      return a.id + ':' + Array.prototype.map.call(a.querySelectorAll('[name="line_id[]"]'), function (i) { return i.value; }).join(',') + ':' + a.querySelectorAll('[data-part-row]').length;
+    }).join('|');
+  }
+  function keepAndReload() {
+    try { sessionStorage.setItem('keep-scroll', JSON.stringify({path: location.pathname, y: window.scrollY})); } catch (e) {}
+    location.reload();
+  }
+  function refresh() {
+    return fetch(location.href, {headers: {'Accept': 'text/html'}}).then(function (r) { return r.text(); }).then(function (html) {
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      if (sig(doc) !== signature) { keepAndReload(); return; }
+      doc.querySelectorAll('[data-live]').forEach(function (el) {
+        var here = document.querySelector('[data-live="' + el.getAttribute('data-live') + '"]');
+        if (here && !here.contains(document.activeElement)) here.innerHTML = el.innerHTML;
+      });
+    }).catch(function () {});
+  }
+  function save(form, said, extra, reload) {
+    var bad = Array.prototype.find.call(form.elements, function (f) { return f.willValidate && !f.checkValidity(); });
+    if (bad && !extra) { if (said) { said.className = 'autosave-said is-bad'; said.textContent = 'Not saved yet: ' + (bad.getAttribute('aria-label') || (bad.closest('label') ? bad.closest('label').firstChild.textContent.trim() : bad.name)) + ' — ' + bad.validationMessage; } return; }
+    var body = new FormData(form);
+    if (extra) body.append(extra.name, extra.value);
+    queue = queue.then(function () {
+      if (said) { said.className = 'autosave-said'; said.textContent = 'Saving…'; }
+      return fetch(form.action, {method: 'POST', body: body, headers: {'X-Autosave': '1', 'Accept': 'application/json', 'X-Requested-With': 'fetch'}})
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d.ok) { if (said) { said.className = 'autosave-said is-bad'; said.textContent = 'Not saved: ' + (d.error || 'try again.'); } return; }
+          if (said) { said.className = 'autosave-said is-ok'; said.textContent = '✓ Saved'; }
+          if (reload) { keepAndReload(); return; }
+          return refresh();
+        })
+        .catch(function () { if (said) { said.className = 'autosave-said is-bad'; said.textContent = 'Not saved: check the connection.'; } });
+    });
+  }
+  document.querySelectorAll('form[data-autosave]').forEach(function (form) {
+    var said = form.querySelector('[data-autosave-said]');
+    form.querySelectorAll('[data-autosave-button]').forEach(function (b) { b.hidden = true; });
+    if (said) said.textContent = 'Changes save by themselves.';
+    function owner(el) { return el && el.form ? el.form : form; }
+    function newRow(el) { return el && el.closest ? el.closest('[data-new-line], .svc-row-new') : null; }
+    form.addEventListener('change', function (e) {
+      if (newRow(e.target)) return;                                       // a new line / part waits until its row is left
+      save(owner(e.target), said);
+    });
+    form.addEventListener('focusout', function (e) {
+      var row = newRow(e.target);
+      if (!row || (e.relatedTarget && row.contains(e.relatedTarget))) return;
+      var name = row.querySelector('[data-new-name], [data-part-name]');
+      if (name && name.value.trim()) save(owner(name), said, null, true);
+    });
+    form.addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-remove-line], [data-new-add]') : null;
+      if (!b) return;
+      e.preventDefault();
+      if (b.hasAttribute('data-new-add')) { var n = b.closest('[data-new-line]').querySelector('[data-new-name]'); if (n.value.trim()) save(form, said, null, true); else n.focus(); return; }
+      if (!confirm('Remove ' + (b.getAttribute('data-remove-line') || 'this line') + ' from this quote?')) return;
+      save(owner(b), said, {name: b.name, value: b.value}, true);
+    });
+    form.addEventListener('submit', function (e) {
+      if (e.submitter && e.submitter.hasAttribute('formaction')) return;  // Remove this option goes as it always did
+      e.preventDefault(); save(form, said, null, true);                   // Enter in a field
+    });
+  });
+  document.querySelectorAll('form[id^="svc-parts-form-"]').forEach(function (f) {
+    f.addEventListener('submit', function (e) {                       // Enter in a part's field, or Back to the Service's own parts
+      e.preventDefault();
+      var b = e.submitter;
+      var head = document.getElementById(f.id.replace('svc-parts-form-', 'svc-line-')), home = head && head.closest('form');
+      save(f, home ? home.querySelector('[data-autosave-said]') : null, b && b.name ? {name: b.name, value: b.value} : null, true);
+    });
   });
 })();
 </script>

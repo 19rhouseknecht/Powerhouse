@@ -568,3 +568,8 @@
 }
 :where(html[data-theme="modern"]) .kohler-table td small.up { color: #810303; }
 :where(html[data-theme="modern"]) .kohler-table td small.down { color: #1db956; }
+:where(html[data-theme="modern"]) .manual-line-editor .line-remove-btn { color: #830101; border-color: rgba(222, 30, 30, .45); }
+:where(html[data-theme="modern"]) .manual-line-editor .line-remove-btn:hover { background: rgba(222, 30, 30, .14); color: #850000; }
+:where(html[data-theme="modern"]) .svc-line-parts .svc-part-remove { color: #830101; border-color: rgba(222, 30, 30, .45); }
+:where(html[data-theme="modern"]) .autosave-said.is-ok { color: #0d7834; }
+:where(html[data-theme="modern"]) .autosave-said.is-bad { color: #830101; }

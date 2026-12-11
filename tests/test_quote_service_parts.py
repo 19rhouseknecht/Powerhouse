@@ -126,8 +126,8 @@ with sync_playwright() as pw:
     first.locator(".price-suggestion").first.dispatch_event("mousedown")
     check(first.locator("[data-part-item]").input_value() == str(ids["meter320"]) and first.locator("[data-part-price]").input_value() == "300.00",
           "typing over a part's name and picking swaps it for another Pricing Sheet item")
-    box.locator("button", has_text="Save parts for this quote").click()
-    page.wait_for_load_state()
+    first.locator("[data-part-name]").press("Tab")                 # 1.79.0: leaving the field saves it
+    page.wait_for_function("() => [...document.querySelectorAll('[data-autosave-said]')].some(e => e.textContent.includes('Saved'))", timeout=8000)
     with app.app_context():
         line = db.session.get(m.QuoteOptionService, line_id)
         check([p.name for p in line.parts][:1] == ["320A meter base"], "and saving keeps it on this quote")

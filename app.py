@@ -2472,9 +2472,39 @@ def services():
         query = query.filter(db.or_(Service.name.ilike(f"%{search}%"), Service.description.ilike(f"%{search}%")))
     if category:
         query = query.filter_by(category=category)
-    service_list = query.order_by(Service.category, Service.name).all()
+    service_list = library_cards(query.order_by(Service.category, Service.name).all())
     categories = [row[0] for row in db.session.query(Service.category).distinct().order_by(Service.category).all()]
     return render_template("services.html", services=service_list, categories=categories, search=search, selected_category=category, market=market)
+
+
+def library_cards(rows):
+    """1.79.0 (the user, Dec 11, 2026: "if a service has 2 options on it dont show it as 2 services - its one service ... the options are
+    visible once youre inside the service"): the library lists a Service with options once. The card opens the group's first Service when
+    it is listed, else its least premium listed option, and carries `card_name` (the group's name) and `card_options` (how many options)."""
+    groups = {}
+    for row in rows:
+        if row.option_group_id:
+            groups.setdefault(row.option_group_id, []).append(row)
+    counts, names = {}, {}
+    if groups:
+        for gid, n in db.session.query(Service.option_group_id, db.func.count(Service.id)).filter(Service.option_group_id.in_(groups)).group_by(Service.option_group_id):
+            counts[gid] = n
+        names = dict(db.session.query(Service.id, Service.name).filter(Service.id.in_(groups)).all())
+    shown, out = set(), []
+    for row in rows:
+        gid = row.option_group_id
+        if not gid:
+            row.card_name, row.card_options = row.name, 0
+            out.append(row); continue
+        if gid in shown:
+            continue
+        shown.add(gid)
+        members = groups[gid]
+        pick = next((m for m in members if m.id == gid), None) or min(members, key=lambda m: (m.option_sort or 0, m.id))
+        pick.card_name = names.get(gid) or pick.name
+        pick.card_options = counts.get(gid, len(members))
+        out.append(pick)
+    return out
 
 
 @app.route("/quoting/pricing")
@@ -4636,12 +4666,10 @@ def edit_quote_option(option_id):
     option = db.get_or_404(QuoteOption, option_id)
     quote = option.quote
     if quote.status != "draft":
-        flash("Only draft options can be edited.", "error")
-        return redirect(url_for("quote_presentation", quote_id=quote.id))
+        return autosave_reply("Only draft options can be edited.", url_for("quote_presentation", quote_id=quote.id))
     title = request.form.get("title", "").strip()
     if not title:
-        flash("The option title is required.", "error")
-        return redirect(url_for("quote_assistant", job_id=quote.job_id))
+        return autosave_reply("The option title is required.", url_for("quote_assistant", job_id=quote.job_id))
     option.title = title
     option.description = request.form.get("description", "").strip()
     option.bullets_json = json.dumps([line.strip(" •-\t") for line in request.form.get("bullets", "").splitlines() if line.strip(" •-\t")])
@@ -4715,12 +4743,27 @@ def edit_quote_option(option_id):
                     price_line_from_item(line, match[0][1])
     except (ValueError, IndexError):
         db.session.rollback()
-        flash("Quantities must be greater than zero; material prices, labor hours and mark-ups cannot be negative (a mark-up is at most %g%%)." % MARKUP_MAX, "error")
-        return redirect(url_for("quote_assistant", job_id=quote.job_id))
-    quote.messages.append(QuoteMessage(role="user", content=f'Manual option edit: {option.tier} is now titled "{option.title}" with updated wording, quantities, material pricing, and labor. Preserve these decisions if the quote is reworked.'))
+        return autosave_reply("Quantities must be greater than zero; material prices, labor hours and mark-ups cannot be negative (a mark-up is at most %g%%)." % MARKUP_MAX,
+                              url_for("quote_assistant", job_id=quote.job_id))
+    said = f'Manual option edit: {option.tier} is now titled "{option.title}" with updated wording, quantities, material pricing, and labor. Preserve these decisions if the quote is reworked.'
+    last = max(quote.messages, key=lambda m: m.id or 0, default=None)
+    if last is None or last.content != said:        # 1.79.0: saving by itself after every change notes the edit once, not every time
+        quote.messages.append(QuoteMessage(role="user", content=said))
     db.session.commit()
-    flash(f"Saved the {option.tier} option.", "success")
-    return redirect(url_for("quote_assistant", job_id=quote.job_id) + f"#option-{option.id}")
+    return autosave_reply(None, url_for("quote_assistant", job_id=quote.job_id) + f"#option-{option.id}", f"Saved the {option.tier} option.")
+
+
+def autosave_reply(error, back, done=None):
+    """1.79.0 (the user, Dec 11, 2026: "you should have to click save this option when you keep doing manual changes on generate quote. just
+    always save after something is done"): the quote page saves by itself (X-Autosave) and gets a small answer; a plain post still flashes and
+    comes back as before."""
+    if request.headers.get("X-Autosave"):
+        return jsonify({"ok": error is None, "error": error, "message": done or ""}), (200 if error is None else 400)
+    if error:
+        flash(error, "error")
+    elif done:
+        flash(done, "success")
+    return redirect(back)
 
 
 MARKUP_MAX = 1000          # 1.61.0: a line's mark-up %, on the part cost only
@@ -12832,8 +12875,7 @@ def save_line_parts(line_id):
     quote = line.option.quote
     back = url_for("quote_assistant", job_id=quote.job_id, open_line=line.id) + f"#svc-line-{line.id}"
     if quote.status != "draft" or not line.service:
-        flash("Only a Service on a draft quote has parts to change.", "error")
-        return redirect(back)
+        return autosave_reply("Only a Service on a draft quote has parts to change.", back)
     if request.form.get("reset"):
         line.parts.clear()
         reprice_service_line(line)
@@ -12841,8 +12883,7 @@ def save_line_parts(line_id):
         for said in put_options_in_price_order(quote):
             quote.messages.append(QuoteMessage(role="assistant", content=said))
         db.session.commit()
-        flash(f"{line.service_name} is back to the Service's own parts.", "success")
-        return redirect(back)
+        return autosave_reply(None, back, f"{line.service_name} is back to the Service's own parts.")
     names, items, bases = request.form.getlist("part_name[]"), request.form.getlist("part_item[]"), request.form.getlist("part_base[]")
     qtys, units, prices = request.form.getlist("part_qty[]"), request.form.getlist("part_unit[]"), request.form.getlist("part_price[]")
     removed = set(request.form.getlist("part_remove[]"))
@@ -12873,8 +12914,7 @@ def save_line_parts(line_id):
     for said in put_options_in_price_order(quote):
         quote.messages.append(QuoteMessage(role="assistant", content=said))
     db.session.commit()
-    flash(f"Saved {line.service_name}'s parts for this quote: {len(rows)} part(s), ${line.total:,.2f} for this line.", "success")
-    return redirect(back)
+    return autosave_reply(None, back, f"Saved {line.service_name}'s parts for this quote: {len(rows)} part(s), ${line.total:,.2f} for this line.")
 
 
 @app.route("/quotes/<int:quote_id>/type-missing", methods=["POST"])
