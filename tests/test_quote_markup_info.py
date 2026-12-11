@@ -35,7 +35,7 @@ with app.app_context():
                                              unit_price=service.example_total, material_unit_price=service.material_total,
                                              labor_hours_per_unit=2, labor_rate_snapshot=100, position=1))
     db.session.commit()
-    ids = {"service": service.id, "job": job.id, "quote": quote.id, "option": option.id, "lug_line": option.lines[0].id, "svc_line": option.lines[1].id}
+    ids = {"service": service.id, "job": job.id, "quote": quote.id, "option": option.id, "lug_line": [l for l in option.lines if not l.service_id][0].id, "svc_line": [l for l in option.lines if l.service_id][0].id}
     before = option.total
 
 # ---------------------------------------------------------------- mark-up: parts × quantity only
@@ -46,7 +46,7 @@ check(page.count('name="line_markup[]"') == 2 and 'name="new_line_markup"' in pa
 def save(markups, **extra):
     with app.app_context():
         option = db.session.get(m.QuoteOption, ids["option"])
-        lines = list(option.lines)
+        lines = sorted(option.lines, key=lambda l: l.position)   # 1.77.0: Service lines are listed first; the markups here follow position
         form = {"line_id[]": [str(l.id) for l in lines], "line_name[]": [l.service_name for l in lines],
                 "line_quantity[]": ["%g" % l.multiplier for l in lines],
                 "line_material[]": ["%g" % (l.material_unit_price or 0) for l in lines], "line_labor_hours[]": ["%g" % l.labor_hours_per_unit for l in lines],
