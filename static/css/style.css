@@ -2469,3 +2469,8 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .line-option-form { display: inline-flex; margin: 4px 0; }
 .line-option-form label { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
 .line-option-form select { min-height: 32px; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; }
+
+/* 1.75.0: generator sizes */
+.line-size-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; font-size: 12px; color: var(--muted); }
+.generator-sizes > span { font-size: 13px; font-weight: 600; }
+.generator-sizes small { flex-basis: 100%; }

@@ -314,3 +314,13 @@ time the Service becomes "Standard", 10); the editor sets the name and sort (`op
 `option` and `option_sort` in SERVICE_LIBRARY and is told the upper tiers take the higher options; `order_service_options` enforces it (a higher
 tier never uses a less premium option of a group than a lower tier). A draft quote's Service line swaps to another option of its Service
 (`swap_line_option`: priced from that option, this quote's part changes to the old one cleared). `tests/test_service_options.py`.
+
+## Generator sizes on a Service (1.75.0, the user, Dec 11, 2026: "if the service is generator related to be able to change or swap materials from 14kw to 20kw to 26kw")
+`GENERATOR_KW` (14 · 20 · 26). A Service gets the size switch only when a part's name says a size (`name_kw`: "20 kW", "20kW", "20RCA") or it
+has a size option (`is_generator_service`). Changing size is `resize_plan`: each part whose name says the size, and the breaker that is the
+current size's generator breaker (`generator_breaker`, Kohler's from `generators.MODEL_BY_KEY`), is renamed for the new size (`resize_name`) and
+looked up on the Pricing Sheet by exact name (`sheet_item_named`); a part with no match is KEPT and named, never guessed. On a draft quote's
+line (`resize_line_generator`): the Service's option of that size when it has one (`size_option`, `_swap_line_to`), else this quote's parts
+swapped (QuoteLineParts), quantities kept, the quote's messages say what was swapped and what wasn't found. On the service page ("＋ Make the
+20 kW size", `make_generator_size`): a size option (`copy_service`, option name "20 kW", sort kW × 10) with its parts' Pricing Sheet links
+swapped. `tests/test_generator_sizes.py`.
