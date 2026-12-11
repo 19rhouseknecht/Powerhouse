@@ -6017,6 +6017,7 @@ def edit_saved_quote(quote_id):
             quote.scope_of_work = request.form.get("quote_scope_of_work", "").strip()
         if "quote_exclusions" in request.form:          # 1.66.0
             save_exclusions(quote, request.form.get("quote_exclusions", ""))
+        presented, followed = same_line_edits(quote, request.form)
         try:
             names = set()
             for option in quote.options:
@@ -6034,7 +6035,7 @@ def edit_saved_quote(quote_id):
                     raise ValueError("Option prices cannot be negative.")
                 option.title = option_title
                 option.description = request.form.get(f"option_description_{option.id}", "").strip()
-                bullet_values = request.form.getlist(f"option_bullets_{option.id}[]")
+                bullet_values = presented[option.id]
                 bullets = [line for line in (professionalize_scope_bullet(value) for value in bullet_values) if line]
                 option.bullets_json = json.dumps(bullets)
                 set_typed_price(option, final_price)
@@ -6076,8 +6077,44 @@ def edit_saved_quote(quote_id):
             flash(f"Saved your changes and added {added.tier}: change its name, line items and price, then Save.", "success")
             return redirect(url_for("edit_saved_quote", quote_id=quote.id) + f"#option-{added.id}")
         flash(f"Saved manual wording and pricing for quote version {quote.revision}.", "success")
+        if followed:
+            flash("The same line item was also changed on " + ", ".join(followed) + ".", "success")
         return redirect(url_for("quote_presentation", quote_id=quote.id))
     return render_template("quote_manual_edit.html", quote=quote)
+
+
+def _same_text(text):
+    return " ".join(str(text or "").split())
+
+
+def same_line_edits(quote, form):
+    """1.84.0 (the user, Dec 11, 2026: "if i edit a line item that is the exact same as another line item on 4 options, edit those ones too"):
+    each option's presented line items as posted, with an edit carried to the other options. Every box posts what it said when the page
+    opened (option_bullets_was_<id>[]); a line changed on one option (not emptied) changes the exact same line on every other option where
+    it is still as it was. A line changed two different ways is left as typed on each. Returns ({option id: lines}, [option names also changed])."""
+    posted, edits = {}, {}
+    for option in quote.options:
+        values = form.getlist(f"option_bullets_{option.id}[]")
+        was = form.getlist(f"option_bullets_was_{option.id}[]")
+        rows = list(zip(values, was)) if len(was) == len(values) else [(v, None) for v in values]
+        posted[option.id] = rows
+        for value, before in rows:
+            if before and _same_text(before) and _same_text(value) and _same_text(value) != _same_text(before):
+                edits.setdefault(_same_text(before), set()).add((option.id, value.strip()))
+    lines, followed = {}, []
+    for option in sorted(quote.options, key=lambda o: o.position):
+        out = []
+        for value, before in posted[option.id]:
+            key = _same_text(before)
+            made = edits.get(key) if key and _same_text(value) == key else None
+            changes = {new for owner, new in made or () if owner != option.id}
+            if len({_same_text(n) for n in changes}) == 1:
+                value = changes.pop()
+                if option.tier not in followed:
+                    followed.append(option.tier)
+            out.append(value)
+        lines[option.id] = out
+    return lines, followed
 
 
 def unused_tier_name(quote, wanted):

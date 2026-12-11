@@ -2014,6 +2014,7 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .saved-line-actions { display:inline-flex; gap:6px; flex-wrap:wrap; }
 .beautify-said { display:block; min-height:1em; margin:2px 0 4px; font-size:12px; }
 .saved-line-row input.just-beautified { border-color:var(--accent); box-shadow:0 0 0 2px rgba(217,119,6,.18); }
+.saved-line-row input.same-line-followed { border-color:var(--accent); box-shadow:0 0 0 2px rgba(217,119,6,.12); }
 
 /* Manual edit: line items reorder by dragging their handle */
 .saved-line-row:has(.drag-saved-line) { grid-template-columns: 28px minmax(0,1fr) 38px; }

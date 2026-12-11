@@ -405,3 +405,11 @@ quote line with its own parts (`reprice_service_line`) is Σ those parts' quanti
 switched off it is the proposed time plus what changed, as before. Each part row of the Service form has **Labor hr / unit** (`item_labor[]`):
 a number typed there is kept on the part's Pricing Sheet item, blank changes nothing; the form's calculated time follows the boxes as typed.
 The Service page and a quote's Service line show both times and which one is charged. `tests/test_service_labor_calc.py`.
+
+## The same line item, edited on every option (1.84.0, the user, Dec 11, 2026: "when i saved a quote and am manually editing the presented line items, if i edit a line item that is the exact same as another line item on 4 options, edit those ones too")
+In the manual editor (`edit_saved_quote`) every presented line item box posts what it said when the page opened (`option_bullets_was_<id>[]`,
+the hidden box right after it; a new row's is empty). `same_line_edits(quote, form)` is the one place this is decided: a line changed on one
+option (not emptied) changes the exact same line (whitespace aside) on every other option where it is still as it was; a line changed two
+different ways is kept as typed on each; emptying a line never spreads; a post without the old wording spreads nothing. The page follows as it is
+typed (the script before the drag script: `same-line-followed`, "Also changing the same line item on …") and says after saving which options
+followed. Beautify's rewrites spread the same way on Save. `tests/test_quote_same_line_edit.py`.
