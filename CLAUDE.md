@@ -361,3 +361,10 @@ GET) and every `[data-live]` figure is copied in place; a line added, removed or
 for no-script use (`data-autosave-button`, hidden). Saving again and again notes "Manual option edit" once. **The Services library** lists a
 Service with options once (`library_cards`: the group's first Service, its name, "N options"); the options are inside the Service.
 `tests/test_quote_autosave.py`.
+
+## The Pricing Sheet's search in the database; slow pages written down (1.79.1, the user, Dec 11, 2026: "searching an item needs to take 2 seconds", "when editing a pricing sheet material it takes 5 mins to save. it should take 2 seconds")
+`pricing_sheet` never loads every match: every word typed must be in the name, a part number or a supplier (any order); the database counts,
+sorts (`PRICING_SORTS`, confirmed items first when searching) and pages it, and only the page's rows are loaded (`specs_json` deferred). Only
+Review duplicates loads them all. Every page slower than `SLOW_SECONDS` is written to `instance/slow-pages.jsonl` (`_record_slow_request`,
+with what else this server was running, `_IN_FLIGHT`; the last `SLOW_KEEP`) and listed on Settings → Bug Reports → **Slow pages**
+(`slow_pages()`). `tests/test_pricing_search_fast.py`.
