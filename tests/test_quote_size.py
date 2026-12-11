@@ -6,9 +6,10 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import CSRF, check, done, make_site, sign_in  # noqa: E402
+from harness import CSRF, check, done, make_site, sign_in, skip_quote_setup  # noqa: E402
 
 m = make_site()
+skip_quote_setup(m)
 os.environ["OPENAI_API_KEY"] = "test-key-not-used"
 app, db = m.app, m.db
 SENT = []

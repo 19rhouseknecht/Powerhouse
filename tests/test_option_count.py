@@ -6,9 +6,10 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import CSRF, check, done, make_site, sign_in  # noqa: E402
+from harness import CSRF, check, done, make_site, sign_in, skip_quote_setup  # noqa: E402
 
 m = make_site()
+skip_quote_setup(m)
 os.environ["OPENAI_API_KEY"] = "test-key-not-used"
 app, db = m.app, m.db
 check([len(m.quote_tiers(n)) for n in range(1, 11)] == list(range(1, 11)), "every number from 1 to 10 has its tiers")

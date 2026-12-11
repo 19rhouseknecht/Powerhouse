@@ -1423,6 +1423,7 @@ class Quote(db.Model):
     kind = db.Column(db.String(20), nullable=False, default="residential")   # residential · commercial (1 option, no fluff)
     exclusions_json = db.Column(db.Text, nullable=False, default="")         # 1.66.0: what the proposal does not include, one line each
     proposal_saved_at = db.Column(db.DateTime, nullable=True)                 # 1.66.0: a person saved the proposal: a rebuild keeps its wording
+    setup_confirmed_at = db.Column(db.DateTime, nullable=True)                # 1.85.0: a person confirmed Residential/Commercial and the number of options
     scope_of_work = db.Column(db.Text, nullable=False, default="")            # 1.67.0: the proposal's Scope of work, a description ("- " lines are points)
     ai_stage = db.Column(db.String(200), nullable=False, default="")        # what Caden is doing now (the live view)
     rate_key = db.Column(db.String(20), nullable=False, default="standard")   # commercial: which rate on the rate sheet (standard · saturday · emergency · sunday)
@@ -2491,7 +2492,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "kohler_upload":"view_pricing", "kohler_review":"view_pricing", "kohler_apply":"view_pricing", "paste_list":"view_pricing", "paste_review":"view_pricing", "paste_apply":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting", "resize_line_generator":"view_quoting", "make_generator_size":"view_services",
-        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -4523,6 +4524,9 @@ def quote_assistant(job_id):
             db.session.commit()
             flash(f"Travel pricing could not be calculated: {' '.join(str(exc).split())}", "error")
             return redirect(url_for("quote_assistant", job_id=job.id))
+        if quote_needs_setup(quote):
+            flash(SETUP_FIRST, "error")
+            return redirect(url_for("quote_assistant", job_id=job.id))
         message = request.form.get("message", "").strip()
         if not message:
             flash("Enter a message for the quote assistant.", "error")
@@ -4798,6 +4802,47 @@ def set_quote_kind(quote_id):
         db.session.commit()
         flash(f"{kind.title()} quote: {quote.option_count} option{'' if quote.option_count == 1 else 's'}" +
               (", plain scope wording." if kind == "commercial" else "."), "success")
+    return redirect(url_for("quote_assistant", job_id=quote.job_id))
+
+
+def quote_needs_setup(quote):
+    """1.85.0 (the user, Dec 11, 2026: "make the number of options selector and the residential commercial selector to popup on screen and make
+    you confirm what it is before any quoting can be done. you cant click off the popup you have to confirm"): a draft with nothing built yet
+    whose kind and number of options nobody has confirmed. Nothing quotes until they are (`confirm_quote_setup`)."""
+    return quote.status == "draft" and quote.setup_confirmed_at is None and not quote.options
+
+
+SETUP_FIRST = "Confirm Residential or Commercial and how many options first."
+app.jinja_env.globals["quote_needs_setup"] = quote_needs_setup
+
+
+@app.route("/quotes/<int:quote_id>/setup", methods=["POST"])
+@login_required
+def confirm_quote_setup(quote_id):
+    """The popup's Confirm: the quote's kind and number of options, as picked, then quoting can start."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    if quote.status != "draft":
+        return redirect(url_for("quote_presentation", quote_id=quote.id))
+    kind = request.form.get("kind", "")
+    option_count = clean_option_count(request.form.get("option_count"), None)
+    if kind not in ("residential", "commercial") or option_count is None:
+        flash(f"Pick Residential or Commercial and type how many options, from {MIN_OPTIONS} to {MAX_OPTIONS}.", "error")
+        return redirect(url_for("quote_assistant", job_id=quote.job_id))
+    changed = quote.kind != kind or quote.option_count != option_count
+    if changed:
+        if quote.ai_working_since:
+            retire_caden_run(quote)
+        quote.kind, quote.option_count = kind, option_count
+        quote.options.clear()
+        quote.ai_snapshot_json = ""
+        reprice_quote_labor(quote)
+    quote.setup_confirmed_at = datetime.utcnow()
+    if changed or quote.messages:
+        quote.messages.append(QuoteMessage(role="user", content=f"This is a {kind} quote. Build exactly {option_count} option"
+                                           f"{'' if option_count == 1 else 's'}." + (" Plain scope wording, no fluff." if kind == "commercial" else "")))
+    db.session.commit()
+    flash(f"{kind.title()} quote with {option_count} option{'' if option_count == 1 else 's'}. Go ahead and quote.", "success")
     return redirect(url_for("quote_assistant", job_id=quote.job_id))
 
 
@@ -5710,6 +5755,9 @@ def rework_quote(quote_id):
     if quote.status != "draft":
         flash("Only a draft quote can be reworked.", "error")
         return redirect(url_for("quote_presentation", quote_id=quote.id))
+    if quote_needs_setup(quote):
+        flash(SETUP_FIRST, "error")
+        return redirect(url_for("quote_assistant", job_id=quote.job_id))
     if not os.environ.get("OPENAI_API_KEY"):
         flash("Connect the OpenAI API before asking Caden to rework the quote.", "error")
         return redirect(url_for("quote_assistant", job_id=quote.job_id))
@@ -12353,6 +12401,9 @@ def remove_bid_document(quote_id, doc_id):
 def read_bid_documents(quote_id):
     check_csrf()
     quote = db.get_or_404(Quote, quote_id)
+    if quote_needs_setup(quote):
+        flash(SETUP_FIRST, "error")
+        return redirect(url_for("quote_assistant", job_id=quote.job_id))
     if not quote.bid_documents:
         flash("Upload the bid documents first.", "error")
         return _back_to_commercial(quote)
@@ -16253,6 +16304,7 @@ with app.app_context():
     add_column_if_missing("quote", "exclusions_json", "TEXT NOT NULL DEFAULT ''")
     add_column_if_missing("quote", "proposal_saved_at", "DATETIME")
     add_column_if_missing("quote", "scope_of_work", "TEXT NOT NULL DEFAULT ''")
+    add_column_if_missing("quote", "setup_confirmed_at", "DATETIME")
     add_column_if_missing("service", "use_calculated_labor", "BOOLEAN NOT NULL DEFAULT 0")
     add_column_if_missing("price_item", "dup_key", "VARCHAR(180)")
     add_column_if_missing("price_item", "part_key", "VARCHAR(100)")

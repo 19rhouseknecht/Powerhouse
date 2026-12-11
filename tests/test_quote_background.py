@@ -10,9 +10,10 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import CSRF, check, done, make_site, sign_in, skip  # noqa: E402
+from harness import CSRF, check, done, make_site, sign_in, skip, skip_quote_setup  # noqa: E402
 
 m = make_site()
+skip_quote_setup(m)
 app, db = m.app, m.db
 app.config["QUOTE_SYNC"] = False                       # the real thing: a thread
 GO, CALLS = threading.Event(), []
