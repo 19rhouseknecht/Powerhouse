@@ -1546,7 +1546,9 @@ class QuoteOption(db.Model):
     manual_total_override = db.Column(db.Float, nullable=True)
     manual_total_base = db.Column(db.Float, nullable=True)          # 1.63.1: what the lines added up to when that price was typed
     lighting_json = db.Column(db.Text, nullable=False, default="")          # this option's lighting layout (room, fixture, positions)
-    lines = db.relationship("QuoteOptionService", backref="option", cascade="all, delete-orphan", order_by="QuoteOptionService.position")
+    # 1.77.0 (the user, Dec 11, 2026: "keep all services even the ones i manually add at the top of the option"): Service lines first
+    lines = db.relationship("QuoteOptionService", backref="option", cascade="all, delete-orphan",
+                            order_by=lambda: [QuoteOptionService.service_id.is_(None), QuoteOptionService.position])
 
     @property
     def lighting(self):
@@ -2367,7 +2369,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting", "resize_line_generator":"view_quoting", "make_generator_size":"view_services",
-        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -4442,6 +4444,29 @@ def ai_repair_quote_pricing(quote_id):
     return redirect(url_for("quote_assistant", job_id=quote.job_id))
 
 
+@app.route("/quotes/options/<int:option_id>/remove", methods=["POST"])
+@login_required
+def remove_draft_option(option_id):
+    """The draft quote's Remove this option (asked first in the browser)."""
+    check_csrf()
+    option = db.get_or_404(QuoteOption, option_id)
+    quote = option.quote
+    back = url_for("quote_assistant", job_id=quote.job_id)
+    if quote.status != "draft":
+        flash("Remove an option from a sent quote in its manual editor.", "error")
+        return redirect(back)
+    name = option.tier
+    why = remove_quote_option(option)
+    if why:
+        db.session.rollback()
+        flash(f"{name} was not removed: {why}.", "error")
+        return redirect(back + f"#option-{option.id}")
+    quote.messages.append(QuoteMessage(role="assistant", content=f"{name} was removed from this quote; it now has {len(quote.options)} option{'' if len(quote.options) == 1 else 's'}."))
+    db.session.commit()
+    flash(f"Removed {name}.", "success")
+    return redirect(back)
+
+
 @app.route("/quote-options/<int:option_id>/edit", methods=["POST"])
 @login_required
 def edit_quote_option(option_id):
@@ -4506,7 +4531,19 @@ def edit_quote_option(option_id):
             line = QuoteOptionService(service_name=new_name, example_quantity="Pricing pending", multiplier=new_quantity, unit_price=0, manually_edited=True, position=len(option.lines),
                                       markup_pct=clean_markup(request.form.get("new_line_markup", "")))
             option.lines.append(line)               # listed under Needs a price, to be matched to the Pricing Sheet
-            if commercial and (new_material > 0 or new_labor > 0):
+            picked = request.form.get("new_line_item", "")
+            picked = db.session.get(PriceItem, int(picked)) if picked.isdigit() else None
+            if picked is not None and picked.active:
+                # 1.77.0 (the user, Dec 11, 2026: "when adding line items i want to be able to see existing pricing sheet materials below
+                # to select. but if its not in the pricing sheet thats fine to"): a picked Pricing Sheet item prices the line from the sheet
+                price_line_from_item(line, picked)
+                if new_labor > 0 and new_labor != (picked.labor_hours_per_unit or 0):
+                    line.labor_hours_per_unit = new_labor; line.unit_price = line.material_unit_price + new_labor * line.labor_rate_snapshot
+                    if not picked.labor_hours_per_unit:
+                        picked.labor_hours_per_unit = new_labor        # a labor time typed for an item without one is kept on the sheet
+                if commercial:
+                    line.labor_rate_snapshot = quote.labor_rate; line.unit_price = line.material_unit_price + line.labor_hours_per_unit * line.labor_rate_snapshot
+            elif commercial and (new_material > 0 or new_labor > 0):
                 line.material_unit_price = new_material; line.labor_hours_per_unit = new_labor; line.labor_rate_snapshot = quote.labor_rate
                 line.unit_price = new_material + new_labor * line.labor_rate_snapshot; line.manual_priced = True; line.example_quantity = "1"
                 set_line_source(line, request.form.get("new_line_source", ""), new_material)
@@ -4845,7 +4882,7 @@ def find_pricing_items():
     rows = rank_sheet_search(typed, list(dict.fromkeys(exact + pool)))[:20]
     found += [{"id": str(i.id), "name": i.name, "kind": ("Cooper's catalog, not confirmed yet" if catalog else "Pricing Sheet (Unconfirmed)") if i.category == UNCONFIRMED else "Pricing Sheet",
                "price": round(i.price, 2), "unit": i.unit, "part": i.cooper_part_number, "no_price": not i.price or i.price <= 0,
-               "profile": url_for("price_item_profile", item_id=i.id),
+               "labor": i.labor_hours_per_unit or 0, "profile": url_for("price_item_profile", item_id=i.id),
                "image": url_for("static", filename=i.image_path) if i.image_path else ""} for i in rows]
     watch = ask_cooper_for_pictures(rows[:8]) if only_items else ""      # what the dropdown shows without a picture: Cooper brings it
     return jsonify({"results": found, "picture_watch": watch})
@@ -5256,6 +5293,19 @@ def edit_saved_quote(quote_id):
             return redirect(url_for("edit_saved_quote", quote_id=quote.id))
         then = request.form.get("then", "")
         added = None
+        if then.startswith("remove-"):
+            target = next((o for o in quote.options if then == f"remove-{o.id}"), None)
+            if target is None:
+                abort(404)
+            name = target.tier
+            why = remove_quote_option(target)
+            if why:
+                db.session.rollback()
+                flash(f"{name} was not removed: {why}.", "error")
+                return redirect(url_for("edit_saved_quote", quote_id=quote.id) + f"#option-{target.id}")
+            db.session.commit()
+            flash(f"Saved your changes and removed {name}.", "success")
+            return redirect(url_for("edit_saved_quote", quote_id=quote.id))
         if then == "add" or then.startswith("duplicate-"):
             if len(quote.options) >= MAX_OPTIONS:
                 db.session.rollback()
@@ -5315,6 +5365,35 @@ def duplicate_quote_option(source):
     _place_option(quote, copy, after=source)
     db.session.flush()
     return copy
+
+
+def option_held(option):
+    """Why this option may not be removed ('' when it may): the client's agreement or the job's material order is on it."""
+    if JobAgreement.query.filter_by(quote_option_id=option.id).first():
+        return "the client's agreement is on this option"
+    if JobMaterialOrder.query.filter_by(quote_option_id=option.id).first():
+        return "the job's material order was made from this option"
+    return ""
+
+
+def remove_quote_option(option):
+    """1.77.0 (the user, Dec 11, 2026: "i want to be able to remove an option during the quote editing"): the option and its lines go;
+    the others are numbered again. Never the last option, never one the client agreed to. Returns '' or why not."""
+    quote = option.quote
+    if len(quote.options) <= MIN_OPTIONS:
+        return "a quote keeps at least one option"
+    why = option_held(option)
+    if why:
+        return why
+    rest = sorted((o for o in quote.options if o is not option), key=lambda o: o.position)
+    db.session.delete(option)
+    db.session.flush()
+    db.session.expire(quote, ["options"])
+    for position, row in enumerate(rest):
+        row.position = position
+    quote.option_count = len(rest)
+    db.session.flush()
+    return ""
 
 
 def add_blank_option(quote):
@@ -12589,7 +12668,7 @@ def save_line_parts(line_id):
     check_csrf()
     line = db.get_or_404(QuoteOptionService, line_id)
     quote = line.option.quote
-    back = url_for("quote_assistant", job_id=quote.job_id) + f"#svc-parts-{line.id}"
+    back = url_for("quote_assistant", job_id=quote.job_id, open_line=line.id) + f"#svc-line-{line.id}"
     if quote.status != "draft" or not line.service:
         flash("Only a Service on a draft quote has parts to change.", "error")
         return redirect(back)
