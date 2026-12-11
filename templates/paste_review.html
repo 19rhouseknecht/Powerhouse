@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Pasted list — Pricing Sheet{% endblock %}
+{% block content %}
+<div class="page-heading"><div>
+  <span class="eyebrow">Quoting / Pricing Sheet / Pasted list</span><h1>Check your list before adding it</h1>
+  <p>Pasted by {{ record.by }}. Nothing has been added yet: fix any row, untick what you don't want, tell the bot what to change, then press
+  <strong>Add the ticked rows</strong>. An item already on the sheet only gets its new price; nothing is ever deleted.</p>
+</div><div class="button-row"><a class="btn btn-secondary" href="{{ url_for('pricing_sheet') }}#paste">Back to the Pricing Sheet</a></div></div>
+{% if record.applied_at %}<div class="panel kohler-done"><strong>Added {{ record.applied_at[:16].replace('T', ' ') }} UTC</strong> by {{ record.applied.by }}: {{ record.applied.added }} added, {{ record.applied.changed }} prices updated{% if record.applied.left %}, {{ record.applied.left }} left out{% endif %}.</div>{% endif %}
+<form method="POST" action="{{ url_for('paste_apply', token=record.token) }}" class="paste-review" data-busy="Working…">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="token" value="{{ record.token }}">
+  <input type="hidden" name="rows_sent" value="1"><input type="hidden" name="row_count" value="{{ plan|length }}">
+  <aside class="panel paste-chat" id="paste-chat">
+    <div class="paste-thread">{% for m in record.messages %}<div class="paste-bubble {{ 'bot' if m.who == 'bot' else 'you' }}"><small>{{ 'Bot' if m.who == 'bot' else m.who }}</small>{{ m.text }}</div>{% endfor %}</div>
+    {% if not record.applied_at %}<textarea name="message" rows="3" placeholder="e.g. make them all Wire · those prices are per foot · add these too: …" data-paste-message></textarea>
+    <button class="btn btn-secondary" type="submit" formaction="{{ url_for('paste_list') }}" data-paste-send>Send</button>{% endif %}
+  </aside>
+  <section class="panel paste-rows" id="paste-rows">
+    <div class="kohler-counts"><span><b>{{ counts.new }}</b> new</span><span><b>{{ counts.change }}</b> price changes</span><span><b>{{ counts.same }}</b> already at this price</span>{% if counts.noprice %}<span><b>{{ counts.noprice }}</b> without a price</span>{% endif %}{% if counts.twice %}<span><b>{{ counts.twice }}</b> listed twice</span>{% endif %}</div>
+    {% if plan %}<div class="table-wrap"><table class="paste-table"><thead><tr><th></th><th>Material</th><th>Price</th><th>Unit</th><th>Category</th><th>Supplier · part #</th><th>Labor h</th><th>What happens</th></tr></thead><tbody>
+    {% for r in plan %}{% set i = loop.index0 %}<tr class="paste-{{ r.action }}" data-paste-row>
+      <td><input type="checkbox" name="row_take_{{ i }}" value="1" {{ 'checked' if r.action in ('new', 'change') and not r.off }} {{ 'disabled' if record.applied_at }} aria-label="Add {{ r.name }}"></td>
+      <td><input name="row_name_{{ i }}" value="{{ r.name }}" required aria-label="Name"></td>
+      <td><input name="row_price_{{ i }}" value="{{ '%.2f'|format(r.price) if r.price is not none }}" inputmode="decimal" placeholder="price" aria-label="Price" class="paste-num"></td>
+      <td><select name="row_unit_{{ i }}" aria-label="Unit">{% for u in units %}<option {{ 'selected' if u == r.unit }}>{{ u }}</option>{% endfor %}</select></td>
+      <td><input name="row_category_{{ i }}" value="{{ r.category }}" placeholder="General" aria-label="Category"></td>
+      <td class="paste-part"><input name="row_supplier_{{ i }}" value="{{ r.supplier }}" placeholder="Supplier" aria-label="Supplier"><input name="row_part_{{ i }}" value="{{ r.part }}" placeholder="Part #" aria-label="Part number"></td>
+      <td><input name="row_labor_{{ i }}" value="{{ '%g'|format(r.labor) if r.labor is not none }}" inputmode="decimal" aria-label="Labor hours" class="paste-num"></td>
+      <td class="paste-what">{% if r.action == 'new' %}<span class="status-pill status-active">New item</span>
+        {% elif r.action == 'change' %}<span class="status-pill status-pending">Update price</span> <small>{{ r.item_name }}: ${{ '{:,.2f}'.format(r.old_price or 0) }} → ${{ '{:,.2f}'.format(r.price) }}</small>
+        {% elif r.action == 'same' %}<span class="status-pill status-completed">Already on the sheet</span> <small>{{ r.item_name }} at this price</small>
+        {% elif r.action == 'noprice' %}<span class="status-pill">No price</span> <small>type one to add it</small>
+        {% else %}<span class="status-pill">Listed twice</span> <small>only the first is added</small>{% endif %}
+        {% if r.unconfirmed %}<small>(Cooper's unconfirmed item: adding confirms it)</small>{% endif %}
+        {% if not record.applied_at %}<label class="paste-drop"><input type="checkbox" name="row_drop_{{ i }}" value="1"> remove</label>{% endif %}</td>
+    </tr>{% endfor %}
+    </tbody></table></div>{% else %}<p class="muted">No rows yet. Tell the bot what to add.</p>{% endif %}
+    {% if not record.applied_at and plan %}<div class="button-row kohler-apply"><button class="btn btn-primary" type="submit">Add the ticked rows</button>
+      <button class="btn btn-ghost" type="submit" formaction="{{ url_for('paste_list') }}">Check my edits again</button><span class="muted">New items are added; items already on the sheet only get the new price.</span></div>{% endif %}
+  </section>
+</form>
+<script>
+(function () {
+  var thread = document.querySelector('.paste-thread'); if (thread) thread.scrollTop = thread.scrollHeight;
+  var box = document.querySelector('[data-paste-message]'), send = document.querySelector('[data-paste-send]');
+  if (box && send) box.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send.click(); } });
+})();
+</script>
+{% endblock %}

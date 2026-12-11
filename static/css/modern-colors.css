@@ -578,3 +578,5 @@
 :where(html[data-theme="modern"]) .memory-store .memory-box p { color: #b4b1c6; }
 :where(html[data-theme="modern"]) .memory-store .memory-box textarea { color: #f0eef6; background: #1b1825; border: 1px solid #444059; }
 :where(html[data-theme="modern"]) .memory-store .memory-forget { color: #e74242 !important; }
+:where(html[data-theme="modern"]) .paste-bubble.bot { background: rgba(1, 62, 138, .10); }
+:where(html[data-theme="modern"]) .paste-bubble.you { background: rgba(29, 185, 86, .10); }

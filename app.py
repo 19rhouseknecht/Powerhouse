@@ -258,6 +258,8 @@ class PriceItem(db.Model):
     specs_json = db.Column(db.Text, nullable=False, default="")               # everything Cooper's product page lists: {label: value}
     product_url = db.Column(db.String(400), nullable=False, default="")       # Cooper's product page
     specs_at = db.Column(db.DateTime, nullable=True)                          # when Cooper's details were last read
+    dup_key = db.Column(db.String(180), nullable=True, index=True)            # 1.82.0: duplicate_name_key(name), kept by the flush hook
+    part_key = db.Column(db.String(100), nullable=True, index=True)           # 1.82.0: canonical_part_number(cooper_part_number)
 
     @property
     def specs(self):
@@ -288,6 +290,8 @@ class SupplierPartNumber(db.Model):
     supplier = db.Column(db.String(100), nullable=False, default="Cooper Electric")
     part_number = db.Column(db.String(120), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    part_key = db.Column(db.String(120), nullable=True, index=True)           # 1.82.0: canonical_part_number(part_number)
+    supplier_key = db.Column(db.String(100), nullable=True)                   # 1.82.0: canonical_item_name(supplier)
     __table_args__ = (db.UniqueConstraint("price_item_id", "supplier", "part_number", name="uq_price_item_supplier_part"),)
 
 
@@ -2457,7 +2461,7 @@ def enforce_role_permissions():
     if request.endpoint in admin_endpoints and not (current_user.role and current_user.role.is_admin):
         abort(403)
     permission_by_endpoint = {
-        "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "kohler_upload":"view_pricing", "kohler_review":"view_pricing", "kohler_apply":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
+        "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "kohler_upload":"view_pricing", "kohler_review":"view_pricing", "kohler_apply":"view_pricing", "paste_list":"view_pricing", "paste_review":"view_pricing", "paste_apply":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting", "resize_line_generator":"view_quoting", "make_generator_size":"view_services",
         "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
@@ -2837,6 +2841,288 @@ def kohler_apply(token):
     flash(f"Kohler's prices applied: {added} item{'' if added == 1 else 's'} added, {changed} price{'' if changed == 1 else 's'} updated. "
           "Services that use them follow on their own.", "success")
     return redirect(url_for("pricing_sheet", supplier=KOHLER_SUPPLIER))
+
+# ---- 1.82.0: paste a list of materials and prices (the user, Dec 11, 2026: "add a little chat bot for bulk adding where i can paste a bunch
+# of materials and prices and it goes to a review the proposed and adds them"). A paste (and every message after it) is read into proposed rows
+# (ONE AI call when sent, after a commit; without the AI, `paste_rows_by_rules`); the review shows each as new · price change · same; nothing is
+# written to the Pricing Sheet until Add the ticked rows (`paste_apply`). Never deletes; an existing item only gets its price (and a part number).
+PASTE_MAX_ROWS = 300
+PASTE_MAX_CHARS = 30000
+PASTE_KEEP = 20
+PASTE_TIMEOUT = 60
+PASTE_UNITS = {"ea": "ea", "each": "ea", "pc": "ea", "pcs": "ea", "piece": "ea", "pieces": "ea", "ft": "ft", "foot": "ft", "feet": "ft",
+               "lf": "ft", "roll": "roll", "rolls": "roll", "box": "box", "boxes": "box", "lb": "lb", "lbs": "lb", "pound": "lb", "job": "job"}
+PASTE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["reply", "rows"], "properties": {
+    "reply": {"type": "string"},
+    "rows": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+             "required": ["name", "price", "unit", "category", "supplier", "part_number", "labor_hours"],
+             "properties": {"name": {"type": "string"}, "price": {"type": ["number", "null"]}, "unit": {"type": "string"},
+                            "category": {"type": "string"}, "supplier": {"type": "string"}, "part_number": {"type": "string"},
+                            "labor_hours": {"type": ["number", "null"]}}}}}}
+_PASTE_MONEY = re.compile(r"\$\s*(\d[\d,]*(?:\.\d+)?)")
+_PASTE_TAIL = re.compile(r"(?:^|[\s:=@,|–-])(\d[\d,]*(?:\.\d{1,2})?)\s*(?:(?:/|per)\s*([a-z]+)|\s+([a-z]+))?\.?\s*$", re.I)
+_PASTE_NOT_ITEM = re.compile(r"^\s*(?:sub\s*-?\s*total|total|grand total|sales tax|tax|shipping|freight|delivery|balance|amount due)\b", re.I)
+_PASTE_AFTER = re.compile(r"^\s*(?:(?:/|per)\s*|\s)([a-z]+)\b", re.I)
+
+
+def paste_unit(word):
+    return PASTE_UNITS.get((word or "").strip().lower().rstrip("."), "")
+
+
+def paste_row(name="", price=None, unit="", category="", supplier="", part="", labor=None):
+    """One proposed row, cleaned: a name (≤180), a price ≥ 0 or None (never guessed), a known unit (else ea), the rest as given."""
+    name = " ".join(str(name or "").split()).strip(" -–—:|,;•*")[:180]
+    price = _num(price) if price not in (None, "") else None
+    labor = _num(labor) if labor not in (None, "") else None
+    return {"name": name, "price": round(price, 2) if price is not None else None, "unit": paste_unit(unit) or "ea",
+            "category": " ".join(str(category or "").split())[:100], "supplier": " ".join(str(supplier or "").split())[:100],
+            "part": " ".join(str(part or "").split())[:100], "labor": labor}
+
+
+def paste_rows_by_rules(text):
+    """A list read without the AI, a line at a time: a spreadsheet row (tabs: the price is the last money cell, the name the longest
+    cell with letters), else "name ... $12.34", "name - 12.34 / ft", "name: 12.34 ea". A line with no price is kept without one."""
+    rows = []
+    for raw in (text or "").splitlines():
+        line = re.sub(r"^\s*(?:[-•*]|\d+[.)])\s+", "", raw).strip()
+        if not line or not re.search(r"[A-Za-z]", line) or _PASTE_NOT_ITEM.match(line):
+            continue
+        if "\t" in line:
+            cells = [c.strip() for c in line.split("\t") if c.strip()]
+            money = [c for c in cells if re.fullmatch(r"\$?\s*\d[\d,]*(?:\.\d+)?", c)]
+            if not money and any(w in line.lower() for w in ("price", "cost", "item", "description")):
+                continue                                             # a header row
+            words = [c for c in cells if re.search(r"[A-Za-z]", c) and not paste_unit(c)]
+            unit = next((paste_unit(c) for c in cells if paste_unit(c)), "")
+            if words:
+                rows.append(paste_row(max(words, key=len), money[-1] if money else None, unit))
+            continue
+        price, unit, name = None, "", line
+        found = list(_PASTE_MONEY.finditer(line))
+        if found:
+            hit = found[-1]
+            price = hit.group(1)
+            after = _PASTE_AFTER.match(line[hit.end():])
+            unit = paste_unit(after.group(1)) if after else ""
+            name = (line[:hit.start()] + (line[hit.end():][after.end():] if after and unit else line[hit.end():])).strip()
+        else:
+            tail = _PASTE_TAIL.search(line)
+            if tail and line[:tail.start()].strip():
+                price = tail.group(1)
+                unit = paste_unit(tail.group(2) or tail.group(3) or "")
+                if (tail.group(3) and not unit):
+                    price = None                                     # "... 12 gauge": a number followed by a word is part of the name
+                else:
+                    name = line[:tail.start()]
+        name = re.sub(r"\s*(?:[-–—:=@|,]|\bat\b)\s*$", "", name.strip())
+        last = name.split()[-1].lower() if name.split() else ""
+        if not unit and price is not None and paste_unit(last) in ("roll", "box"):
+            unit = paste_unit(last)                                  # "12/2 Romex 250 ft roll $118.50": the price is the roll's
+        if name:
+            rows.append(paste_row(name, price, unit))
+    return rows[:PASTE_MAX_ROWS]
+
+
+def paste_rows_by_ai(message, rows):
+    """(reply, rows) from ONE AI call: the person's paste or message applied to the current proposed rows. None without the AI or when
+    the call fails. Never invents a price (a row without one stays without)."""
+    if OpenAI is None or not os.environ.get("OPENAI_API_KEY"):
+        return None
+    categories = [c for (c,) in db.session.query(PriceItem.category).filter(PriceItem.active.is_(True), PriceItem.category != UNCONFIRMED)
+                  .distinct().order_by(PriceItem.category).limit(80)]
+    db.session.commit()                         # never hold the database while the AI reads
+    instructions = """You help an electrical contractor's office add materials to their Pricing Sheet. They paste a list of materials and
+prices (from an email, a quote, a spreadsheet, a receipt) or tell you what to change about the rows you proposed.
+Return every row the Pricing Sheet should get, in order: the current rows with the person's change applied, plus any new ones they pasted.
+name: the material as written, cleaned up (trade abbreviations kept: EMT, THHN, PVC, GFCI, 12/2 MC; sizes kept exactly).
+price: the price per unit as a number, exactly as given (no $ sign). NEVER invent or estimate a price: null when the text gives none.
+When a price is for a pack or a length (a 25-pack, a 500 ft roll) keep it as given and set the unit to match (box, roll), unless they ask for per-each.
+unit: ea, ft, roll, box, lb or job. category: one of the existing categories when one clearly fits, else a short new one, else "General".
+supplier and part_number: only when the text names them, else "". labor_hours: only when the text gives labor per unit, else null.
+Leave out totals, tax, shipping, subtotals and header lines. reply: one or two short plain sentences saying what you did or asking about
+anything unclear (never claim anything was added: the office reviews the rows and adds them)."""
+    try:
+        response = ask_quote_model(OpenAI(max_retries=0), instructions=instructions, timeout=PASTE_TIMEOUT,
+                                   input=json.dumps({"message": message, "current_rows": rows, "existing_categories": categories}),
+                                   text={"format": {"type": "json_schema", "name": "powerhouse_paste_items", "schema": PASTE_SCHEMA, "strict": True}})
+        found = _json_or_none(response) or {}
+    except Exception:  # noqa: BLE001
+        app.logger.exception("Reading a pasted list with the AI failed; using the rules")
+        return None
+    if not isinstance(found.get("rows"), list):
+        return None
+    made = [paste_row(r.get("name"), r.get("price"), r.get("unit"), r.get("category"), r.get("supplier"), r.get("part_number"),
+                      r.get("labor_hours")) for r in found["rows"] if isinstance(r, dict)]
+    return str(found.get("reply") or "").strip()[:600], [r for r in made if r["name"]][:PASTE_MAX_ROWS]
+
+
+def paste_dir():
+    return kohler_dir()
+
+
+def paste_load(token):
+    if not re.fullmatch(r"[a-f0-9]{24}", token or ""):
+        abort(404)
+    path = os.path.join(paste_dir(), f"paste-{token}.json")
+    if not os.path.exists(path):
+        abort(404)
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle), path
+
+
+def paste_save(record):
+    with open(os.path.join(paste_dir(), f"paste-{record['token']}.json"), "w", encoding="utf-8") as handle:
+        json.dump(record, handle)
+    kept = sorted((f for f in os.listdir(paste_dir()) if f.startswith("paste-")), key=lambda f: os.path.getmtime(os.path.join(paste_dir(), f)))
+    for old in kept[:-PASTE_KEEP]:
+        os.remove(os.path.join(paste_dir(), old))
+
+
+def paste_rows_from_form(record):
+    """The review table as the person left it (names, prices … typed over), else the record's rows."""
+    if "rows_sent" not in request.form:
+        return record["rows"]
+    rows = []
+    count = request.form.get("row_count", "0")
+    for i in range(min(int(count) if count.isdigit() else 0, PASTE_MAX_ROWS)):
+        if request.form.get(f"row_drop_{i}"):
+            continue
+        row = paste_row(request.form.get(f"row_name_{i}"), request.form.get(f"row_price_{i}"), request.form.get(f"row_unit_{i}"),
+                        request.form.get(f"row_category_{i}"), request.form.get(f"row_supplier_{i}"), request.form.get(f"row_part_{i}"),
+                        request.form.get(f"row_labor_{i}"))
+        if row["name"]:
+            row["off"] = f"row_take_{i}" not in request.form
+            rows.append(row)
+    return rows
+
+
+def paste_match(row):
+    supplier_parts = [(row["supplier"] or "Other", row["part"])] if row["part"] else []
+    cooper = row["part"] if "cooper" in canonical_item_name(row["supplier"]) else ""
+    return find_duplicate_price_item(row["name"], cooper, supplier_parts=supplier_parts)
+
+
+def paste_plan(rows):
+    """Each proposed row with what Add would do: new · change (its price) · same · noprice · twice (named twice in this list)."""
+    seen, plan = set(), []
+    for row in rows:
+        key = duplicate_name_key(row["name"])
+        item = paste_match(row)
+        if key in seen:
+            action = "twice"
+        elif row["price"] is None:
+            action = "noprice"
+        elif item is None or not item.active:
+            action = "new"
+        else:
+            action = "same" if abs((item.price or 0) - row["price"]) < 0.005 else "change"
+        seen.add(key)
+        plan.append(dict(row, action=action, item_id=item.id if item and item.active else None,
+                         item_name=item.name if item and item.active else "", old_price=item.price if item and item.active else None,
+                         unconfirmed=bool(item and item.active and item.category == UNCONFIRMED)))
+    return plan
+
+
+@app.route("/quoting/pricing/paste", methods=["POST"])
+@login_required
+def paste_list():
+    """Send a paste (or a message about the proposed rows). Comes back to the review; nothing is written to the Pricing Sheet."""
+    check_csrf()
+    message = (request.form.get("message") or "").strip()[:PASTE_MAX_CHARS]
+    token = request.form.get("token", "")
+    if token:
+        record, _path = paste_load(token)
+        record["rows"] = paste_rows_from_form(record)
+    else:
+        record = {"token": secrets.token_hex(12), "made_at": datetime.utcnow().isoformat(timespec="seconds"), "by": current_user.username,
+                  "messages": [], "rows": [], "applied_at": "", "applied": {}}
+    if record.get("applied_at"):
+        flash("This list was already added. Paste a new one on the Pricing Sheet.", "error")
+        return redirect(url_for("paste_review", token=record["token"]))
+    if not message:
+        if token:
+            paste_save(record)
+            return redirect(url_for("paste_review", token=token) + "#paste-rows")
+        flash("Paste a list of materials and prices first.", "error")
+        return redirect(url_for("pricing_sheet") + "#paste")
+    record["messages"].append({"who": current_user.username, "text": message})
+    answer = paste_rows_by_ai(message, [{k: r[k] for k in ("name", "price", "unit", "category", "supplier", "part", "labor")} for r in record["rows"]])
+    if answer is not None:
+        reply, record["rows"] = answer
+        record["how"] = "ai"
+    else:
+        found = paste_rows_by_rules(message)
+        record["rows"] = (record["rows"] + found)[:PASTE_MAX_ROWS]
+        reply = (f"I read {len(found)} item{'' if len(found) == 1 else 's'} from that." if found else
+                 "I couldn't find a material with a price in that.") + \
+            ("" if not token else " Without the AI I can only read lists, not instructions: change the rows in the table yourself.")
+        record["how"] = "rules"
+    record["messages"].append({"who": "bot", "text": reply or f"{len(record['rows'])} rows are ready for you to check."})
+    paste_save(record)
+    return redirect(url_for("paste_review", token=record["token"]))
+
+
+@app.route("/quoting/pricing/paste/<token>")
+@login_required
+def paste_review(token):
+    record, _path = paste_load(token)
+    plan = paste_plan(record["rows"])
+    counts = {a: sum(1 for r in plan if r["action"] == a) for a in ("new", "change", "same", "noprice", "twice")}
+    return render_template("paste_review.html", record=record, plan=plan, counts=counts, units=sorted(set(PASTE_UNITS.values())))
+
+
+@app.route("/quoting/pricing/paste/<token>/apply", methods=["POST"])
+@login_required
+def paste_apply(token):
+    """Add the ticked rows: a new one becomes a Pricing Sheet item; one already there gets its price (and the part number given). Once."""
+    check_csrf()
+    record, _path = paste_load(token)
+    if record.get("applied_at"):
+        flash("This list was already added.", "error")
+        return redirect(url_for("paste_review", token=token))
+    rows = paste_rows_from_form(record)
+    record["rows"] = rows
+    added, changed, confirmed, left = [], [], [], 0
+    stamp = f"{datetime.utcnow():%b %-d, %Y}"
+    taken = set()
+    for row in rows:
+        key = duplicate_name_key(row["name"])
+        if row.get("off") or row["price"] is None or key in taken:
+            left += 1
+            continue
+        taken.add(key)
+        item = paste_match(row)
+        if item is not None and item.active:
+            if abs((item.price or 0) - row["price"]) >= 0.005:
+                item.price = row["price"]
+                changed.append(item.name)
+            if confirm_sheet_item(item, "from a pasted list"):
+                confirmed.append(item.name)
+        else:
+            if item is None:
+                item = PriceItem(name=row["name"], lookup_key=normalize_item_name(row["name"]), cooper_part_number="")
+                hidden = PriceItem.query.filter_by(lookup_key=item.lookup_key).first()
+                item = hidden or item
+            item.name, item.price, item.active = row["name"], row["price"], True
+            item.category = row["category"] or "General"
+            item.unit = row["unit"] or "ea"
+            item.labor_hours_per_unit = row["labor"] or item.labor_hours_per_unit or 0
+            item.notes = f"Added from a pasted list {stamp} by {current_user.username}"[:255]
+            db.session.add(item)
+            added.append(row["name"])
+        if row["part"] and not any(canonical_part_number(p.part_number) == canonical_part_number(row["part"]) for p in item.supplier_parts):
+            item.supplier_parts.append(SupplierPartNumber(supplier=row["supplier"] or "Other", part_number=row["part"]))
+        db.session.flush()
+    record["applied_at"] = datetime.utcnow().isoformat(timespec="seconds")
+    record["applied"] = {"added": len(added), "changed": len(changed), "confirmed": len(confirmed), "left": left, "by": current_user.username}
+    db.session.commit()
+    paste_save(record)
+    words = [f"{len(added)} item{'' if len(added) == 1 else 's'} added", f"{len(changed)} price{'' if len(changed) == 1 else 's'} updated"]
+    if confirmed:
+        words.append(f"{len(confirmed)} of Cooper's unconfirmed item{'' if len(confirmed) == 1 else 's'} confirmed")
+    flash("From your list: " + ", ".join(words) + (f" ({left} left out)" if left else "") + ". Services that use them follow on their own.", "success")
+    return redirect(url_for("pricing_sheet"))
+
 
 PRICING_PAGE_SIZE = 250
 
@@ -10258,30 +10544,81 @@ def find_near_duplicate_price_items(items, limit=60):
     return pairs[:limit]
 
 
+def _sheet_keys_before_flush(session, flush_context, instances):
+    """1.82.0: every Pricing Sheet item and supplier part number keeps the keys the duplicate check looks up (one place, so no way
+    of adding or renaming an item can miss them)."""
+    for obj in list(session.new) + list(session.dirty):
+        if isinstance(obj, PriceItem):
+            dup, part = duplicate_name_key(obj.name), canonical_part_number(obj.cooper_part_number)
+            if obj.dup_key != dup:
+                obj.dup_key = dup
+            if obj.part_key != part:
+                obj.part_key = part
+        elif isinstance(obj, SupplierPartNumber):
+            part, supplier = canonical_part_number(obj.part_number), canonical_item_name(obj.supplier)
+            if obj.part_key != part:
+                obj.part_key = part
+            if obj.supplier_key != supplier:
+                obj.supplier_key = supplier
+
+
+sa_event.listen(db.session, "before_flush", _sheet_keys_before_flush)
+
+
+def fill_sheet_keys(batch=5000, commit=True):
+    """Keys for rows written without the flush hook (before 1.82.0, or a bulk insert): only rows still missing one, a batch at a
+    time, plain UPDATEs. Quick when there is nothing to fill (an index on each key)."""
+    filled = 0
+    while True:
+        rows = db.session.query(PriceItem.id, PriceItem.name, PriceItem.cooper_part_number).filter(
+            db.or_(PriceItem.dup_key.is_(None), PriceItem.part_key.is_(None))).limit(batch).all()
+        if not rows:
+            break
+        db.session.execute(PriceItem.__table__.update().where(PriceItem.__table__.c.id == db.bindparam("row_id")).values(
+            dup_key=db.bindparam("b_dup"), part_key=db.bindparam("b_part")),
+            [{"row_id": i, "b_dup": duplicate_name_key(n), "b_part": canonical_part_number(c)} for i, n, c in rows])
+        filled += len(rows)
+    while True:
+        rows = db.session.query(SupplierPartNumber.id, SupplierPartNumber.supplier, SupplierPartNumber.part_number).filter(
+            db.or_(SupplierPartNumber.part_key.is_(None), SupplierPartNumber.supplier_key.is_(None))).limit(batch).all()
+        if not rows:
+            break
+        db.session.execute(SupplierPartNumber.__table__.update().where(SupplierPartNumber.__table__.c.id == db.bindparam("row_id")).values(
+            part_key=db.bindparam("b_part"), supplier_key=db.bindparam("b_supplier")),
+            [{"row_id": i, "b_part": canonical_part_number(n), "b_supplier": canonical_item_name(sup)} for i, sup, n in rows])
+        filled += len(rows)
+    if filled and commit:
+        db.session.commit()
+    return filled
+
+
 def find_duplicate_price_item(name, cooper_part_number="", exclude_id=None, include_inactive=True, supplier_parts=None):
     """The first item (lowest id) with the same name, the same Cooper part number, or one of the same supplier part numbers.
-    Two light queries (names and part numbers only, never whole rows): the Pricing Sheet holds the whole Cooper catalog,
-    and loading every item with its supplier rows one by one made a save take minutes."""
+    1.82.0 (the user, Dec 11, 2026: "adding a new pricing sheet item should be instant"): looked up by the indexed keys
+    (`dup_key`, `part_key`) instead of reading every item, which took seconds once Cooper's catalog was on the sheet."""
+    fill_sheet_keys(commit=False)               # inside the caller's save: its own commit keeps them
     name_key = duplicate_name_key(name)
     part_key = canonical_part_number(cooper_part_number)
     wanted = {(canonical_item_name(supplier), canonical_part_number(number)) for supplier, number in supplier_parts or []
               if canonical_part_number(number)}
     found = []
-    rows = db.session.query(PriceItem.id, PriceItem.name, PriceItem.cooper_part_number)
-    if not include_inactive:
-        rows = rows.filter(PriceItem.active.is_(True))
-    for item_id, item_name, item_part in rows.yield_per(2000):
-        if exclude_id and item_id == exclude_id:
-            continue
-        if (name_key and duplicate_name_key(item_name) == name_key) or (part_key and canonical_part_number(item_part) == part_key):
-            found.append(item_id)
-    if wanted:
-        parts = db.session.query(SupplierPartNumber.price_item_id, SupplierPartNumber.supplier, SupplierPartNumber.part_number).join(
-            PriceItem, PriceItem.id == SupplierPartNumber.price_item_id)
+    matches = [PriceItem.dup_key == name_key] if name_key else []
+    if part_key:
+        matches.append(PriceItem.part_key == part_key)
+    if matches:
+        rows = db.session.query(PriceItem.id).filter(db.or_(*matches))
         if not include_inactive:
-            parts = parts.filter(PriceItem.active.is_(True))
-        found.extend(item_id for item_id, supplier, number in parts.yield_per(2000)
-                     if item_id != exclude_id and (canonical_item_name(supplier), canonical_part_number(number)) in wanted)
+            rows = rows.filter(PriceItem.active.is_(True))
+        if exclude_id:
+            rows = rows.filter(PriceItem.id != exclude_id)
+        found.extend(item_id for (item_id,) in rows.order_by(PriceItem.id).limit(1))
+    if wanted:
+        parts = db.session.query(SupplierPartNumber.price_item_id, SupplierPartNumber.supplier_key, SupplierPartNumber.part_key).filter(
+            SupplierPartNumber.part_key.in_({number for _supplier, number in wanted}))
+        if not include_inactive:
+            parts = parts.join(PriceItem, PriceItem.id == SupplierPartNumber.price_item_id).filter(PriceItem.active.is_(True))
+        found.extend(item_id for item_id, supplier, number in parts
+                     if item_id != exclude_id and (supplier, number) in wanted)
     return db.session.get(PriceItem, min(found)) if found else None
 
 
@@ -15831,11 +16168,20 @@ with app.app_context():
     add_column_if_missing("quote", "exclusions_json", "TEXT NOT NULL DEFAULT ''")
     add_column_if_missing("quote", "proposal_saved_at", "DATETIME")
     add_column_if_missing("quote", "scope_of_work", "TEXT NOT NULL DEFAULT ''")
+    add_column_if_missing("price_item", "dup_key", "VARCHAR(180)")
+    add_column_if_missing("price_item", "part_key", "VARCHAR(100)")
+    add_column_if_missing("supplier_part_number", "part_key", "VARCHAR(120)")
+    add_column_if_missing("supplier_part_number", "supplier_key", "VARCHAR(100)")
     db.session.commit()
     db.create_all()
     # Quoting looks only at confirmed, priced items: an index keeps those searches quick however big Cooper's catalog gets
     db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_price_item_quoting ON price_item (active, category, price)"))
+    # 1.82.0: the duplicate check looks these up instead of reading every item
+    db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_price_item_dup_key ON price_item (dup_key)"))
+    db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_price_item_part_key ON price_item (part_key)"))
+    db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_supplier_part_number_part_key ON supplier_part_number (part_key)"))
     db.session.commit()
+    fill_sheet_keys()
     # 1.64.0: tier names are no longer reset at every start (the office may rename an option or add one by hand). Once, a draft
     # of 2 to 5 options still on the old names (Platinum on top) takes the new ones; a sent quote keeps what the client saw.
     tier_names_once()

@@ -49,6 +49,16 @@
     <button class="btn btn-primary" type="submit">Read it and review</button>
   </form>
 </details>
+<details class="panel paste-panel" id="paste">
+  <summary>💬 Paste a list of materials and prices</summary>
+  <form method="POST" action="{{ url_for('paste_list') }}" class="paste-form" data-busy="Reading your list…">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="paste-bubble bot">Paste a list from an email, a supplier's quote, a receipt or a spreadsheet: one material a line with its price
+    (<em>1/2" EMT conduit 10 ft — $6.48</em>). I'll lay it out for you to check; nothing is added until you press Add.</div>
+    <textarea name="message" rows="6" required placeholder="12/2 Romex 250 ft roll  $118.50&#10;1/2&quot; EMT connector  0.62 ea&#10;Square D QO120 breaker — $9.87"></textarea>
+    <div class="button-row"><button class="btn btn-primary" type="submit">Read my list</button><span class="muted">You'll review every row before anything is added.</span></div>
+  </form>
+</details>
 <details class="panel add-price-panel" id="add-item" open>
   <summary>＋ Add pricing item</summary>
   <form method="POST" action="{{ url_for('create_price_item') }}" class="pricing-form">

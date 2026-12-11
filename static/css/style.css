@@ -2549,3 +2549,30 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .memory-store .memory-forget { margin-top:8px; color:#b91c1c !important; text-decoration:underline; }
 @media print { .memory-store { display:none; } }
 .presentation-controls .memory-store .memory-box .btn-primary { background:#292524; color:#fff; padding:7px 12px; border-radius:6px; font-size:12px; }
+/* 1.82.0: paste a list of materials and prices */
+.paste-form { display:grid; gap:10px; }
+.paste-form textarea, .paste-chat textarea { width:100%; font:inherit; }
+.paste-bubble { padding:9px 12px; border-radius:12px; border:1px solid var(--border); max-width:90%; overflow-wrap:anywhere; }
+.paste-bubble.bot { background:rgba(96,165,250,.10); }
+.paste-bubble.you { margin-left:auto; background:rgba(74,222,128,.10); max-height:9em; overflow:auto; white-space:pre-wrap; }
+.paste-bubble small { display:block; opacity:.7; font-size:11px; margin-bottom:2px; }
+.paste-review { display:grid; grid-template-columns:minmax(220px, 270px) minmax(0, 1fr); gap:16px; align-items:start; }
+.paste-chat { display:grid; gap:8px; position:sticky; top:12px; }
+.paste-thread { display:grid; gap:8px; max-height:50vh; overflow:auto; }
+.paste-rows { min-width:0; }
+.paste-table { width:100%; }
+.paste-table th, .paste-table td { padding:4px 4px; vertical-align:middle; }
+.paste-table input, .paste-table select { width:100%; min-width:0; padding:6px 7px; }
+.paste-table td:nth-child(2) { min-width:170px; }
+.paste-table .paste-num { width:68px; }
+.paste-table td:nth-child(4) select { width:64px; }
+.paste-table td:nth-child(5) input { width:96px; }
+.paste-part { display:flex; gap:4px; }
+.paste-part input { width:84px; }
+.paste-what { min-width:140px; font-size:12px; }
+.paste-what small { display:block; }
+.paste-what .status-pill { white-space:nowrap; }
+.paste-drop { display:inline-flex; align-items:center; gap:4px; font-size:11px; opacity:.75; margin-top:2px; white-space:nowrap; }
+.paste-table .paste-drop input { width:auto; padding:0; margin:0; }
+.paste-table tr.paste-same, .paste-table tr.paste-twice { opacity:.7; }
+@media (max-width: 1250px) { .paste-review { grid-template-columns:1fr; } .paste-chat { position:static; } }
