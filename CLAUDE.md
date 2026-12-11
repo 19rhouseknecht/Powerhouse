@@ -324,3 +324,10 @@ line (`resize_line_generator`): the Service's option of that size when it has on
 swapped (QuoteLineParts), quantities kept, the quote's messages say what was swapped and what wasn't found. On the service page ("＋ Make the
 20 kW size", `make_generator_size`): a size option (`copy_service`, option name "20 kW", sort kW × 10) with its parts' Pricing Sheet links
 swapped. `tests/test_generator_sizes.py`.
+
+## A Service line looks like a Service (1.76.0, the user, Dec 11, 2026: "when it says its listing a service, that should appear differently, it should show total cost, and total hour rate for that service and a drop down arrow to show all the parts in that service")
+On a draft quote's option editor a line from the Services library (`line.service_id`) is drawn as `.service-line` with
+`_service_line_head.html`: a Service badge, its total, its labor hours (and what they come to at the line's rate), how many parts, and a
+▸ arrow (`<details class="svc-line-head">`, closed) that lists every part (`line.part_rows`, quantity × the line's multiplier) with parts
+and labor totals. Read only; parts are still changed under "Prices, where they come from…" (`_quote_service_parts.html`).
+`tests/test_service_line_look.py`.

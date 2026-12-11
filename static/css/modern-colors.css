@@ -554,3 +554,10 @@
 :where(html[data-theme="modern"]) .onsite-pay { border-color: #1db956; }
 :where(html[data-theme="modern"]) .option-tab.is-current { border-color: #dfa100; box-shadow: inset 0 0 0 1px #dfa100; }
 :where(html[data-theme="modern"]) .option-badge { background: rgba(223, 161, 0, .15); color: #dfa100; }
+:where(html[data-theme="modern"]) .manual-line-editor section.service-line { border-color: #8573b7; background: rgba(72, 38, 166, .08); }
+:where(html[data-theme="modern"]) .price-detail > .service-line { border-left: 3px solid #4826a6; }
+:where(html[data-theme="modern"]) .svc-line-head > summary::before { color: #230282; }
+:where(html[data-theme="modern"]) .svc-badge { background: #4826a6; color: #16141f; }
+:where(html[data-theme="modern"]) .svc-line-hours, :where(html[data-theme="modern"]) .svc-line-count { color: #524d6b; }
+:where(html[data-theme="modern"]) .svc-line-parts th, :where(html[data-theme="modern"]) .svc-line-parts td { border-bottom: 1px solid #eae8f3; }
+:where(html[data-theme="modern"]) .svc-line-note { color: #7238fa; }

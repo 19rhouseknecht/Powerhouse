@@ -2474,3 +2474,20 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .line-size-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; font-size: 12px; color: var(--muted); }
 .generator-sizes > span { font-size: 13px; font-weight: 600; }
 .generator-sizes small { flex-basis: 100%; }
+/* 1.76.0: a Service line on a quote stands out: total, labor hours, and its parts behind an arrow */
+.manual-line-editor section.service-line { border-color:#5b4a8a; background:rgba(124,92,214,.08); }
+.price-detail > .service-line { border-left:3px solid #7c5cd6; padding-left:8px; }
+.svc-line-head { grid-column:1/-1; }
+.svc-line-head > summary { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; cursor:pointer; list-style:none; }
+.svc-line-head > summary::-webkit-details-marker { display:none; }
+.svc-line-head > summary::before { content:"▸"; color:#a78bfa; font-size:14px; transition:transform .15s; }
+.svc-line-head[open] > summary::before { transform:rotate(90deg); }
+.svc-badge { background:#7c5cd6; color:#fff; font-size:10px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; padding:2px 7px; border-radius:999px; }
+.svc-line-name { flex:1 1 220px; }
+.svc-line-total { font-weight:700; font-size:15px; }
+.svc-line-hours, .svc-line-count { color:#a8a29e; font-size:12px; }
+.svc-line-parts { width:100%; margin-top:8px; border-collapse:collapse; font-size:12px; }
+.svc-line-parts th, .svc-line-parts td { text-align:left; padding:4px 6px; border-bottom:1px solid #383431; }
+.svc-line-parts th:nth-child(n+2), .svc-line-parts td:nth-child(n+2) { text-align:right; }
+.svc-line-parts tfoot td { font-weight:600; border-bottom:0; }
+.svc-line-note { margin:6px 0 0; font-size:11px; color:#f59e0b; }
