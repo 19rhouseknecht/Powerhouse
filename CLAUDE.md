@@ -351,3 +351,13 @@ whether aftermarket parts only update items already on the sheet (`KOHLER_PARTS_
 matched by its Kohler part number (`SupplierPartNumber` Kohler, a "(PART)" name tail, or `cooper_part_number`; `kohler_existing`). **Apply**
 (`kohler_apply`) writes only the ticked rows, once: a change sets the price only (name, labor, category kept) and records Kohler's part number;
 a new row is a PriceItem with its category and part number. Nothing is ever deleted. `tests/test_kohler_prices.py`.
+
+## The quote saves by itself; one card for a Service with options (1.79.0, the user, Dec 11, 2026: "you should have to click save this option when you keep doing manual changes on generate quote. just always save after something is done. remove this line should be a button not a check box", "if a service has 2 options on it dont show it as 2 services ... the options are visible once youre inside the service")
+A draft's option form (`form[data-autosave]`) and each Service line's parts form save by themselves (the script before the new-line picker in
+`quote_assistant.html`): a field saves when it is left (`change`), a new line or a new part once its row is left with a name typed (or ＋ Add
+this line), ✕ Remove this line / ✕ Remove (buttons: `delete_line_ids`, `part_remove[]`, asked first) and Enter save at once; saves go one at a
+time with `X-Autosave`, answered by `autosave_reply` (JSON; a plain post still flashes and redirects). After a save the page is read again (one
+GET) and every `[data-live]` figure is copied in place; a line added, removed or moved (`sig`) reloads in place. The Save buttons stay in the page
+for no-script use (`data-autosave-button`, hidden). Saving again and again notes "Manual option edit" once. **The Services library** lists a
+Service with options once (`library_cards`: the group's first Service, its name, "N options"); the options are inside the Service.
+`tests/test_quote_autosave.py`.

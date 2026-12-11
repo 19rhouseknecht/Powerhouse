@@ -157,8 +157,8 @@ with sync_playwright() as pw:
     head = page.locator("#svc-line-%d" % line_id)
     head.locator("summary").first.click()
     head.locator('input[name="part_qty[]"]').nth(1).fill("5")
-    head.locator("button", has_text="Save parts for this quote").click()
-    page.wait_for_load_state()
+    head.locator('input[name="part_qty[]"]').nth(1).press("Tab")      # 1.79.0: saved by itself
+    page.wait_for_function("() => [...document.querySelectorAll('[data-autosave-said]')].some(e => e.textContent.includes('Saved'))", timeout=8000)
     with app.app_context():
         line = db.session.get(m.QuoteOptionService, line_id)
         check([p.quantity for p in line.parts][1:2] == [5], "a quantity typed under the arrow is saved for this quote")
@@ -174,6 +174,7 @@ with sync_playwright() as pw:
     box.locator("[data-new-name]").fill("Hand-dug trench by the owner")
     check(box.locator("[data-new-item]").input_value() == "" and "Not on the Pricing Sheet" in box.locator("[data-new-said]").inner_text(),
           "typing something else is fine: it is added as typed")
+    box.locator("[data-new-name]").fill("")                       # (leaving a typed new line would add it)
     with app.app_context():
         q = db.session.get(m.Quote, quote_id); before = len(q.options)
     page.once("dialog", lambda d: d.accept())

@@ -70,7 +70,7 @@ check(owner.post("/quoting/services/%d/edit" % premium_id, data=bad).status_code
 page = owner.get("/quoting/services/%d" % premium_id).get_data(as_text=True)
 check("option-tab is-current" in page and "Standard" in page and "sort 30" in page, "the page lets you swap between the options")
 lib = owner.get("/quoting/services").get_data(as_text=True)
-check("Premium · 30" in lib and "Standard · 10" in lib, "the library badges each option with its sort")
+check("Premium · 30" not in lib and lib.count("options</i>") == 1, "1.79.0: the library shows the Service once, saying how many options it has")
 
 # a plain Duplicate is still a Service of its own
 owner.post("/quoting/services/%d/duplicate" % panel_id, data=CSRF)
