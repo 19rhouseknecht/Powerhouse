@@ -414,6 +414,10 @@ different ways is kept as typed on each; emptying a line never spreads; a post w
 typed (the script before the drag script: `same-line-followed`, "Also changing the same line item on …") and says after saving which options
 followed. Beautify's rewrites spread the same way on Save. `tests/test_quote_same_line_edit.py`.
 
+**1.84.2 (the user, Dec 11, 2026: "i think that should be a check box or something because now its causing some issues")**: it happens only
+while **Also change the same line item on the other options** (`same_line_spread`, above the options, never ticked when the page opens) is
+ticked: unticked, `same_line_edits` and the page change only the option typed in; unticking puts the lines that followed back.
+
 ## A Service saves in a second (1.84.1, the user, Dec 11, 2026: "when i click save changes on a service it saves for over 15 minuets ... its when i change the materials labor time ... it should take 1 second")
 A Service save read every other Service: the duplicate-name check loaded every Service with its parts (`Service.query.all()`), and every
 Pricing Sheet item loaded all its Service links up front (`PriceItem.service_links` was `selectin`), so a common part dragged in every Service

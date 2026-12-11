@@ -1,5 +1,6 @@
 """1.84.0 (the user, Dec 11, 2026): "when i saved a quote and am manually editing the presented line items, if i edit a line item that is the
-exact same as another line item on 4 options, edit those ones too"."""
+exact same as another line item on 4 options, edit those ones too". 1.84.2: "i think that should be a check box or something because now its
+causing some issues": only while "Also change the same line item on the other options" is ticked."""
 import json
 import os
 import sys
@@ -30,8 +31,10 @@ with app.app_context():
     ids = {o.tier: o.id for o in quote.options}
 
 
-def form(changes=None, was=True):
+def form(changes=None, was=True, spread=True):
     data = dict(CSRF, quote_title="Panel", quote_introduction="")
+    if spread:
+        data["same_line_spread"] = "1"
     with app.app_context():
         for o in db.session.get(m.Quote, quote_id).options:
             lines = list(o.bullets)
@@ -52,6 +55,18 @@ def bullets():
 
 page = owner.get("/quotes/%d/manual-edit" % quote_id).get_data(as_text=True)
 check(page.count('name="option_bullets_was_%d[]"' % ids["Gold"]) == 2, "every line item box carries what it said when the page opened")
+
+check('name="same_line_spread"' in page and 'name="same_line_spread" value="1" data-same-line-spread checked' not in page,
+      "the page has the box, not ticked")
+
+# 1.84.2: without the box ticked an edit stays on its own option
+ALONE = "Turnkey installation of a surge protector on the Gold option only"
+r = owner.post("/quotes/%d/manual-edit" % quote_id, data=form({("Gold", 1): ALONE}, spread=False), follow_redirects=True)
+b = bullets()
+check(b["Gold"][1] == ALONE and b["Silver"][1] == SAME and b["Platinum"][1] == SAME, "without the box an edit changes only its own option")
+check("The same line item was also changed" not in r.get_data(as_text=True), "and nothing says it changed others")
+owner.post("/quotes/%d/manual-edit" % quote_id, data=form({("Gold", 1): SAME}, spread=False))
+check(bullets()["Gold"][1] == SAME, "(put back)")
 
 NEW = "Turnkey installation of a premium whole-home surge protector"
 r = owner.post("/quotes/%d/manual-edit" % quote_id, data=form({("Gold", 1): NEW}), follow_redirects=True)
@@ -104,12 +119,24 @@ else:
             plat = page.locator('input[name="option_bullets_%d[]"]' % ids["Platinum"]).nth(0)
             silver = page.locator('input[name="option_bullets_%d[]"]' % ids["Silver"]).nth(0)
             econ = page.locator('input[name="option_bullets_%d[]"]' % ids["Economy"])
+            box = page.locator('[data-same-line-spread]')
+            check(not box.is_checked(), "the box starts unticked")
+            plat.click(); plat.fill("Professional replacement of the 100A electrical panel")
+            check(silver.input_value() == "Professional replacement of the electrical panel", "unticked, typing changes only that option")
+            plat.fill("Professional replacement of the electrical panel")
+            box.check()
             plat.click(); plat.fill("Professional replacement of the 200A electrical panel")
             check(silver.input_value() == "Professional replacement of the 200A electrical panel", "typing a line changes the same line on the other options at once")
             check(econ.count() == 1 and econ.nth(0).input_value() == "", "an option without it is left alone")
             check("Also changing the same line item on Silver" in page.locator('[data-beautify-said="%d"]' % ids["Platinum"]).inner_text(), "and it says so")
             plat.fill("Professional replacement of the 225A electrical panel")
             check(silver.input_value() == "Professional replacement of the 225A electrical panel", "it keeps following while typing")
+            box.uncheck()
+            check(silver.input_value() == "Professional replacement of the electrical panel", "untick it and the followed lines go back")
+            check(plat.input_value() == "Professional replacement of the 225A electrical panel", "while the one typed in keeps its words")
+            box.check(); plat.click(); plat.fill("Professional replacement of the 225A electrical panel ")
+            plat.fill("Professional replacement of the 225A electrical panel")
+            check(silver.input_value() == "Professional replacement of the 225A electrical panel", "tick it again and it follows again")
             page.click('button:has-text("Save manual changes")'); page.wait_for_load_state()
             browser.close()
     finally:

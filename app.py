@@ -6093,15 +6093,17 @@ def same_line_edits(quote, form):
     """1.84.0 (the user, Dec 11, 2026: "if i edit a line item that is the exact same as another line item on 4 options, edit those ones too"):
     each option's presented line items as posted, with an edit carried to the other options. Every box posts what it said when the page
     opened (option_bullets_was_<id>[]); a line changed on one option (not emptied) changes the exact same line on every other option where
-    it is still as it was. A line changed two different ways is left as typed on each. Returns ({option id: lines}, [option names also changed])."""
+    it is still as it was. A line changed two different ways is left as typed on each. Returns ({option id: lines}, [option names also changed]).
+    1.84.2 (the user, Dec 11, 2026: "that should be a check box"): only when the form ticks same_line_spread; else each option keeps what was typed."""
     posted, edits = {}, {}
+    spread = bool(form.get("same_line_spread"))
     for option in quote.options:
         values = form.getlist(f"option_bullets_{option.id}[]")
         was = form.getlist(f"option_bullets_was_{option.id}[]")
         rows = list(zip(values, was)) if len(was) == len(values) else [(v, None) for v in values]
         posted[option.id] = rows
         for value, before in rows:
-            if before and _same_text(before) and _same_text(value) and _same_text(value) != _same_text(before):
+            if spread and before and _same_text(before) and _same_text(value) and _same_text(value) != _same_text(before):
                 edits.setdefault(_same_text(before), set()).add((option.id, value.strip()))
     lines, followed = {}, []
     for option in sorted(quote.options, key=lambda o: o.position):
