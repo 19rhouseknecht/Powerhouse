@@ -2131,6 +2131,75 @@ def record_server_error(exc):
         return None
 
 
+# 1.79.1 (the user, Dec 11, 2026: searching and saving on the Pricing Sheet "takes 5 mins ... it should take 2 seconds"): every page that takes
+# longer than SLOW_SECONDS is written down (a file, like the server errors: the cause may be the database being busy) with what else this
+# server was doing at that moment, and listed on Settings -> Bug Reports -> Slow pages.
+SLOW_SECONDS = 2.0
+SLOW_KEEP = 200
+_IN_FLIGHT = {}
+_IN_FLIGHT_LOCK = threading.Lock()
+
+
+def slow_pages_path():
+    return os.path.join(basedir, "instance", "slow-pages.jsonl")
+
+
+@app.before_request
+def _time_request():
+    g._started = time.perf_counter()
+    g._started_at = datetime.utcnow()
+    with _IN_FLIGHT_LOCK:
+        _IN_FLIGHT[id(g._get_current_object())] = (request.method + " " + request.full_path.rstrip("?")[:200], time.perf_counter())
+
+
+@app.teardown_request
+def _record_slow_request(exc=None):
+    try:
+        key = id(g._get_current_object())
+        with _IN_FLIGHT_LOCK:
+            _IN_FLIGHT.pop(key, None)
+            others = [(what, time.perf_counter() - since) for what, since in _IN_FLIGHT.values()]
+        started = getattr(g, "_started", None)
+        if started is None:
+            return
+        took = time.perf_counter() - started
+        if took < SLOW_SECONDS or request.path.startswith("/static/"):
+            return
+        try:
+            who = current_user.username if current_user.is_authenticated else ""
+        except Exception:  # noqa: BLE001
+            who = ""
+        entry = {"at": g._started_at.isoformat(timespec="seconds"), "method": request.method, "path": request.full_path.rstrip("?")[:300],
+                 "seconds": round(took, 1), "user": who, "error": exc.__class__.__name__ if exc else "",
+                 "also_running": [{"page": what, "seconds": round(sec, 1)} for what, sec in sorted(others, key=lambda o: -o[1])[:8]]}
+        path = slow_pages_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry) + "\n")
+        if os.path.getsize(path) > 1_000_000:
+            lines = open(path, encoding="utf-8").readlines()[-SLOW_KEEP:]
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.writelines(lines)
+    except Exception:  # noqa: BLE001 — timing a page must never break it
+        pass
+
+
+def slow_pages(limit=50):
+    """The newest slow pages first."""
+    try:
+        with open(slow_pages_path(), encoding="utf-8") as handle:
+            lines = handle.readlines()[-limit:]
+    except OSError:
+        return []
+    found = []
+    for line in reversed(lines):
+        try:
+            found.append(json.loads(line))
+        except ValueError:
+            continue
+    return found
+
+
 def server_errors(limit=30):
     """The newest recorded server errors first."""
     try:
@@ -2507,6 +2576,28 @@ def library_cards(rows):
     return out
 
 
+def _price_supplier_key():
+    return (db.select(db.func.min(db.func.lower(SupplierPartNumber.supplier))).where(SupplierPartNumber.price_item_id == PriceItem.id)
+            .correlate(PriceItem).scalar_subquery())
+
+
+def _price_usage_key():
+    return (db.select(db.func.count(ServiceItemPricingLink.id)).where(ServiceItemPricingLink.price_item_id == PriceItem.id)
+            .correlate(PriceItem).scalar_subquery())
+
+
+# 1.79.1: the Pricing Sheet's sorts, done by the database (each a list of columns, then the name)
+PRICING_SORTS = {
+    "name": lambda: [db.func.lower(PriceItem.name)],
+    "category": lambda: [db.func.lower(PriceItem.category), db.func.lower(PriceItem.name)],
+    "supplier": lambda: [db.func.coalesce(_price_supplier_key(), ""), db.func.lower(PriceItem.name)],
+    "unit": lambda: [PriceItem.unit, db.func.lower(PriceItem.name)],
+    "price": lambda: [PriceItem.price, db.func.lower(PriceItem.name)],
+    "labor": lambda: [PriceItem.labor_hours_per_unit, db.func.lower(PriceItem.name)],
+    "usage": lambda: [_price_usage_key(), db.func.lower(PriceItem.name)],
+}
+
+
 @app.route("/quoting/pricing")
 @login_required
 def pricing_sheet():
@@ -2519,7 +2610,12 @@ def pricing_sheet():
     review_duplicates = request.args.get("duplicates") == "1"
     query = PriceItem.query.filter_by(active=True)
     if search:
-        query = query.filter(db.or_(PriceItem.name.ilike(f"%{search}%"), PriceItem.cooper_part_number.ilike(f"%{search}%"), PriceItem.supplier_parts.any(db.or_(SupplierPartNumber.supplier.ilike(f"%{search}%"), SupplierPartNumber.part_number.ilike(f"%{search}%")))))
+        # 1.79.1 (the user, Dec 11, 2026: "searching an item needs to take 2 seconds"): every word typed must be in the name, a part number
+        # or a supplier, in any order; the database counts, sorts and pages, and only the page's rows are loaded
+        for word in search.split()[:8]:
+            like = f"%{word}%"
+            query = query.filter(db.or_(PriceItem.name.ilike(like), PriceItem.cooper_part_number.ilike(like),
+                                        PriceItem.supplier_parts.any(db.or_(SupplierPartNumber.supplier.ilike(like), SupplierPartNumber.part_number.ilike(like)))))
     if category:
         query = query.filter_by(category=category)
     if supplier:
@@ -2529,28 +2625,31 @@ def pricing_sheet():
     unconfirmed_count = PriceItem.query.filter(PriceItem.active.is_(True), PriceItem.category == UNCONFIRMED).count()
     if category != UNCONFIRMED and not search:
         query = query.filter(PriceItem.category != UNCONFIRMED)       # thousands of catalog items stay out of the way
-    items = query.all()
-    sort_keys = {
-        "name": lambda item: canonical_item_name(item.name),
-        "category": lambda item: (canonical_item_name(item.category), canonical_item_name(item.name)),
-        "supplier": lambda item: (canonical_item_name(item.supplier_parts[0].supplier if item.supplier_parts else ""), canonical_item_name(item.name)),
-        "unit": lambda item: (item.unit, canonical_item_name(item.name)),
-        "price": lambda item: (item.price, canonical_item_name(item.name)),
-        "labor": lambda item: (item.labor_hours_per_unit, canonical_item_name(item.name)),
-        "usage": lambda item: (len(item.service_links), canonical_item_name(item.name)),
-    }
-    sort = sort if sort in sort_keys else "name"
+    sort = sort if sort in PRICING_SORTS else "name"
     direction = direction if direction in {"asc", "desc"} else "asc"
-    items.sort(key=sort_keys[sort], reverse=direction == "desc")
     categories = [row[0] for row in db.session.query(PriceItem.category).filter(PriceItem.active.is_(True)).distinct().order_by(PriceItem.category).all()]
     suppliers = [row[0] for row in db.session.query(SupplierPartNumber.supplier).join(PriceItem).filter(PriceItem.active.is_(True)).distinct().order_by(SupplierPartNumber.supplier).all()]
-    duplicate_pairs = find_near_duplicate_price_items(items) if review_duplicates else []
     active_sync = PriceSyncRun.query.filter(PriceSyncRun.status.in_(("queued", "running"))).order_by(PriceSyncRun.updated_at.desc()).first()
     latest_sync = PriceSyncRun.query.filter_by(status="complete").order_by(PriceSyncRun.updated_at.desc()).first()
-    total_items = len(items)
+    if review_duplicates:                     # the duplicate review compares every item with every other: it needs them all
+        items = query.all()
+        items.sort(key=lambda item: canonical_item_name(item.name), reverse=direction == "desc")
+        duplicate_pairs = find_near_duplicate_price_items(items)
+        total_items = len(items)
+    else:
+        duplicate_pairs = []
+        total_items = query.order_by(None).count()
     page_count = max(1, -(-total_items // PRICING_PAGE_SIZE))
     page = min(max(request.args.get("page", 1, type=int) or 1, 1), page_count)
-    items = items[(page - 1) * PRICING_PAGE_SIZE: page * PRICING_PAGE_SIZE]
+    if review_duplicates:
+        items = items[(page - 1) * PRICING_PAGE_SIZE: page * PRICING_PAGE_SIZE]
+    else:
+        order = [db.case((PriceItem.category == UNCONFIRMED, 1), else_=0)] if search else []    # confirmed items before Cooper's catalog
+        for key in PRICING_SORTS[sort]():
+            order.append(key.desc() if direction == "desc" else key.asc())
+        order.append(PriceItem.id)
+        items = (query.options(db.defer(PriceItem.specs_json)).order_by(*order)
+                 .offset((page - 1) * PRICING_PAGE_SIZE).limit(PRICING_PAGE_SIZE).all())
     page_args = {k: v for k, v in request.args.items() if k != "page"}
     last_catalog = PriceSyncRun.query.filter_by(mode="catalog").order_by(PriceSyncRun.id.desc()).first()
     return render_template("pricing.html", items=items, categories=categories, suppliers=suppliers, search=search, selected_category=category, selected_supplier=supplier, selected_unit=unit, selected_sort=sort, selected_direction=direction, review_duplicates=review_duplicates, duplicate_pairs=duplicate_pairs, labor_rate=get_labor_rate(), tool_count=ToolCatalog.query.filter_by(active=True).count(), active_sync=active_sync, latest_sync=latest_sync,
@@ -8920,7 +9019,7 @@ def settings_bug_reports():
     ).all()
     counts = {status: BugReport.query.filter_by(status=status).count() for status in BUG_STATUSES}
     return render_template("bug_reports.html", reports=reports, selected_status=selected_status, counts=counts, bug_statuses=BUG_STATUSES, bug_priorities=BUG_PRIORITIES,
-                           server_errors=server_errors())
+                           server_errors=server_errors(), slow_pages=slow_pages(), slow_seconds=SLOW_SECONDS)
 
 
 @app.route("/settings/bug-reports/new", methods=["POST"])

@@ -45,4 +45,12 @@
     <details><summary>Technical details</summary><pre>{{ e.trace }}</pre></details>
   </li>{% endfor %}</ul>{% else %}<p class="muted">No server errors recorded.</p>{% endif %}
 </details>
+<details class="panel server-errors" id="slow-pages"{% if slow_pages %} open{% endif %}>
+  <summary>Slow pages <span class="usage-count">{{ slow_pages|length }}</span></summary>
+  <p class="muted">Every page that took longer than {{ '%g'|format(slow_seconds) }} seconds, newest first, with what else the server was doing at that moment. Times are UTC.</p>
+  {% if slow_pages %}<ul class="server-error-list">{% for e in slow_pages %}<li>
+    <div><strong>{{ e.seconds }} s · {{ e.method }} {{ e.path }}</strong><small>{{ e.at }} UTC{% if e.user %} · {{ e.user }}{% endif %}{% if e.error %} · ended in {{ e.error }}{% endif %}</small></div>
+    {% if e.also_running %}<small class="muted">Also running then: {% for o in e.also_running %}{{ o.page }} ({{ o.seconds }} s){{ '; ' if not loop.last }}{% endfor %}</small>{% endif %}
+  </li>{% endfor %}</ul>{% else %}<p class="muted">No slow pages recorded.</p>{% endif %}
+</details>
 {% endblock %}
