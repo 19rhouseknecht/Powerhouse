@@ -413,3 +413,9 @@ option (not emptied) changes the exact same line (whitespace aside) on every oth
 different ways is kept as typed on each; emptying a line never spreads; a post without the old wording spreads nothing. The page follows as it is
 typed (the script before the drag script: `same-line-followed`, "Also changing the same line item on …") and says after saving which options
 followed. Beautify's rewrites spread the same way on Save. `tests/test_quote_same_line_edit.py`.
+
+## A Service saves in a second (1.84.1, the user, Dec 11, 2026: "when i click save changes on a service it saves for over 15 minuets ... its when i change the materials labor time ... it should take 1 second")
+A Service save read every other Service: the duplicate-name check loaded every Service with its parts (`Service.query.all()`), and every
+Pricing Sheet item loaded all its Service links up front (`PriceItem.service_links` was `selectin`), so a common part dragged in every Service
+using it. The name check reads names only; `service_links` loads only when read (`lazy="select"`); the Pricing Sheet page asks for its rows'
+links at once (`selectinload`). Never make a Pricing Sheet item load what uses it by default again. `tests/test_service_save_fast.py`.

@@ -289,7 +289,9 @@ class PriceItem(db.Model):
         except ValueError:
             return {}
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
-    service_links = db.relationship("ServiceItemPricingLink", backref=db.backref("price_item", lazy="joined"), cascade="all, delete-orphan", lazy="selectin")
+    # 1.84.1: loaded only when read (the Pricing Sheet's page asks for its rows' links at once). Loading them with every item made a
+    # Service save read every other Service using the same parts, which took minutes on the live site.
+    service_links = db.relationship("ServiceItemPricingLink", backref=db.backref("price_item", lazy="joined"), cascade="all, delete-orphan", lazy="select")
     quote_lines = db.relationship("QuoteOptionService", back_populates="price_item")
     supplier_parts = db.relationship("SupplierPartNumber", backref="price_item", cascade="all, delete-orphan", order_by="SupplierPartNumber.supplier", lazy="selectin")
 
@@ -2698,7 +2700,7 @@ def pricing_sheet():
         for key in PRICING_SORTS[sort]():
             order.append(key.desc() if direction == "desc" else key.asc())
         order.append(PriceItem.id)
-        items = (query.options(db.defer(PriceItem.specs_json)).order_by(*order)
+        items = (query.options(db.defer(PriceItem.specs_json), db.selectinload(PriceItem.service_links)).order_by(*order)
                  .offset((page - 1) * PRICING_PAGE_SIZE).limit(PRICING_PAGE_SIZE).all())
     page_args = {k: v for k, v in request.args.items() if k != "page"}
     last_catalog = PriceSyncRun.query.filter_by(mode="catalog").order_by(PriceSyncRun.id.desc()).first()
@@ -13938,9 +13940,11 @@ def populate_service_from_form(service):
     name = request.form.get("name", "").strip()
     if not name:
         return "Service name is required."
-    duplicate_service = next((candidate for candidate in Service.query.all() if candidate.id != service.id and canonical_item_name(candidate.name) == canonical_item_name(name)), None)
-    if duplicate_service:
-        return f'A service named "{duplicate_service.name}" already exists. Edit or reuse that service instead.'
+    # names only: loading every Service (and, through its relationships, every part) took most of a save's time
+    duplicate_name = next((other for other_id, other in db.session.query(Service.id, Service.name)
+                           if other_id != service.id and canonical_item_name(other) == canonical_item_name(name)), None)
+    if duplicate_name:
+        return f'A service named "{duplicate_name}" already exists. Edit or reuse that service instead.'
     service.name = name
     service.category = request.form.get("category", "").strip() or "General"
     service.description = request.form.get("description", "").strip()
