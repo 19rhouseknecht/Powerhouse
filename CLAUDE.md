@@ -431,3 +431,23 @@ Commercial (Commercial suggests 1 option, Residential 6) and how many options, t
 both and `setup_confirmed_at`). Until then the server refuses Caden's message, Rework and Read the bid documents (`SETUP_FIRST`). A started-over
 draft asks again; drafts built before 1.85.0 are never asked. The toolbar's switches still change either afterwards. Tests not about the popup
 call `harness.skip_quote_setup(m)`. `tests/test_quote_setup_popup.py`.
+
+## A start reads only what it fixes (1.86.0, the user, Dec 11, 2026: "in generate quote and i start typing to search why does it take 2 mins to start showing results. it should be instant", "when i click use this it should be instant it shouldnt be loading for 2 mins")
+Every start of the site (each worker, each deploy) read EVERY Pricing Sheet item with a Cooper part number with its specs and part numbers, every
+job, every draft's lines and every Service part, to fix the few that needed it: about 1 GB and 7–20 s per worker on a sheet holding Cooper's
+catalog, so pages waited while workers started again. The boot fix-ups now ask the database for only the rows still needing them (an item with no
+Cooper `SupplierPartNumber` by `part_key`/`supplier_key`, `Job.job_number` NULL, draft lines with `material_unit_price` NULL, Service parts without
+a `pricing_link`) and still fix them. Never load a whole table at start again. The quote's Find it box sends one search at a time and draws only
+the answer for what is typed now. `tests/test_boot_fast.py`.
+**Also 1.86.0** (the user: "when i remove something from a service it shouldnt refresh the page and take me back to the top and close the service. i need
+to stay exactly where i was"): ✕ Remove on a Service's part on a draft takes the row off in place (`dropPart`: the rows left are numbered again,
+their `data-live` keys too), saves without a reload and copies the figures in; any reload the autosave still makes (`keepAndReload`) reopens every
+open arrow and keeps the place (`keep-open`). **Option tabs** (the user: "tabs like on a book that say all the options"): a draft with more than
+one option has `.option-tabs` fixed on the right edge, one `[data-option-tab]` per option (its tier colour), a click scrolls to it
+(`.draft-option` `scroll-margin-top`), the option on screen gets `is-here`; off below 900 px and in print. `tests/test_option_tabs.py`.
+**A Service line's typed labor (1.86.0, the user, Dec 12, 2026: "when its showing me labor hours for a service line item, i want to be able to edit
+that number ... even though it says it saves it doesnt save")**: it saved, then any part change (`reprice_service_line`) put the Service's time back.
+A labor time typed in a Service line's Labor hr / unit is kept as `QuoteOptionService.labor_typed_hours` and `reprice_service_line` uses it; the parts
+table says "typed on this quote" with **Use the Service's time** (`reset_labor` to `save_line_parts`); a swap to another option clears it. The
+autosave's refresh also updates each line's Material / unit and Labor hr / unit boxes (unless being typed in), so a later save never sends old
+figures back. `tests/test_service_line_labor.py`.

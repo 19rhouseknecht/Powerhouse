@@ -179,6 +179,29 @@ with sync_playwright() as pw:
     with app.app_context():
         check([p.quantity for p in db.session.get(m.QuoteOptionService, tank_line).parts][1:2] == [4], "a part's quantity saves by itself")
     check(head.get_attribute("open") is not None, "and its arrow stays open")
+    # 1.86.0 (the user: "when i remove something from a service it shouldnt refresh the page and take me back to the top and close the service")
+    with app.app_context():
+        parts_before = [p.name for p in db.session.get(m.QuoteOptionService, tank_line).parts]
+    page.evaluate("window.__stay = 2")
+    head.locator(".svc-part-remove").first.scroll_into_view_if_needed()
+    y_before = page.evaluate("window.scrollY")
+    page.once("dialog", lambda d: d.accept())
+    head.locator(".svc-part-remove").first.click()
+    page.wait_for_function(SAVED, timeout=8000)
+    page.wait_for_timeout(600)
+    with app.app_context():
+        parts_after = [p.name for p in db.session.get(m.QuoteOptionService, tank_line).parts]
+    check(parts_after == parts_before[1:], "✕ Remove takes that part off this quote's Service (%s → %s)" % (parts_before, parts_after))
+    check(page.evaluate("window.__stay") == 2, "without reloading the page")
+    check(head.get_attribute("open") is not None and abs(page.evaluate("window.scrollY") - y_before) < 5, "the Service stays open and the page stays where it was")
+    check(head.locator("tr[data-part-row]:not(.svc-row-new)").count() == len(parts_after) and
+          [b.get_attribute("value") for b in head.locator(".svc-part-remove").all()] == [str(i) for i in range(len(parts_after))],
+          "the rows left are numbered again, so the next Remove takes the right one")
+    page.once("dialog", lambda d: d.accept())
+    head.locator(".svc-part-remove").last.click()
+    page.wait_for_function(SAVED, timeout=8000); page.wait_for_timeout(600)
+    with app.app_context():
+        check([p.name for p in db.session.get(m.QuoteOptionService, tank_line).parts] == parts_after[:-1], "and a second Remove takes the right part too")
     if os.environ.get("SHOT"):
         page.screenshot(path=os.environ["SHOT"], full_page=False)
     check(not errors, "no script errors" + ("" if not errors else ": " + "; ".join(errors[:3])))

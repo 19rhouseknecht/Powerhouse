@@ -291,15 +291,14 @@
     var useUrl = {{ url_for('use_sheet_item', quote_id=quote.id)|tojson }};
     var cooperBox = document.createElement('div'); cooperBox.className = 'cooper-search'; out.after(cooperBox);
     input.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
-    input.addEventListener('input', function () {
-      clearTimeout(timer);
-      var q = input.value.trim();
-      if (q.length < 2) { out.replaceChildren(); return; }
-      timer = setTimeout(function () {
+    var busy = false, wanted = null;      /* 1.86.0: one search at a time; what was typed meanwhile goes next, older words are never asked */
+    function search(q) {
+        busy = true;
         var find = input.getAttribute('data-find');
         fetch(find + (find.indexOf('?') < 0 ? '?' : '&') + 'q=' + encodeURIComponent(q), {headers: {'Accept': 'application/json'}})
           .then(function (r) { return r.json(); })
           .then(function (data) {
+            if (input.value.trim() !== q) return;          /* typed on since: the newer words' answer is drawn */
             out.replaceChildren();
             if (!data.results || !data.results.length) { var none = document.createElement('small'); none.className = 'muted'; none.textContent = 'Nothing on the Pricing Sheet or in Services matches “' + q + '”.'; out.append(none); }
             (data.results || []).forEach(function (r) { out.append(resultRow(r, index, useUrl)); });
@@ -308,8 +307,19 @@
             ask.title = 'Cooper’s own search, signed in with your prices; the results come back here to Use';
             ask.addEventListener('click', function () { cooperSearch(q, cooperBox, index, useUrl); });
             out.append(ask);
+          })
+          .catch(function () {})
+          .then(function () {
+            busy = false;
+            var next = wanted; wanted = null;
+            if (next && next !== q && input.value.trim() === next) search(next);
           });
-      }, 250);
+    }
+    input.addEventListener('input', function () {
+      clearTimeout(timer);
+      var q = input.value.trim();
+      if (q.length < 2) { out.replaceChildren(); wanted = null; return; }
+      timer = setTimeout(function () { if (busy) wanted = q; else search(q); }, 200);
     });
   });
 })();
@@ -329,6 +339,30 @@
     {% if review.findings %}<ul class="peer-findings">{% for f in review.findings %}<li class="sev-{{ f.severity }}"><b>{{ f.tier }}</b> · {{ f.problem }}{% if f.fix %} <small class="muted">→ {{ f.fix }}</small>{% endif %}</li>{% endfor %}</ul>{% endif %}
   </section>{% endif %}
   {% if quote.options and quote.scope %}<details class="panel scope-site"><summary>What Caden assumed about the site</summary><p>{{ quote.scope.site }}</p>{% if quote.scope.assumptions %}<ul>{% for a in quote.scope.assumptions %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}</details>{% endif %}
+  {% if quote.options|length > 1 %}<nav class="option-tabs" aria-label="Jump to an option" data-option-tabs>{% for option in quote.options %}<a href="#option-{{ option.id }}" class="option-tab tier-{{ option.tier|lower }}" data-option-tab="option-{{ option.id }}" title="Go to the {{ option.tier }} option">{{ option.tier }}</a>{% endfor %}</nav>
+<script>
+(function () {   /* 1.86.0 (the user: "tabs like on a book that say all the options so you can click on one of those options and it just scroll you to that option") */
+  var nav = document.querySelector('[data-option-tabs]'); if (!nav) return;
+  var tabs = Array.prototype.slice.call(nav.querySelectorAll('[data-option-tab]'));
+  nav.addEventListener('click', function (e) {
+    var tab = e.target.closest('[data-option-tab]'); if (!tab) return;
+    var target = document.getElementById(tab.getAttribute('data-option-tab')); if (!target) return;
+    e.preventDefault();
+    target.scrollIntoView({behavior: 'smooth', block: 'start'});
+    if (history.replaceState) history.replaceState(null, '', '#' + target.id);
+  });
+  function mark() {                 /* the tab of the option on screen is pulled out */
+    var best = null, line = window.innerHeight * 0.3;
+    tabs.forEach(function (tab) {
+      var el = document.getElementById(tab.getAttribute('data-option-tab')); if (!el) return;
+      var box = el.getBoundingClientRect();
+      if (box.top <= line && box.bottom > line) best = tab;
+    });
+    tabs.forEach(function (tab) { tab.classList.toggle('is-here', tab === best); });
+  }
+  window.addEventListener('scroll', mark, {passive: true}); window.addEventListener('resize', mark); mark();
+})();
+</script>{% endif %}
   {% if quote.options %}<div class="draft-option-list">{% for option in quote.options %}
   <article class="draft-option tier-{{ option.tier|lower }}" id="option-{{ option.id }}">
     <header data-live="opt-head-{{ option.id }}"><span>{{ option.tier }}</span><strong>{{ option.title }}</strong><b><span data-opt-total="{{ option.id }}">{{ 'Pricing pending' if option.has_missing_price else '$' + '{:,.2f}'.format(option.total) }}</span>{% if not option.has_missing_price and quote.tax_rate %}<small class="client-total" title="What the client sees: this total with {{ '%g'|format(quote.tax_rate) }}% tax folded in">client sees <span data-opt-client="{{ option.id }}">${{ '{:,.2f}'.format(option.client_total) }}</span></small>{% endif %}</b></header>
@@ -501,9 +535,31 @@ document.addEventListener('DOMContentLoaded', function () {           /* 1.58.4:
       return a.id + ':' + Array.prototype.map.call(a.querySelectorAll('[name="line_id[]"]'), function (i) { return i.value; }).join(',') + ':' + a.querySelectorAll('[data-part-row]').length;
     }).join('|');
   }
-  function keepAndReload() {
-    try { sessionStorage.setItem('keep-scroll', JSON.stringify({path: location.pathname, y: window.scrollY})); } catch (e) {}
+  function keepAndReload() {          /* 1.86.0: a reload keeps the place and every open Service arrow */
+    var open = Array.prototype.map.call(document.querySelectorAll('details[open][id]'), function (d) { return d.id; });
+    try {
+      sessionStorage.setItem('keep-scroll', JSON.stringify({path: location.pathname, y: window.scrollY}));
+      sessionStorage.setItem('keep-open', JSON.stringify({path: location.pathname, y: window.scrollY, ids: open}));
+    } catch (e) {}
     location.reload();
+  }
+  try {
+    var kept = JSON.parse(sessionStorage.getItem('keep-open') || 'null');
+    if (kept && kept.path === location.pathname) {
+      sessionStorage.removeItem('keep-open');
+      kept.ids.forEach(function (id) { var d = document.getElementById(id); if (d) d.open = true; });
+      window.scrollTo(0, kept.y);
+    }
+  } catch (e) {}
+  function dropPart(b) {             /* 1.86.0: ✕ Remove on a Service's part takes the row away here; the rest keep their places */
+    var row = b.closest('tr'), body = row && row.parentNode, line = b.form ? b.form.id.replace('svc-parts-form-', '') : '';
+    if (!row) return;
+    row.remove();
+    Array.prototype.forEach.call(body.querySelectorAll('tr[data-part-row]:not(.svc-row-new)'), function (r, i) {
+      var x = r.querySelector('.svc-part-remove'); if (x) x.value = i;
+      var live = r.querySelector('[data-live^="svc-part-"]'); if (live) live.setAttribute('data-live', 'svc-part-' + line + '-' + i);
+    });
+    signature = sig(document);
   }
   function refresh() {
     return fetch(location.href, {headers: {'Accept': 'text/html'}}).then(function (r) { return r.text(); }).then(function (html) {
@@ -513,6 +569,17 @@ document.addEventListener('DOMContentLoaded', function () {           /* 1.58.4:
         var here = document.querySelector('[data-live="' + el.getAttribute('data-live') + '"]');
         if (here && !here.contains(document.activeElement)) here.innerHTML = el.innerHTML;
       });
+      /* 1.86.0: a line's own figures follow too (a Service's parts change them), unless the person is typing there; else the next save sent the old ones back */
+      doc.querySelectorAll('input[name="line_id[]"]').forEach(function (idBox) {
+        var there = idBox.closest('section'), mine = document.querySelector('.manual-line-editor input[name="line_id[]"][value="' + idBox.value + '"]');
+        var here = mine && mine.closest('section'); if (!there || !here) return;
+        ['line_material[]', 'line_labor_hours[]'].forEach(function (name) {
+          var fresh = there.querySelector('input[name="' + name + '"]'), box = here.querySelector('input[name="' + name + '"]');
+          if (!fresh || !box || box === document.activeElement || box.value !== box.defaultValue) return;
+          box.value = box.defaultValue = fresh.value;
+          if (box.hasAttribute('data-was')) box.setAttribute('data-was', fresh.value);
+        });
+      });
     }).catch(function () {});
   }
   function save(form, said, extra, reload) {
@@ -520,6 +587,8 @@ document.addEventListener('DOMContentLoaded', function () {           /* 1.58.4:
     if (bad && !extra) { if (said) { said.className = 'autosave-said is-bad'; said.textContent = 'Not saved yet: ' + (bad.getAttribute('aria-label') || (bad.closest('label') ? bad.closest('label').firstChild.textContent.trim() : bad.name)) + ' — ' + bad.validationMessage; } return; }
     var body = new FormData(form);
     if (extra) body.append(extra.name, extra.value);
+    var sent = Array.prototype.filter.call(form.elements, function (f) { return f.tagName === 'INPUT' && ['hidden', 'checkbox', 'radio', 'file'].indexOf(f.type) < 0; })
+      .map(function (f) { return [f, f.value]; });
     queue = queue.then(function () {
       if (said) { said.className = 'autosave-said'; said.textContent = 'Saving…'; }
       return fetch(form.action, {method: 'POST', body: body, headers: {'X-Autosave': '1', 'Accept': 'application/json', 'X-Requested-With': 'fetch'}})
@@ -527,6 +596,7 @@ document.addEventListener('DOMContentLoaded', function () {           /* 1.58.4:
         .then(function (d) {
           if (!d.ok) { if (said) { said.className = 'autosave-said is-bad'; said.textContent = 'Not saved: ' + (d.error || 'try again.'); } return; }
           if (said) { said.className = 'autosave-said is-ok'; said.textContent = '✓ Saved'; }
+          sent.forEach(function (pair) { if (pair[0].value === pair[1]) pair[0].defaultValue = pair[1]; });   /* what was sent is what's saved now */
           if (reload) { keepAndReload(); return; }
           return refresh();
         })
@@ -555,6 +625,7 @@ document.addEventListener('DOMContentLoaded', function () {           /* 1.58.4:
       e.preventDefault();
       if (b.hasAttribute('data-new-add')) { var n = b.closest('[data-new-line]').querySelector('[data-new-name]'); if (n.value.trim()) save(form, said, null, true); else n.focus(); return; }
       if (!confirm('Remove ' + (b.getAttribute('data-remove-line') || 'this line') + ' from this quote?')) return;
+      if (b.classList.contains('svc-part-remove')) { var f = owner(b); dropPart(b); save(f, said); return; }   // stays right here, arrow open
       save(owner(b), said, {name: b.name, value: b.value}, true);
     });
     form.addEventListener('submit', function (e) {

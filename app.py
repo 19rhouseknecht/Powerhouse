@@ -1714,6 +1714,7 @@ class QuoteOptionService(db.Model):
     labor_rate_snapshot = db.Column(db.Float, nullable=False, default=0)
     manual_priced = db.Column(db.Boolean, nullable=False, default=False)
     manually_edited = db.Column(db.Boolean, nullable=False, default=False)
+    labor_typed_hours = db.Column(db.Float, nullable=True)                     # 1.86.0: a Service line's labor per unit typed on this quote: kept through part changes
     position = db.Column(db.Integer, nullable=False, default=0)
     source_url = db.Column(db.String(400), nullable=False, default="")       # where this line's price came from (Cooper's page, a typed link)
     source_note = db.Column(db.String(255), nullable=False, default="")      # said plainly: "Cooper 1234-56", "Pricing Sheet", a typed note
@@ -4060,6 +4061,7 @@ def _swap_line_to(line, target):
     quote = line.option.quote
     was = line.service_name
     line.parts.clear()
+    line.labor_typed_hours = None                      # another option: its own time
     line.service, line.service_name, line.example_quantity = target, target.name, target.example_quantity
     reprice_service_line(line)
     line.manually_edited = True
@@ -5191,6 +5193,8 @@ def edit_quote_option(option_id):
             if commercial and line.is_missing and (material > 0 or hours > 0):
                 line.manual_priced = True          # commercial lines are mostly priced by hand: a typed price prices it
             # a residential line with no Pricing Sheet item or Service stays "needs a price": typed figures never price it
+            if line.service_id and hours_changed:
+                line.labor_typed_hours = hours        # 1.86.0 (the user: "even though it says it saves it doesnt save"): a part change no longer puts it back
             if line.price_item and hours > 0 and (hours_changed or not line.price_item.labor_hours_per_unit):
                 line.price_item.labor_hours_per_unit = hours          # typed labor is kept on the Pricing Sheet item: never typed again
         new_name = request.form.get("new_line_name", "").strip()
@@ -13488,6 +13492,8 @@ def reprice_service_line(line):
             labor = max((service.estimated_labor_hours or 0) + sum(((p.quantity or 0) - (p.base_quantity or 0)) * (p.labor_hours or 0) for p in line.parts), 0)
     else:
         material, labor = service.material_total, service.labor_hours
+    if line.labor_typed_hours is not None:
+        labor = line.labor_typed_hours       # 1.86.0: a labor time typed on this quote's line stays until it is typed again or let go
     line.material_unit_price = round(material, 4)
     line.labor_hours_per_unit = round(labor, 4)
     line.labor_rate_snapshot = rate
@@ -13576,6 +13582,11 @@ def save_line_parts(line_id):
     back = url_for("quote_assistant", job_id=quote.job_id, open_line=line.id) + f"#svc-line-{line.id}"
     if quote.status != "draft" or not line.service:
         return autosave_reply("Only a Service on a draft quote has parts to change.", back)
+    if request.form.get("reset_labor"):               # 1.86.0: let go of a typed labor time: the Service's time again
+        line.labor_typed_hours = None
+        reprice_service_line(line)
+        db.session.commit()
+        return autosave_reply(None, back, f"{line.service_name} uses the Service's labor time again.")
     if request.form.get("reset"):
         line.parts.clear()
         reprice_service_line(line)
@@ -16277,6 +16288,7 @@ with app.app_context():
     add_column_if_missing("quote_option_service", "labor_rate_snapshot", "FLOAT NOT NULL DEFAULT 0")
     add_column_if_missing("quote_option_service", "manual_priced", "BOOLEAN NOT NULL DEFAULT 0")
     add_column_if_missing("quote_option_service", "manually_edited", "BOOLEAN NOT NULL DEFAULT 0")
+    add_column_if_missing("quote_option_service", "labor_typed_hours", "FLOAT")
     add_column_if_missing("quote_option", "manually_edited", "BOOLEAN NOT NULL DEFAULT 0")
     add_column_if_missing("quote_option", "manual_total_override", "FLOAT")
     add_column_if_missing("quote_option", "manual_total_base", "FLOAT")
@@ -16351,7 +16363,7 @@ with app.app_context():
     admin_role = Role.query.filter_by(name="Admin").first()
     for user in User.query.filter_by(role_id=None).all(): user.role = admin_role
     next_number = 700
-    for job in Job.query.order_by(Job.created_at, Job.id).all():
+    for job in Job.query.filter(Job.job_number.is_(None)).order_by(Job.created_at, Job.id).all():     # 1.86.0: only the ones without a number
         if job.job_number is None:
             while Job.query.filter_by(job_number=next_number).first(): next_number += 1
             job.job_number = next_number; next_number += 1
@@ -16418,33 +16430,36 @@ with app.app_context():
             "Create exactly the number of options selected in the quote (the office picks 1 to 10) and use only the tier names supplied by the application."
         )
     # Preserve every legacy Cooper number while exposing the new multi-supplier model.
-    for item in PriceItem.query.filter(PriceItem.cooper_part_number != "").all():
+    # 1.86.0: only the items still missing it (the keys say so); every item was read here at every start, which took minutes on the live sheet
+    has_cooper_row = db.session.query(SupplierPartNumber.id).filter(SupplierPartNumber.price_item_id == PriceItem.id, SupplierPartNumber.part_key == PriceItem.part_key,
+                                                                     SupplierPartNumber.supplier_key.like("%cooper%")).exists()
+    for item in PriceItem.query.options(db.defer(PriceItem.specs_json)).filter(PriceItem.cooper_part_number != "", ~has_cooper_row).all():
         legacy_number = (item.cooper_part_number or "").strip()
         if legacy_number and not any("cooper" in canonical_item_name(row.supplier) and canonical_part_number(row.part_number) == canonical_part_number(legacy_number) for row in item.supplier_parts):
             item.supplier_parts.append(SupplierPartNumber(supplier="Cooper Electric", part_number=legacy_number))
     # Drafts created before labor-aware quote lines existed are safe to refresh.
     # Confirmed quote snapshots remain untouched.
     draft_rate = get_labor_rate()
-    for draft in Quote.query.filter_by(status="draft").all():
-        for option in draft.options:
-            for line in option.lines:
-                if line.material_unit_price is not None:
-                    continue
-                if line.service:
-                    line.material_unit_price = line.service.material_total
-                    line.labor_hours_per_unit = line.service.labor_hours
-                    line.labor_rate_snapshot = draft_rate
-                    line.unit_price = line.service.example_total
-                elif line.price_item:
-                    line.material_unit_price = line.price_item.price
-                    line.labor_hours_per_unit = line.price_item.labor_hours_per_unit
-                    line.labor_rate_snapshot = draft_rate
-                    line.unit_price = line.price_item.price + (line.price_item.labor_hours_per_unit * draft_rate)
+    stale_lines = (QuoteOptionService.query.join(QuoteOption, QuoteOptionService.option_id == QuoteOption.id).join(Quote, QuoteOption.quote_id == Quote.id)
+                   .filter(Quote.status == "draft", QuoteOptionService.material_unit_price.is_(None)).all())    # 1.86.0: only those lines, never every draft
+    for line in stale_lines:
+        if line.material_unit_price is not None:
+            continue
+        if line.service:
+            line.material_unit_price = line.service.material_total
+            line.labor_hours_per_unit = line.service.labor_hours
+            line.labor_rate_snapshot = draft_rate
+            line.unit_price = line.service.example_total
+        elif line.price_item:
+            line.material_unit_price = line.price_item.price
+            line.labor_hours_per_unit = line.price_item.labor_hours_per_unit
+            line.labor_rate_snapshot = draft_rate
+            line.unit_price = line.price_item.price + (line.price_item.labor_hours_per_unit * draft_rate)
     db.session.commit()
     # One-time, non-destructive bridge for services created before the pricing
     # sheet existed. Existing line items become centralized catalog items.
     changed = False
-    for line in ServiceItem.query.all():
+    for line in ServiceItem.query.filter(~ServiceItem.pricing_link.has()).all():          # 1.86.0: only parts without a Pricing Sheet link
         if line.pricing_link:
             continue
         catalog = PriceItem.query.filter_by(lookup_key=normalize_item_name(line.name), active=True).first()
