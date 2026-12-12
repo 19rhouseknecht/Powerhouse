@@ -897,6 +897,7 @@ class Job(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False, index=True)
     title = db.Column(db.String(180), nullable=False)
+    kind = db.Column(db.String(20), nullable=False, default="")             # 1.90.0: '' (not said) · residential · commercial
     description = db.Column(db.Text, nullable=False, default="")
     address_line1 = db.Column(db.String(180), nullable=False, default="")
     address_line2 = db.Column(db.String(180), nullable=False, default="")
@@ -2530,7 +2531,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "kohler_upload":"view_pricing", "kohler_review":"view_pricing", "kohler_apply":"view_pricing", "paste_list":"view_pricing", "paste_review":"view_pricing", "paste_apply":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting", "resize_line_generator":"view_quoting", "make_generator_size":"view_services",
-        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "new_quote_version":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "residential_plans_save":"view_jobs", "new_quote_version":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -4385,6 +4386,10 @@ def draft_quote_for(job):
     quote = Quote.query.filter_by(job_id=job.id, status="draft", created_by_user_id=current_user.id).order_by(Quote.created_at.desc()).first()
     if quote is None:
         quote = Quote(job=job, created_by=current_user, revision=next_revision(job), title=f"{job.title} — Service Options")
+        if job.kind in JOB_KINDS:                          # 1.90.0: the job says which; the setup popup opens on it
+            quote.kind = job.kind
+            if job.kind == "commercial":
+                quote.option_count = 1
         quote.messages.append(QuoteMessage(role="assistant", content="Tell me what the client wants done. I’ll make reasonable assumptions and build the selected options. I’ll only ask one short question when the answer would materially change the safety or scope."))
         db.session.add(quote)
         if job.status == "new_request":
@@ -4932,6 +4937,8 @@ def confirm_quote_setup(quote_id):
     if changed or quote.messages:
         quote.messages.append(QuoteMessage(role="user", content=f"This is a {kind} quote. Build exactly {option_count} option"
                                            f"{'' if option_count == 1 else 's'}." + (" Plain scope wording, no fluff." if kind == "commercial" else "")))
+    if quote.job.kind not in JOB_KINDS:                    # 1.90.0: a job not marked yet takes what the quote is
+        quote.job.kind = kind
     db.session.commit()
     flash(f"{kind.title()} quote with {option_count} option{'' if option_count == 1 else 's'}. Go ahead and quote.", "success")
     return redirect(url_for("quote_assistant", job_id=quote.job_id))
@@ -6790,6 +6797,34 @@ def payments_settings():
     return redirect(url_for("payments"))
 
 
+@app.route("/payments/residential-plans", methods=["POST"])
+@login_required
+def residential_plans_save():
+    """1.90.0: the residential yearly plans (a name, a yearly price, visits a year, what's included), offered on residential jobs."""
+    check_csrf()
+    rows = []
+    names, amounts, visits, whats = (request.form.getlist(k + "[]") for k in ("plan_level", "plan_amount", "plan_visits", "plan_what"))
+    for i, name in enumerate(names[:RESIDENTIAL_PLANS_MAX]):
+        name = " ".join(name.split())[:60]
+        if not name:
+            continue
+        try:
+            amount = round(float(str(amounts[i]).replace("$", "").replace(",", "")), 2)
+            count = int(visits[i])
+        except (IndexError, ValueError):
+            amount, count = 0, 0
+        if amount <= 0 or count not in (1, 2, 3, 4, 6, 12) or name.casefold() == "custom" or any(r["level"].casefold() == name.casefold() for r in rows):
+            flash(f"{name}: give it a yearly price above $0, the visits a year, and a name no other plan has.", "error")
+            return redirect(url_for("payments") + "#residential-plans")
+        rows.append({"level": name, "amount": amount, "visits": count, "what": " ".join((whats[i] if i < len(whats) else "").split())[:500]})
+    row = db.session.get(CompanySetting, "residential_plans") or CompanySetting(key="residential_plans")
+    row.value = json.dumps(rows)
+    db.session.add(row)
+    db.session.commit()
+    flash(f"Saved {len(rows)} residential plan{'s' if len(rows) != 1 else ''}.", "success")
+    return redirect(url_for("payments"))
+
+
 def _open_invoice(invoice_id):
     invoice = db.get_or_404(JobInvoice, invoice_id)
     if invoice.status not in ("due", "pending") or invoice.agreement is None or not invoice.agreement.is_approved:
@@ -6871,8 +6906,38 @@ PLAN_BILL_AHEAD = 30
 PLAN_VISITS = {"Bronze": 1, "Silver": 2, "Gold": 2, "Platinum": 4}
 
 
-def plan_levels():
-    return [{"level": level, "amount": price, "what": what, "visits": PLAN_VISITS[level]} for level, price, what in MAINTENANCE_PLANS]
+RESIDENTIAL_PLANS_MAX = 6
+
+
+def residential_plans():
+    """1.90.0: the residential yearly plans the office set up (Payments → Yearly plans): [{"level", "amount", "visits", "what"}]."""
+    row = db.session.get(CompanySetting, "residential_plans")
+    try:
+        value = json.loads(row.value) if row and row.value else []
+    except ValueError:
+        value = []
+    found = []
+    for item in value if isinstance(value, list) else []:
+        try:
+            found.append({"level": str(item["level"])[:60], "amount": round(float(item["amount"]), 2), "visits": int(item["visits"]), "what": str(item.get("what") or "")[:500]})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return found
+
+
+app.jinja_env.globals.update(residential_plans=residential_plans, RESIDENTIAL_PLANS_MAX=RESIDENTIAL_PLANS_MAX)
+
+
+def plan_levels(kind=""):
+    """The yearly plans a job is offered: a residential job the residential ones, a commercial job the commercial (SASD) ones, a job not
+    marked either both (commercial first, as before 1.90.0)."""
+    commercial = [{"level": level, "amount": price, "what": what, "visits": PLAN_VISITS[level], "market": "commercial"} for level, price, what in MAINTENANCE_PLANS]
+    residential = [dict(row, market="residential") for row in residential_plans()]
+    if kind == "residential":
+        return residential
+    if kind == "commercial":
+        return commercial
+    return commercial + [row for row in residential if row["level"] not in {c["level"] for c in commercial}]
 
 
 def make_plan_charge(plan):
@@ -6911,7 +6976,7 @@ def save_plan(job_id):
     """Start a yearly plan on the job, or change the one it has."""
     check_csrf()
     job = db.get_or_404(Job, job_id)
-    levels = {row["level"]: row for row in plan_levels()}
+    levels = {row["level"]: row for row in plan_levels(job.kind)}
     level = request.form.get("level", "")
     back = url_for("job_detail", job_id=job.id) + "#plan"
     try:
@@ -7915,7 +7980,7 @@ def call_distance():
 def job_detail(job_id):
     job = db.get_or_404(Job, job_id)
     return render_template("job_detail.html", job=job, archive_reasons=JOB_ARCHIVE_REASONS,
-                           terms_choices=list(billing.TERMS.items()), materials_state=job_materials(job), plan_levels=plan_levels(), today=pa_today(),
+                           terms_choices=list(billing.TERMS.items()), materials_state=job_materials(job), plan_levels=plan_levels(job.kind), today=pa_today(),
                            plan_charge_text=plan_charge_text)
 
 
@@ -12620,11 +12685,23 @@ def maintenance_plans_once():
         name = f"Generator maintenance plan — {level}"
         if Service.query.filter_by(name=name).first():
             continue
-        service = Service(name=name, category="Generator maintenance", example_quantity="1 year", estimated_labor_hours=0,
+        service = Service(name=name, category="Generator maintenance", example_quantity="1 year", estimated_labor_hours=0, markets="commercial",
                           description=f"{level} plan, per year: {what}\n\nEvery visit: {MAINTENANCE_SCOPE}")
         service.items.append(ServiceItem(name=f"{level} generator maintenance plan (1 year)", quantity=1, unit="year", unit_price=price, position=0))
         db.session.add(service)
     db.session.add(CompanySetting(key="maintenance_plans_added", value=datetime.utcnow().isoformat()))
+    db.session.commit()
+
+
+def maintenance_plans_commercial_once():
+    """1.90.0: the four plans are the commercial (SASD) agreement's, so their Services are commercial-only (a residential quote never
+    pulls them). Once (Setting maintenance_plans_commercial_once), and only a plan Service still on 'both'."""
+    if db.session.get(CompanySetting, "maintenance_plans_commercial_once"):
+        return
+    names = [f"Generator maintenance plan — {level}" for level, _, _ in MAINTENANCE_PLANS]
+    Service.query.filter(Service.name.in_(names), Service.category == "Generator maintenance", Service.markets == "both").update(
+        {Service.markets: "commercial"}, synchronize_session=False)
+    db.session.add(CompanySetting(key="maintenance_plans_commercial_once", value=datetime.utcnow().isoformat()))
     db.session.commit()
 
 
@@ -14054,6 +14131,10 @@ def parse_optional_datetime(value, label):
         return None, f"{label} must be a valid date and time."
 
 
+JOB_KINDS = ("residential", "commercial")
+app.jinja_env.globals["JOB_KINDS"] = JOB_KINDS
+
+
 def populate_job_from_form(job):
     client_id = request.form.get("client_id", "")
     client = db.session.get(Client, int(client_id)) if client_id.isdigit() else None
@@ -14062,6 +14143,11 @@ def populate_job_from_form(job):
         return "Select a client."
     if not title:
         return "Job title is required."
+    if request.form.get("kind_sent"):                      # 1.90.0: the form asks Residential or Commercial
+        kind = request.form.get("kind", "")
+        if kind not in JOB_KINDS:
+            return "Pick Residential or Commercial for the job."
+        job.kind = kind
     address_line1 = request.form.get("address_line1", "").strip()
     city = request.form.get("city", "").strip()
     state = request.form.get("state", "").strip()
@@ -16596,6 +16682,7 @@ with app.app_context():
     add_column_if_missing("quote", "scope_of_work", "TEXT NOT NULL DEFAULT ''")
     add_column_if_missing("quote", "setup_confirmed_at", "DATETIME")
     add_column_if_missing("quote", "from_quote_id", "INTEGER")                                # 1.89.0
+    add_column_if_missing("job", "kind", "VARCHAR(20) NOT NULL DEFAULT ''")                    # 1.90.0
     add_column_if_missing("service", "use_calculated_labor", "BOOLEAN NOT NULL DEFAULT 0")
     add_column_if_missing("price_item", "dup_key", "VARCHAR(180)")
     add_column_if_missing("price_item", "part_key", "VARCHAR(100)")
@@ -16638,6 +16725,7 @@ with app.app_context():
     db.session.flush()
     two_roles_once()
     maintenance_plans_once()
+    maintenance_plans_commercial_once()
     typed_price_base_once()
     admin_role = Role.query.filter_by(name="Admin").first()
     for user in User.query.filter_by(role_id=None).all(): user.role = admin_role
