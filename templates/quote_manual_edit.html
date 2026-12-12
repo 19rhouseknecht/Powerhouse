@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Manual Quote Editor — {{ quote.job.title }}{% endblock %}
 {% block content %}
+{% include "_older_version.html" %}
 <div class="breadcrumb"><a href="{{ url_for('job_detail', job_id=quote.job.id) }}">{{ quote.job.title }}</a><span>/</span>Quote version {{ quote.revision }}<span>/</span>Manual edit</div>
 <div class="page-heading heading-actions"><div><span class="eyebrow">Saved quote</span><h1>Manual quote editor</h1><p>Change the client-facing wording and final option prices directly. ✨ Beautify rewrites an option's line items in a professional, simple way: check them, then Save.</p></div><div class="button-row"><button type="button" class="btn btn-secondary" data-beautify-all>✨ Beautify all options</button><a class="btn btn-secondary" href="{{ url_for('quote_presentation', quote_id=quote.id) }}">Cancel</a></div></div>
 <form method="POST" class="saved-quote-editor"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

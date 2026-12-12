@@ -469,3 +469,13 @@ Service's / item's name) is replaced by the office's, others like it taken out; 
 option (`QuoteOption.client_wording_json`: sources and lines), so a line the office deletes stays deleted. It runs from
 `put_options_in_price_order` (every change to a draft's lines), `after_caden_build` and `use_service_for_missing`; the quote page reloads in
 place when it added lines (`data-wording` in `sig`). No AI call. `tests/test_client_wording.py`.
+
+## Quote versions (1.89.0, the user, Dec 12, 2026: "start a second version of the quote, or third etc. and then if there is a newer version and you happen to click on an old one to present a little popup says YOU ARE ENTERING AN OLDER VERSION OF THE QUOTE do you want to continue? any new version of a quote does not edit or alter anything of an old quote from that job")
+**＋ Start a new version** (the presentation) and **＋ New version** / **＋ New version from this** (the job's Quotes) post to `new_quote_version`:
+`copy_quote_version` makes a new draft that copies the version's settings, proposal, options, lines, their parts and its bid documents' rows,
+numbered `next_revision(job)` (above every version the job has; new drafts are numbered the same way), `Quote.from_quote_id` = where it came
+from. The old version is only read, and nothing done on the new one touches it. Refused while the job has a draft with work in it
+(`quote_has_work`). A version is older when the job has a later version with work in it (`newest_version`; an empty draft never counts): its
+presentation and manual editor open under `_older_version.html` (a modal: "YOU ARE ENTERING AN OLDER VERSION OF THE QUOTE", Yes continues,
+No opens the newest; it can't be clicked or escaped away; moving between that version's own pages doesn't ask again).
+`tests/test_quote_versions.py`.
