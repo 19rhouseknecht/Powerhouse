@@ -588,3 +588,4 @@
 :where(html[data-theme="modern"]) .quote-setup-kind { border: 1px solid var(--border, #ebeef3); }
 :where(html[data-theme="modern"]) .quote-setup-kind:has(input:checked) { border-color: var(--accent, #7238fa); box-shadow: 0 0 0 2px rgba(108, 78, 255, .25); }
 :where(html[data-theme="modern"]) .option-tab { --tier-color: #8b85a7; box-shadow: -2px 2px 6px rgba(30, 22, 70, 0.063); }
+:where(html[data-theme="modern"]) .svc-line-parts .svc-part-remove-all:hover { color: #de1e1e; }

@@ -2608,3 +2608,8 @@ dialog.quote-setup[open]:not(:modal) { position:fixed; inset:0; margin:auto; z-i
 @media (max-width:900px) { .option-tabs { display:none; } }
 @media print { .option-tabs { display:none; } }
 .draft-option { scroll-margin-top:84px; }
+
+/* 1.87.0: a Service part comes off every option that has the Service */
+.svc-line-parts td:last-child { white-space:normal; }
+.svc-line-parts .svc-part-remove-all { display:block; margin-top:4px; font-size:11px; line-height:1.2; color:var(--muted); }
+.svc-line-parts .svc-part-remove-all:hover { color:#dc2626; }

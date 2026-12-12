@@ -451,3 +451,10 @@ A labor time typed in a Service line's Labor hr / unit is kept as `QuoteOptionSe
 table says "typed on this quote" with **Use the Service's time** (`reset_labor` to `save_line_parts`); a swap to another option clears it. The
 autosave's refresh also updates each line's Material / unit and Labor hr / unit boxes (unless being typed in), so a later save never sends old
 figures back. `tests/test_service_line_labor.py`.
+
+## A part off every option (1.87.0, the user, Dec 12, 2026: "within a service when editing the materials ... remove this item from all options meaning every option that has that service in it gets that item removed")
+Under a Service line's arrow each part also has **✕ Remove from all options** when another option of the quote has the same Service or another
+option of it (`QuoteOptionService.same_service`, `other_options_with_service`). It posts to `remove_part_everywhere`: on every such line the same
+part (`same_part`: the same Pricing Sheet item, else the same name) comes off this quote's parts (QuoteLineParts; the Service never changes) and
+the line is priced again (`reprice_service_line`); a line's last part is never taken; the quote's messages say where it came off. The page asks
+first, then reloads in place (`keepAndReload`). `tests/test_remove_part_all_options.py`.
