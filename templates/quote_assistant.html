@@ -557,6 +557,7 @@ document.addEventListener('DOMContentLoaded', function () {           /* 1.58.4:
     row.remove();
     Array.prototype.forEach.call(body.querySelectorAll('tr[data-part-row]:not(.svc-row-new)'), function (r, i) {
       var x = r.querySelector('.svc-part-remove'); if (x) x.value = i;
+      var all = r.querySelector('[data-remove-all]'); if (all) all.setAttribute('data-part', i);
       var live = r.querySelector('[data-live^="svc-part-"]'); if (live) live.setAttribute('data-live', 'svc-part-' + line + '-' + i);
     });
     signature = sig(document);
@@ -620,6 +621,23 @@ document.addEventListener('DOMContentLoaded', function () {           /* 1.58.4:
       if (name && name.value.trim()) save(owner(name), said, null, true);
     });
     form.addEventListener('click', function (e) {
+      var every = e.target.closest ? e.target.closest('[data-remove-all]') : null;   /* 1.87.0: off every option that has this Service */
+      if (every) {
+        e.preventDefault();
+        if (!confirm('Remove ' + every.getAttribute('data-remove-all-name') + ' from every option that has this Service?\n(' + every.title.split(': ').pop() + ')')) return;
+        var body = new FormData(); body.append('csrf_token', form.querySelector('[name="csrf_token"]').value); body.append('part', every.getAttribute('data-part'));
+        queue = queue.then(function () {
+          if (said) { said.className = 'autosave-said'; said.textContent = 'Saving…'; }
+          return fetch(every.getAttribute('data-remove-all'), {method: 'POST', body: body, headers: {'X-Autosave': '1', 'Accept': 'application/json', 'X-Requested-With': 'fetch'}})
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+              if (!d.ok) { if (said) { said.className = 'autosave-said is-bad'; said.textContent = 'Not removed: ' + (d.error || 'try again.'); } return; }
+              keepAndReload();                        // other options changed too: the page comes back where it was, Services still open
+            })
+            .catch(function () { if (said) { said.className = 'autosave-said is-bad'; said.textContent = 'Not removed: check the connection.'; } });
+        });
+        return;
+      }
       var b = e.target.closest ? e.target.closest('[data-remove-line], [data-new-add]') : null;
       if (!b) return;
       e.preventDefault();

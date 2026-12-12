@@ -1726,6 +1726,21 @@ class QuoteOptionService(db.Model):
     price_item = db.relationship("PriceItem", back_populates="quote_lines")
     parts = db.relationship("QuoteLinePart", cascade="all, delete-orphan", order_by="QuoteLinePart.position", lazy="selectin")
 
+    def same_service(self, other):
+        """1.87.0: another line that is this Service (or another option of it)."""
+        if not (self.service_id and other.service_id and self.service and other.service):
+            return False
+        group = self.service.option_group_id
+        return other.service_id == self.service_id or bool(group and other.service.option_group_id == group)
+
+    @property
+    def other_options_with_service(self):
+        """The quote's other options that have this Service (or another option of it) on a line."""
+        option = self.option
+        if option is None or option.quote is None:
+            return []
+        return [o for o in option.quote.options if o.id != option.id and any(self.same_service(l) for l in o.lines)]
+
     @property
     def part_rows(self):
         """A Service line's parts as the draft shows them: this quote's own (when changed), else the Service's."""
@@ -2493,7 +2508,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "kohler_upload":"view_pricing", "kohler_review":"view_pricing", "kohler_apply":"view_pricing", "paste_list":"view_pricing", "paste_review":"view_pricing", "paste_apply":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting", "resize_line_generator":"view_quoting", "make_generator_size":"view_services",
-        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -13569,6 +13584,62 @@ def save_line_quantity(line_id):
         return jsonify({"ok": True, "quantity": line.multiplier, "total": round(line.total, 2), "option_total": round(line.option.total, 2)})
     flash(f"{line.service_name}: {before:g} → {line.multiplier:g} ({line.option.tier} is now ${line.option.total:,.2f}).", "success")
     return redirect(back)
+
+
+def same_part(a, b):
+    """Two of a Service's part rows are the same part: the same Pricing Sheet item, or the same name."""
+    return bool(a["item_id"] and a["item_id"] == b["item_id"]) or canonical_item_name(a["name"]) == canonical_item_name(b["name"])
+
+
+@app.route("/quotes/lines/<int:line_id>/parts/remove-all", methods=["POST"])
+@login_required
+def remove_part_everywhere(line_id):
+    """1.87.0 (the user, Dec 12, 2026: "remove this item from all options meaning every option that has that service in it gets that item
+    removed"): one of a Service's parts comes off this line and off every other option's line of the same Service (or another option of it).
+    Only this quote changes; the Service stays as it is. A line left with no parts keeps its last one (remove the line itself instead)."""
+    check_csrf()
+    line = db.get_or_404(QuoteOptionService, line_id)
+    quote = line.option.quote
+    back = url_for("quote_assistant", job_id=quote.job_id, open_line=line.id) + f"#svc-line-{line.id}"
+    if quote.status != "draft" or not line.service:
+        return autosave_reply("Only a Service on a draft quote has parts to change.", back)
+    rows, raw = line.part_rows, str(request.form.get("part", ""))
+    if not raw.isdigit() or int(raw) >= len(rows):
+        return autosave_reply("That part is no longer on this Service: reload the page.", back)
+    target = rows[int(raw)]
+    changed, kept = [], []
+    for option in sorted(quote.options, key=lambda o: o.position):
+        for other in list(option.lines):
+            if not line.same_service(other):
+                continue
+            theirs = other.part_rows
+            left = [row for row in theirs if not same_part(row, target)]
+            if len(left) == len(theirs):
+                continue
+            if not left:
+                kept.append(option.tier)
+                continue
+            other.parts.clear()
+            db.session.flush()
+            for position, row in enumerate(left):
+                item = db.session.get(PriceItem, row["item_id"]) if row["item_id"] else None
+                other.parts.append(QuoteLinePart(price_item=item, name=str(row["name"])[:180], unit=str(row["unit"] or "ea")[:40], quantity=row["qty"] or 0,
+                                                 base_quantity=row["base"] or 0, unit_price=row["price"] or 0, labor_hours=row["labor"] or 0, position=position))
+            reprice_service_line(other)
+            other.manually_edited = True
+            if option.tier not in changed:
+                changed.append(option.tier)
+    if not changed:
+        return autosave_reply(f"{target['name']} is the only part left on {line.service_name}" + (f" in {', '.join(kept)}" if kept else "")
+                              + ": remove the line itself instead.", back)
+    db.session.flush()
+    said = f"Removed {target['name']} from {line.service.name} on {', '.join(changed)}." + (
+        f" Kept on {', '.join(kept)}, where it is the Service's only part." if kept else "")
+    quote.messages.append(QuoteMessage(role="assistant", content=said))
+    for note in put_options_in_price_order(quote):
+        quote.messages.append(QuoteMessage(role="assistant", content=note))
+    db.session.commit()
+    return autosave_reply(None, back, said)
 
 
 @app.route("/quotes/lines/<int:line_id>/parts", methods=["POST"])
