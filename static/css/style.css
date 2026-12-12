@@ -2620,3 +2620,14 @@ dialog.quote-setup[open]:not(:modal) { position:fixed; inset:0; margin:auto; z-i
 .quote-history-row.is-older > a strong { color:var(--muted); }
 dialog.older-version h2 { color:#e0a03c; letter-spacing:.02em; }
 .older-version-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:16px; }
+/* 1.90.0: residential or commercial on the job; residential yearly plans */
+.job-kind { display:flex; flex-wrap:wrap; align-items:center; gap:14px; grid-column:1 / -1; }
+.job-kind > span { color:var(--muted); font-size:12px; font-weight:600; }
+.job-kind label { display:inline-flex; flex-direction:row; align-items:center; gap:6px; font-weight:600; }
+.res-plans { display:flex; flex-direction:column; gap:6px; }
+.res-plan-head, .res-plan-row { display:grid; grid-template-columns:minmax(120px,1.2fr) 110px 90px minmax(160px,3fr); gap:6px; }
+.res-plan-head span { color:var(--muted); font-size:11px; }
+.res-plans > button { align-self:flex-start; margin-top:4px; }
+@media (max-width:700px) { .res-plan-head { display:none; } .res-plan-row { grid-template-columns:1fr 1fr; } }
+.job-kind-pill { background:#2a2f3a; color:#cfd6e4; }
+.job-kind-pill.is-unsaid { background:transparent; border:1px dashed #6b7280; color:var(--muted); text-decoration:none; }

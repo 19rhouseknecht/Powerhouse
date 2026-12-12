@@ -479,3 +479,13 @@ from. The old version is only read, and nothing done on the new one touches it. 
 presentation and manual editor open under `_older_version.html` (a modal: "YOU ARE ENTERING AN OLDER VERSION OF THE QUOTE", Yes continues,
 No opens the newest; it can't be clicked or escaped away; moving between that version's own pages doesn't ask again).
 `tests/test_quote_versions.py`.
+
+## Residential or commercial on the job (1.90.0, the user, Dec 12, 2026: "when creating a job or editing one, it should be selected if it is residential or commercial ... the generator section ... would show the residential options ... when you click generate a quote for that job it selects residential or commercial based on that job type")
+`Job.kind` ('' not said · residential · commercial, `JOB_KINDS`): the job form asks it (radios, required in the browser; the server requires
+it only when the form carries `kind_sent`, so older posts and Take a call / Jobber jobs still save; a job not said shows "Residential or
+commercial?" on its page). Generate quote's new draft starts on the job's kind (commercial: 1 option) and the setup popup has it picked
+(`draft_quote_for`); confirming the popup marks a job not said yet (`confirm_quote_setup`). The Yearly maintenance plan panel offers
+`plan_levels(job.kind)`: commercial = the SASD levels (`MAINTENANCE_PLANS`), residential = the office's own (`residential_plans()`, Setting
+`residential_plans`, edited on Payments → Residential yearly plans, `residential_plans_save`, at most `RESIDENTIAL_PLANS_MAX`), not said = both;
+`save_plan` accepts only that kind's levels or Custom. The four plan Services are commercial-only (`maintenance_plans_commercial_once`, only
+those still on 'both'). `tests/test_job_kind.py`.

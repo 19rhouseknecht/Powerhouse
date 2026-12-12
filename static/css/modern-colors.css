@@ -591,3 +591,5 @@
 :where(html[data-theme="modern"]) .svc-line-parts .svc-part-remove-all:hover { color: #de1e1e; }
 :where(html[data-theme="modern"]) .version-newest { background: #edf4ee; color: #21632d; }
 :where(html[data-theme="modern"]) dialog.older-version h2 { color: #7238fa; }
+:where(html[data-theme="modern"]) .job-kind-pill { background: #ebeaf3; color: #2f3c56; }
+:where(html[data-theme="modern"]) .job-kind-pill.is-unsaid { border: 1px dashed #8680a3; }

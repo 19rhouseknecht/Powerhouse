@@ -149,6 +149,7 @@ with sync_playwright() as pw:
         page.click("form button")
         page.goto(BASE + "/jobs/new")
         page.fill("input[name=title]", "Generator hookup (%s)" % label)
+        page.check("input[name=kind][value=residential]")
         page.fill("textarea[name=description]", "Hook up a generator")
         page.click("form .form-actions .btn-primary")
         check(page.url.endswith("/jobs/new") and page.evaluate("document.activeElement.id") == "job-client-search",

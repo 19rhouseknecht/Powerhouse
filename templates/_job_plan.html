@@ -1,6 +1,7 @@
 {# 1.71.0: a yearly generator maintenance plan on the job. Nothing is billed or emailed by itself. #}
 {% set plan = (job.plans|selectattr('active')|list)[0] if job.plans|selectattr('active')|list else None %}
-<section class="panel section-panel plan-panel" id="plan"><span class="eyebrow">Generator</span><h2>Yearly maintenance plan</h2>
+<section class="panel section-panel plan-panel" id="plan"><span class="eyebrow">Generator{{ ' · ' ~ job.kind|title if job.kind }}</span><h2>Yearly maintenance plan</h2>
+  {% if job.kind == 'residential' and not plan_levels %}<p class="muted plan-none">No residential plans are set up yet: add them on <a href="{{ url_for('payments') }}#residential-plans">Payments → Residential yearly plans</a>, or use Custom.</p>{% elif not job.kind %}<p class="muted plan-none">Mark the job Residential or Commercial (Edit job) to see only that kind's plans.</p>{% endif %}
   {% if plan %}
   <div class="plan-now"><strong>{{ plan.name }}</strong><span>${{ '{:,.2f}'.format(plan.amount) }} a year · {{ plan.visits_per_year }} visit{{ '' if plan.visits_per_year == 1 else 's' }} a year · since {{ plan.started_on.strftime('%B %-d, %Y') }}</span>
     <small>Next year to bill starts {{ plan.next_due.strftime('%B %-d, %Y') }}{% set days = plan.visit_days(plan.visits_per_year) %}{% if days %} · next visits: {% for d in days %}{{ d.strftime('%b %-d, %Y') }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</small>
@@ -16,7 +17,7 @@
   {% endif %}
   <details {{ 'open' if not plan }}><summary>{{ 'Change the plan' if plan else 'Start a yearly plan' }}</summary>
   <form method="POST" action="{{ url_for('save_plan', job_id=job.id) }}" class="plan-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <label>Plan<select name="level" data-plan-level>{% for row in plan_levels %}<option value="{{ row.level }}" data-amount="{{ row.amount }}" data-visits="{{ row.visits }}" {{ 'selected' if plan and plan.level == row.level }}>{{ row.level }} · ${{ '{:,.2f}'.format(row.amount) }} a year</option>{% endfor %}<option value="Custom" {{ 'selected' if plan and plan.level == 'Custom' }}>Custom</option></select></label>
+    <label>Plan<select name="level" data-plan-level>{% for market, rows in plan_levels|groupby('market')|sort(reverse=true) %}<optgroup label="{{ market|title }}">{% for row in rows %}<option value="{{ row.level }}" data-amount="{{ row.amount }}" data-visits="{{ row.visits }}" {{ 'selected' if plan and plan.level == row.level }}>{{ row.level }} · ${{ '{:,.2f}'.format(row.amount) }} a year</option>{% endfor %}</optgroup>{% endfor %}<option value="Custom" {{ 'selected' if plan and plan.level == 'Custom' }}>Custom</option></select></label>
     <label>Name (Custom only)<input name="name" value="{{ plan.name if plan and plan.level == 'Custom' else '' }}"></label>
     <label>Yearly amount<input name="amount" inputmode="decimal" value="{{ '%.2f'|format(plan.amount) if plan else '' }}" placeholder="the plan's price"></label>
     <label>Visits a year<select name="visits"><option value="">The plan's usual</option>{% for n in (1, 2, 3, 4, 6, 12) %}<option value="{{ n }}" {{ 'selected' if (plan and plan.visits_per_year == n) }}>{{ n }}</option>{% endfor %}</select></label>
