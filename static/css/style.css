@@ -2613,3 +2613,10 @@ dialog.quote-setup[open]:not(:modal) { position:fixed; inset:0; margin:auto; z-i
 .svc-line-parts td:last-child { white-space:normal; }
 .svc-line-parts .svc-part-remove-all { display:block; margin-top:4px; font-size:11px; line-height:1.2; color:var(--muted); }
 .svc-line-parts .svc-part-remove-all:hover { color:#dc2626; }
+/* 1.89.0: quote versions */
+.quote-head-actions { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
+.quote-head-actions form { margin:0; }
+.version-newest { margin-left:6px; padding:1px 7px; border-radius:999px; background:#2c4a32; color:#bfe8c6; font-size:11px; font-style:normal; font-weight:600; vertical-align:1px; }
+.quote-history-row.is-older > a strong { color:var(--muted); }
+dialog.older-version h2 { color:#e0a03c; letter-spacing:.02em; }
+.older-version-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:16px; }

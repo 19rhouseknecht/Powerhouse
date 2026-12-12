@@ -1,0 +1,23 @@
+{# 1.89.0: opening a quote version when the job has a newer one asks first. Moving between this version's own pages doesn't ask again. #}
+{% set newer = newest_version(quote) %}{% if newer %}
+<dialog class="quote-setup older-version" data-older-version data-own="/quotes/{{ quote.id }}" aria-labelledby="older-version-title">
+  <h2 id="older-version-title">YOU ARE ENTERING AN OLDER VERSION OF THE QUOTE</h2>
+  <p>This is version {{ quote.revision }}. The job has a newer one: version {{ newer.revision }}{{ ' (being worked on in Generate quote)' if newer.status == 'draft' else '' }}. Do you want to continue?</p>
+  <div class="older-version-actions">
+    <a class="btn btn-secondary" data-older-newest href="{{ url_for('quote_presentation', quote_id=newer.id) if newer.status == 'confirmed' else url_for('quote_assistant', job_id=quote.job_id) }}">No, open version {{ newer.revision }}</a>
+    <button type="button" class="btn btn-primary" data-older-continue>Yes, continue to version {{ quote.revision }}</button>
+  </div>
+</dialog>
+<script>
+(function () {
+  var d = document.querySelector('[data-older-version]');
+  if (!d) return;
+  var own = d.getAttribute('data-own'), from = '';
+  try { from = document.referrer ? new URL(document.referrer).pathname : ''; } catch (e) {}
+  if (from === own || from.indexOf(own + '/') === 0) return;   /* moving within this version's own pages */
+  d.addEventListener('cancel', function (e) { e.preventDefault(); });
+  d.querySelector('[data-older-continue]').addEventListener('click', function () { d.close(); });
+  if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+})();
+</script>
+{% endif %}

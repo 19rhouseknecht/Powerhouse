@@ -1435,6 +1435,7 @@ class Quote(db.Model):
     exclusions_json = db.Column(db.Text, nullable=False, default="")         # 1.66.0: what the proposal does not include, one line each
     proposal_saved_at = db.Column(db.DateTime, nullable=True)                 # 1.66.0: a person saved the proposal: a rebuild keeps its wording
     setup_confirmed_at = db.Column(db.DateTime, nullable=True)                # 1.85.0: a person confirmed Residential/Commercial and the number of options
+    from_quote_id = db.Column(db.Integer, nullable=True)                      # 1.89.0: the version this one was started from (a copy; that one never changes)
     scope_of_work = db.Column(db.Text, nullable=False, default="")            # 1.67.0: the proposal's Scope of work, a description ("- " lines are points)
     ai_stage = db.Column(db.String(200), nullable=False, default="")        # what Caden is doing now (the live view)
     rate_key = db.Column(db.String(20), nullable=False, default="standard")   # commercial: which rate on the rate sheet (standard · saturday · emergency · sunday)
@@ -2529,7 +2530,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "kohler_upload":"view_pricing", "kohler_review":"view_pricing", "kohler_apply":"view_pricing", "paste_list":"view_pricing", "paste_review":"view_pricing", "paste_apply":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting", "resize_line_generator":"view_quoting", "make_generator_size":"view_services",
-        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "new_quote_version":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -4320,7 +4321,7 @@ def assign_quick_quote(quick_id):
     if lead.description and lead.description not in job.description: job.description = (job.description + "\n\n" + lead.description).strip()
     draft = Quote.query.filter_by(job_id=job.id, status="draft", created_by_user_id=current_user.id).order_by(Quote.created_at.desc()).first()
     if draft is None:
-        draft = Quote(job=job, created_by=current_user, revision=Quote.query.filter_by(job_id=job.id, status="confirmed").count()+1, title=f"{job.title} — Service Options", option_count=lead.option_count)
+        draft = Quote(job=job, created_by=current_user, revision=next_revision(job), title=f"{job.title} — Service Options", option_count=lead.option_count)
         db.session.add(draft)
     elif not draft.options:
         draft.option_count = lead.option_count
@@ -4334,12 +4335,56 @@ def assign_quick_quote(quick_id):
     return redirect(url_for("quote_assistant", job_id=job.id))
 
 
+def quote_has_work(quote):
+    """A version anyone worked on: confirmed, or a draft with options or something the office said to Caden."""
+    return quote.status != "draft" or bool(quote.options) or any(m.role == "user" for m in quote.messages)
+
+
+def next_revision(job):
+    """1.89.0: the next version number on a job, above every version it has (a count could give two versions one number)."""
+    return (db.session.query(db.func.max(Quote.revision)).filter(Quote.job_id == job.id).scalar() or 0) + 1
+
+
+def newest_version(quote):
+    """1.89.0: the job's newest version with work in it when it is newer than this one, else None."""
+    newer = (Quote.query.filter(Quote.job_id == quote.job_id, Quote.id != quote.id, Quote.revision > quote.revision)
+             .order_by(Quote.revision.desc(), Quote.id.desc()).all())
+    return next((q for q in newer if quote_has_work(q)), None)
+
+
+app.jinja_env.globals.update(newest_version=newest_version, next_revision=next_revision)
+app.jinja_env.tests["quote_has_work"] = quote_has_work
+
+
+def copy_quote_version(source):
+    """1.89.0 (the user, Dec 12, 2026: "start a second version of the quote, or third etc ... any new version of a quote does not edit or
+    alter anything of an old quote from that job"): a new draft with everything the source has (its settings, proposal, options, their lines
+    and parts, its bid documents' rows), numbered next. The source is only read."""
+    skip = {"id", "job_id", "created_by_user_id", "status", "revision", "created_at", "confirmed_at", "tax_rate_snapshot", "ai_working_since",
+            "ai_heartbeat", "ai_run", "ai_stage", "from_quote_id"}
+    values = {c.key: getattr(source, c.key) for c in Quote.__mapper__.column_attrs if c.key not in skip}
+    quote = Quote(job=source.job, created_by=current_user, status="draft", revision=next_revision(source.job), from_quote_id=source.id, **values)
+    db.session.add(quote)
+    for option in sorted(source.options, key=lambda o: o.position):
+        copy = _copy_row(option, quote_id=None)
+        for line in option.lines:
+            new_line = _copy_row(line, option_id=None)
+            for part in line.parts:
+                new_line.parts.append(_copy_row(part, line_id=None))
+            copy.lines.append(new_line)
+        quote.options.append(copy)
+    for document in source.documents:
+        quote.documents.append(_copy_row(document, quote_id=None))
+    quote.messages.append(QuoteMessage(role="assistant", content=f"Quote version {quote.revision}, started from version {source.revision}. "
+                                       f"Change anything here: version {source.revision} stays exactly as it is."))
+    return quote
+
+
 def draft_quote_for(job):
     """This person's draft quote on the job, made (with Caden's greeting) when there is none."""
     quote = Quote.query.filter_by(job_id=job.id, status="draft", created_by_user_id=current_user.id).order_by(Quote.created_at.desc()).first()
     if quote is None:
-        revision = Quote.query.filter_by(job_id=job.id, status="confirmed").count() + 1
-        quote = Quote(job=job, created_by=current_user, revision=revision, title=f"{job.title} — Service Options")
+        quote = Quote(job=job, created_by=current_user, revision=next_revision(job), title=f"{job.title} — Service Options")
         quote.messages.append(QuoteMessage(role="assistant", content="Tell me what the client wants done. I’ll make reasonable assumptions and build the selected options. I’ll only ask one short question when the answer would materially change the safety or scope."))
         db.session.add(quote)
         if job.status == "new_request":
@@ -5927,6 +5972,28 @@ def reopen_quote(quote_id):
     db.session.commit()
     flash(f"Quote version {quote.revision} reopened for reworking. Its version number and existing options were preserved.", "success")
     return redirect(url_for("quote_assistant", job_id=quote.job_id))
+
+
+@app.route("/quotes/<int:quote_id>/new-version", methods=["POST"])
+@login_required
+def new_quote_version(quote_id):
+    """1.89.0: start the job's next version as a copy of this one, in Generate quote. Refused while the job has a draft with work in it
+    (that one is the version being worked on)."""
+    check_csrf()
+    source = db.get_or_404(Quote, quote_id)
+    working = [q for q in Quote.query.filter(Quote.job_id == source.job_id, Quote.status == "draft").all() if quote_has_work(q)]
+    if working:
+        flash(f"Quote version {working[0].revision} is still being worked on in Generate quote: confirm it first, then start the next version.", "error")
+        return redirect(url_for("quote_assistant", job_id=source.job_id))
+    if caden_busy(source):
+        flash("Caden is still building that version. Wait for him to finish.", "error")
+        return redirect(url_for("quote_assistant", job_id=source.job_id))
+    quote = copy_quote_version(source)
+    if source.job.status == "awaiting_decision":
+        source.job.status = "working_quote"
+    db.session.commit()
+    flash(f"Quote version {quote.revision} started from version {source.revision}. Version {source.revision} is kept exactly as it was.", "success")
+    return redirect(url_for("quote_assistant", job_id=source.job_id))
 
 
 MEMORY_PICK = 3            # stored quotes Caden sees on a build, the ones most like the job
@@ -16528,6 +16595,7 @@ with app.app_context():
     add_column_if_missing("quote", "proposal_saved_at", "DATETIME")
     add_column_if_missing("quote", "scope_of_work", "TEXT NOT NULL DEFAULT ''")
     add_column_if_missing("quote", "setup_confirmed_at", "DATETIME")
+    add_column_if_missing("quote", "from_quote_id", "INTEGER")                                # 1.89.0
     add_column_if_missing("service", "use_calculated_labor", "BOOLEAN NOT NULL DEFAULT 0")
     add_column_if_missing("price_item", "dup_key", "VARCHAR(180)")
     add_column_if_missing("price_item", "part_key", "VARCHAR(100)")
