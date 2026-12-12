@@ -240,8 +240,15 @@ with sync_playwright() as pw:
     bg = page.locator(".needs-price-remove").first.evaluate("e => getComputedStyle(e).backgroundColor")
     check(bg in ("rgb(220, 38, 38)", "rgb(185, 28, 28)"), "the Remove · not needed button is red (%s)" % bg)
     box = page.locator("[data-sheet-search]").first
+    asked = []
+    page.on("request", lambda r: asked.append(r.url) if "/quoting/pricing/find.json" in r.url else None)
+    box.locator("input").click()
+    box.locator("input").press_sequentially("6x6x3 gut", delay=260)          # 1.86.0: typed with pauses: one search at a time, the latest words win
+    page.wait_for_timeout(1200)
+    check(len(asked) <= 9 and "gut" in (asked[-1] if asked else ""), "typing sends one search at a time and the last one is what was typed (%d asked)" % len(asked))
+    check("Search Cooper for “6x6x3 gut”" in page.locator("[data-cooper-search]").first.inner_text(), "and the results shown are for the latest words")
     box.locator("input").fill("6x6x36 gutter")
-    page.wait_for_selector("[data-cooper-search]", timeout=5000)
+    page.wait_for_function("() => [...document.querySelectorAll('[data-cooper-search]')].some(b => b.textContent.includes('6x6x36 gutter'))", timeout=5000)
     check("Search Cooper for “6x6x36 gutter”" in page.locator("[data-cooper-search]").first.inner_text(), "typing offers Search Cooper for what was typed")
     page.locator("[data-cooper-search]").first.click()
     page.wait_for_selector(".cooper-search-said", timeout=5000)

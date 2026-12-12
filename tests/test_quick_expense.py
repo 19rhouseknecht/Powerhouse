@@ -36,7 +36,7 @@ with app.app_context():
     worker = m.User(username="caden", role=employee_role); worker.set_password("a-long-password-1"); db.session.add(worker)
     person = m.Client(first_name="Ann", last_name="Lee"); db.session.add(person); db.session.flush()
     today_job = m.Job(client=person, title="Panel upgrade", job_number=500, address_line1="1 A St", city="Lititz", state="PA", postal_code="17543",
-                      assigned_user_id=worker.id, work_start_date=date.today(), duration_days=1, status="scheduled")
+                      assigned_user_id=worker.id, work_start_date=m.pa_today(), duration_days=1, status="scheduled")
     other_job = m.Job(client=person, title="Hot tub", job_number=501, address_line1="1 A St", city="Lititz", state="PA", postal_code="17543")
     db.session.add_all([today_job, other_job]); db.session.commit()
     worker_id, today_id, other_id = worker.id, today_job.id, other_job.id
