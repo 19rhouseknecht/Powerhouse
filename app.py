@@ -137,6 +137,7 @@ class Service(db.Model):
     has_steps = db.Column(db.Boolean, nullable=False, default=False)          # "This service has step-by-step instructions"
     drawing_spots_json = db.Column(db.Text, nullable=False, default="")       # where each part is on the drawing: {spot_key: [{x, y}]} in % of the picture
     info_json = db.Column(db.Text, nullable=False, default="")                # 1.61.0: information lines, no cost: ["Permit and inspection included", …]
+    client_lines_json = db.Column(db.Text, nullable=False, default="")        # 1.88.0: the office's own wording for the client, used over Caden's
     markets = db.Column(db.String(20), nullable=False, default="both")        # 1.65.0: residential · commercial · both (which quotes may use it)
     # 1.74.0: options of one Service (the user, Dec 11, 2026: "each service should have options that you should be able to swap between or
     # duplicate an option to a second option that would have slightly different parts. and then each option gets a sort order 10 20 30 so
@@ -173,6 +174,15 @@ class Service(db.Model):
         except ValueError:
             return []
         return [str(v) for v in value if str(v).strip()] if isinstance(value, list) else []
+
+    @property
+    def client_lines(self):
+        """1.88.0: the office's client-facing wording for this Service (many lines), used on a quote over Caden's own."""
+        try:
+            value = json.loads(self.client_lines_json or "[]")
+        except ValueError:
+            return []
+        return [str(v).strip() for v in value if str(v).strip()] if isinstance(value, list) else []
 
     @property
     def drawing_is_picture(self):
@@ -266,6 +276,7 @@ class PriceItem(db.Model):
     notes = db.Column(db.String(255), nullable=False, default="")
     active = db.Column(db.Boolean, nullable=False, default=True, index=True)
     image_path = db.Column(db.String(255), nullable=False, default="")       # under static/uploads/price-items/
+    client_line = db.Column(db.String(300), nullable=False, default="")      # 1.88.0: the office's one line of client-facing wording, used over Caden's
 
     @property
     def light_lumens(self):
@@ -1594,6 +1605,7 @@ class QuoteOption(db.Model):
     title = db.Column(db.String(180), nullable=False)
     description = db.Column(db.Text, nullable=False, default="")
     bullets_json = db.Column(db.Text, nullable=False, default="[]")
+    client_wording_json = db.Column(db.Text, nullable=False, default="")     # 1.88.0: {"sources": ["s:<id>", "i:<id>"], "lines": [...]} put in by apply_client_wording
     position = db.Column(db.Integer, nullable=False, default=0)
     manually_edited = db.Column(db.Boolean, nullable=False, default=False)
     manual_total_override = db.Column(db.Float, nullable=True)
@@ -1681,6 +1693,15 @@ class QuoteOption(db.Model):
     @property
     def has_missing_price(self):
         return any(line.is_missing for line in self.lines)
+
+    @property
+    def client_wording(self):
+        try:
+            value = json.loads(self.client_wording_json or "{}")
+        except ValueError:
+            value = {}
+        value = value if isinstance(value, dict) else {}
+        return {"sources": [str(v) for v in value.get("sources") or []], "lines": [str(v) for v in value.get("lines") or []]}
 
     @property
     def info_rows(self):
@@ -3451,6 +3472,13 @@ def price_item_profile(item_id):
     """Everything stored about one material: picture, prices, suppliers, lumens, Cooper's details, where it is used.
     Opened from the (i) next to it (in a window) or on its own. Lumens can be typed here (and are then never replaced)."""
     item = db.get_or_404(PriceItem, item_id)
+    if request.method == "POST" and request.form.get("client_line_sent"):
+        check_csrf()
+        item.client_line = " ".join(request.form.get("client_line", "").split())[:300]
+        db.session.commit()
+        flash(f"Client-facing wording for {item.name} saved." if item.client_line else f"Client-facing wording cleared for {item.name}.", "success")
+        back = request.form.get("next", "")
+        return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("price_item_profile", item_id=item.id))
     if request.method == "POST":
         check_csrf()
         raw = request.form.get("lumens", "").replace(",", "").strip()
@@ -3905,7 +3933,8 @@ def copy_service(source, name):
                    example_quantity=source.example_quantity, estimated_labor_hours=source.estimated_labor_hours,
                    use_calculated_labor=bool(source.use_calculated_labor),
                    has_steps=source.has_steps, drawing_filename=_copy_service_file(source.drawing_filename),
-                   drawing_spots_json=source.drawing_spots_json if source.drawing_filename else "", info_json=source.info_json or "", markets=source.markets or "both")
+                   drawing_spots_json=source.drawing_spots_json if source.drawing_filename else "", info_json=source.info_json or "", markets=source.markets or "both",
+                   client_lines_json=source.client_lines_json or "")
     db.session.add(copy)
     for item in source.items:
         row = ServiceItem(name=item.name, quantity=item.quantity, unit=item.unit, unit_price=item.unit_price, notes=item.notes, position=item.position)
@@ -5445,6 +5474,8 @@ def use_service_for_missing(quote, key, service):
         line.example_quantity = service.example_quantity; line.unit_price = service.example_total
         line.material_unit_price = service.material_total; line.labor_hours_per_unit = service.labor_hours; line.labor_rate_snapshot = rate
     quote.messages.append(QuoteMessage(role="assistant", content=f"Priced from the Services library: {asked} → {service.name}."))
+    db.session.flush()
+    apply_client_wording(quote)                           # 1.88.0
     db.session.commit()
     flash(f"{asked} is priced from the service {service.name}.", "success")
     return redirect(url_for("quote_assistant", job_id=quote.job_id) + ("#needs-price" if quote.has_missing_pricing else ""))
@@ -12873,9 +12904,112 @@ def tiers_out_of_order(quote):
 app.jinja_env.globals["tiers_out_of_order"] = tiers_out_of_order
 
 
+# 1.88.0 (the user, Dec 12, 2026): "for a material in the pricing sheet and on services ... a section for quote client facing wording ... if
+# the ones being pulled from the materials are the same it will remove its own wording in place of our own ... when a service is added
+# manually after the quote is generated it will add those client facing lines to the quote as well". A Service has many lines
+# (Service.client_lines), a Pricing Sheet item one (PriceItem.client_line). Each source is put into an option once (QuoteOption.client_wording):
+# a line the office then deletes from the option stays deleted.
+WORDING_WEAK = {"a", "an", "and", "the", "of", "to", "for", "with", "in", "on", "at", "by", "or", "as", "is", "be", "all", "any", "per",
+                "new", "existing", "whole", "home", "house", "residential", "commercial", "electrical", "electric", "system", "service",
+                "professional", "install", "installs", "installed", "installation", "instal", "provide", "provided", "supply", "complete",
+                "includ", "including", "included", "furnish", "replace", "replacement", "upgrade", "your", "our", "this", "that", "ea"}
+WORDING_SHARE = .5         # of a Caden line's own words found in the office's line or what it is named
+
+
+WORDING_SAME = {"spd": "spd surge protective device", "tvss": "tvss surge protective device", "ats": "ats automatic transfer switch",
+                "gfci": "gfci ground fault", "gfi": "gfi ground fault", "afci": "afci arc fault", "evse": "evse ev charger", "ev": "ev charger"}
+
+
+def wording_words(text):
+    """A line's telling words, each cut to its first five letters so protector/protection and surge/surges compare; a trade short form
+    (SPD, ATS, GFCI …) also counts as what it stands for."""
+    found = set()
+    words = re.findall(r"[a-z][a-z0-9]*", str(text or "").casefold())
+    for word in [w for word in words for w in WORDING_SAME.get(word, word).split()]:
+        if word in WORDING_WEAK or len(word) < 2:
+            continue
+        stem = word_stem(word)[:5]
+        if stem not in WORDING_WEAK:
+            found.add(stem)
+    return found
+
+
+def wording_matches(bullet, ours, name=""):
+    """Whether a line Caden wrote says the same thing as the office's line (or names the Service / item it came from)."""
+    said = wording_words(bullet)
+    if not said:
+        return False
+    shared = said & (wording_words(ours) | wording_words(name))
+    return bool(shared) and len(shared) / len(said) >= WORDING_SHARE
+
+
+def wording_sources(option):
+    """[(key, name, lines)] in the option's line order: each Service line's Service, the Pricing Sheet items of its parts, and each Pricing
+    Sheet line's item, where the office wrote client-facing wording."""
+    rows, item_ids = [], []
+    for line in option.lines:
+        if line.service_id and line.service:
+            rows.append(("s:%d" % line.service_id, line.service.name, line.service.client_lines))
+            for part in line.part_rows:
+                if part.get("item_id"):
+                    rows.append(("i:%d" % part["item_id"], part.get("name") or "", None)); item_ids.append(part["item_id"])
+        elif line.price_item_id:
+            rows.append(("i:%d" % line.price_item_id, line.service_name, None)); item_ids.append(line.price_item_id)
+    worded = {}
+    if item_ids:
+        worded = {i: (n, t) for i, n, t in db.session.query(PriceItem.id, PriceItem.name, PriceItem.client_line)
+                  .filter(PriceItem.id.in_(set(item_ids)), PriceItem.client_line != "").all()}
+    found, seen = [], set()
+    for key, name, lines in rows:
+        if lines is None:
+            item = worded.get(int(key[2:]))
+            lines = [item[1].strip()] if item and item[1].strip() else []
+            name = item[0] if item else name
+        if lines and key not in seen:
+            seen.add(key); found.append((key, name, lines))
+    return found
+
+
+def apply_client_wording(quote):
+    """Put the office's wording into each option of a draft: a line Caden wrote that says the same thing is replaced by it (others like it are
+    taken out), else it is added at the end. Each Service / item is done once per option. Returns how many lines went in."""
+    added = 0
+    for option in quote.options:
+        sources = wording_sources(option)
+        state = option.client_wording
+        new = [row for row in sources if row[0] not in state["sources"]]
+        if not new:
+            continue
+        bullets = list(option.bullets)
+        ours = {canonical_item_name(t) for t in state["lines"]}
+        for key, name, lines in new:
+            state["sources"].append(key)
+            for text in lines:
+                text = " ".join(text.split())
+                key_text = canonical_item_name(text)
+                if key_text in ours or key_text in {canonical_item_name(b) for b in bullets}:
+                    ours.add(key_text)
+                    continue
+                same = [i for i, b in enumerate(bullets) if canonical_item_name(b) not in ours and "craftsmanship warrant" not in b.lower()
+                        and wording_matches(b, text, name)]
+                if same:
+                    bullets[same[0]] = text
+                    for i in reversed(same[1:]):
+                        del bullets[i]
+                else:
+                    bullets.append(text)
+                ours.add(key_text); state["lines"].append(text); added += 1
+        option.bullets_json = json.dumps(bullets)
+        option.client_wording_json = json.dumps(state)
+    return added
+
+
 def put_options_in_price_order(quote):
     """The first tier always costs the least and the last tier the most: when every option is priced and they are out of order, the
-    options are re-ordered by total so the cheaper scope carries the lower tier name. Returns a sentence when it moved them."""
+    options are re-ordered by total so the cheaper scope carries the lower tier name. Returns a sentence when it moved them.
+    1.88.0: every change to a draft's lines comes through here, so the office's client-facing wording is put in first."""
+    if quote.status == "draft":
+        apply_client_wording(quote)
     if not tiers_out_of_order(quote):
         return []
     options = sorted(quote.options, key=lambda o: o.position)
@@ -13359,6 +13493,7 @@ def after_caden_build(quote, result):
             quote.scope_json = json.dumps(result["scope"])
         quote.review_json = json.dumps(result["review"]) if isinstance(result.get("review"), dict) else ""
         save_model_used()
+        apply_client_wording(quote)                       # 1.88.0: the office's wording over Caden's (after the golden rules and lights)
     except Exception:  # noqa: BLE001
         app.logger.exception("Saving Caden's scope and review failed")
 
@@ -14121,6 +14256,8 @@ def populate_service_from_form(service):
         service.option_name, service.option_sort = label, sort
     if request.form.get("info_sent"):
         service.info_json = json.dumps([t.strip()[:300] for t in request.form.getlist("info_line[]") if t.strip()][:INFO_LINES_MAX])
+    if request.form.get("client_sent"):
+        service.client_lines_json = json.dumps([" ".join(t.split())[:300] for t in request.form.getlist("client_line[]") if t.strip()][:INFO_LINES_MAX])
     error = save_service_steps(service)
     if error:
         return error
@@ -16355,6 +16492,9 @@ with app.app_context():
     add_column_if_missing("quote_option_service", "material_unit_price", "FLOAT")
     add_column_if_missing("quote_option_service", "markup_pct", "FLOAT NOT NULL DEFAULT 0")
     add_column_if_missing("service", "info_json", "TEXT NOT NULL DEFAULT ''")
+    add_column_if_missing("service", "client_lines_json", "TEXT NOT NULL DEFAULT ''")          # 1.88.0
+    add_column_if_missing("price_item", "client_line", "VARCHAR(300) NOT NULL DEFAULT ''")     # 1.88.0
+    add_column_if_missing("quote_option", "client_wording_json", "TEXT NOT NULL DEFAULT ''")   # 1.88.0
     add_column_if_missing("quote_option_service", "labor_hours_per_unit", "FLOAT NOT NULL DEFAULT 0")
     add_column_if_missing("quote_option_service", "labor_rate_snapshot", "FLOAT NOT NULL DEFAULT 0")
     add_column_if_missing("quote_option_service", "manual_priced", "BOOLEAN NOT NULL DEFAULT 0")
