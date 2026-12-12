@@ -364,7 +364,7 @@
 })();
 </script>{% endif %}
   {% if quote.options %}<div class="draft-option-list">{% for option in quote.options %}
-  <article class="draft-option tier-{{ option.tier|lower }}" id="option-{{ option.id }}">
+  <article class="draft-option tier-{{ option.tier|lower }}" id="option-{{ option.id }}" data-wording="{{ option.client_wording.lines|length }}">
     <header data-live="opt-head-{{ option.id }}"><span>{{ option.tier }}</span><strong>{{ option.title }}</strong><b><span data-opt-total="{{ option.id }}">{{ 'Pricing pending' if option.has_missing_price else '$' + '{:,.2f}'.format(option.total) }}</span>{% if not option.has_missing_price and quote.tax_rate %}<small class="client-total" title="What the client sees: this total with {{ '%g'|format(quote.tax_rate) }}% tax folded in">client sees <span data-opt-client="{{ option.id }}">${{ '{:,.2f}'.format(option.client_total) }}</span></small>{% endif %}</b></header>
     {% if option.price_typed %}<form method="POST" action="{{ url_for('use_lines_price', option_id=option.id) }}" class="typed-price-note"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><span>This option's price was typed by hand: <b>${{ '{:,.2f}'.format(option.manual_total_override) }}</b>. Its lines add up to <b>${{ '{:,.2f}'.format(option.lines_total) }}</b>. Change any line and the lines' total takes over.</span><button class="btn btn-small btn-secondary">Use the lines' total</button></form>{% endif %}<div class="option-cost-strip" data-live="opt-cost-{{ option.id }}"><span><small>Materials</small><strong>{{ 'Pending' if option.has_missing_price else '$' + '{:,.2f}'.format(option.material_total) }}</strong></span><span><small>Labor time</small><strong><span data-opt-hours="{{ option.id }}">{{ '%g'|format(option.labor_hours) }}</span> hr</strong></span><span><small>Labor cost</small><strong data-opt-labor="{{ option.id }}">${{ '{:,.2f}'.format(option.labor_total) }}</strong></span></div>
     {% if option.lighting %}<figure class="light-3d"><canvas data-light-layout="{{ option.lighting|tojson|forceescape }}" role="img" aria-label="3D lighting layout: {{ option.lighting.count }} lights"></canvas><figcaption>{{ option.lighting.count }} × {{ option.lighting.fixture }} ({{ '{:,.0f}'.format(option.lighting.lumens) }} lm) · {{ option.lighting.footcandles }} fc for a {{ option.lighting.target|round|int }} fc target{% if option.lighting.wire_feet %} · {{ option.lighting.wire_feet }} ft of wire{% endif %} · drag to turn</figcaption></figure>{% endif %}
@@ -532,7 +532,7 @@ document.addEventListener('DOMContentLoaded', function () {           /* 1.58.4:
   var queue = Promise.resolve(), signature = sig(document);
   function sig(doc) {
     return Array.prototype.map.call(doc.querySelectorAll('article.draft-option'), function (a) {
-      return a.id + ':' + Array.prototype.map.call(a.querySelectorAll('[name="line_id[]"]'), function (i) { return i.value; }).join(',') + ':' + a.querySelectorAll('[data-part-row]').length;
+      return a.id + ':' + Array.prototype.map.call(a.querySelectorAll('[name="line_id[]"]'), function (i) { return i.value; }).join(',') + ':' + a.querySelectorAll('[data-part-row]').length + ':' + (a.getAttribute('data-wording') || '');
     }).join('|');
   }
   function keepAndReload() {          /* 1.86.0: a reload keeps the place and every open Service arrow */

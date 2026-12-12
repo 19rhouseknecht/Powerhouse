@@ -458,3 +458,14 @@ option of it (`QuoteOptionService.same_service`, `other_options_with_service`). 
 part (`same_part`: the same Pricing Sheet item, else the same name) comes off this quote's parts (QuoteLineParts; the Service never changes) and
 the line is priced again (`reprice_service_line`); a line's last part is never taken; the quote's messages say where it came off. The page asks
 first, then reloads in place (`keepAndReload`). `tests/test_remove_part_all_options.py`.
+
+## The office's client-facing wording (1.88.0, the user, Dec 12, 2026: "for a material in the pricing sheet and on services ... a section for quote client facing wording ... if the ones being pulled from the materials are the same it will remove its own wording in place of our own ... when a service is added manually after the quote is generated it will add those client facing lines to the quote as well")
+A Pricing Sheet item has ONE line (`PriceItem.client_line`, its profile's "Client-facing wording"), a Service many (`Service.client_lines_json` /
+`client_lines`, the Service form's section, `client_line[]` saved only when the form carries `client_sent`; copied by `copy_service`).
+`apply_client_wording(quote)` puts them into each draft option's bullets: the sources are its Service lines, their parts' items and its Pricing
+Sheet lines (`wording_sources`, one query for the items); a line Caden wrote that says the same thing (`wording_matches`: of its telling words,
+`wording_words` = not `WORDING_WEAK`, five-letter stems, `WORDING_SAME` short forms, at least `WORDING_SHARE` are in the office's line or the
+Service's / item's name) is replaced by the office's, others like it taken out; no match = added at the end. Each source goes in once per
+option (`QuoteOption.client_wording_json`: sources and lines), so a line the office deletes stays deleted. It runs from
+`put_options_in_price_order` (every change to a draft's lines), `after_caden_build` and `use_service_for_missing`; the quote page reloads in
+place when it added lines (`data-wording` in `sig`). No AI call. `tests/test_client_wording.py`.

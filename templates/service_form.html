@@ -34,6 +34,12 @@
     <div class="info-lines" data-info-lines>{% for text in sent_info %}<div class="info-line-row"><input name="info_line[]" value="{{ text }}" maxlength="300" aria-label="Information line"><button type="button" class="btn btn-ghost btn-small" data-info-remove aria-label="Remove this line">✕</button></div>{% endfor %}</div>
     <button class="btn btn-secondary btn-small" type="button" data-info-add>＋ Add an information line</button>
   </div></section>
+  {% set sent_client = form.getlist('client_line[]') if form.getlist is defined and form.get('client_sent') else (service.client_lines if service else []) %}
+  <section class="panel form-section info-lines-section client-lines-section"><div class="form-section-number">✎</div><div class="form-section-content"><div class="section-title"><div><h2>Client-facing wording</h2><p class="muted">How a quote describes this Service to the client, one line each. When this Service is on a quote, these lines go on the option, in place of any line Caden wrote that says the same thing.</p></div></div>
+    <input type="hidden" name="client_sent" value="1">
+    <div class="info-lines" data-client-lines>{% for text in sent_client %}<div class="info-line-row"><input name="client_line[]" value="{{ text }}" maxlength="300" aria-label="Client-facing line"><button type="button" class="btn btn-ghost btn-small" data-info-remove aria-label="Remove this line">✕</button></div>{% endfor %}</div>
+    <button class="btn btn-secondary btn-small" type="button" data-client-add>＋ Add a client-facing line</button>
+  </div></section>
   <section class="panel form-section"><div class="form-section-number">4</div><div class="form-section-content"><h2>Service drawing</h2><p class="muted">Upload the field example for this quantity. PNG, JPG, WEBP, GIF, or PDF; up to 12 MB.</p><label class="upload-box"><input type="file" name="drawing" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"><span>▧</span><strong>{{ 'Replace current drawing' if service and service.drawing_filename else 'Choose a drawing' }}</strong><small data-file-name>{{ service.drawing_filename if service and service.drawing_filename else 'or drag a file here' }}</small></label></div></section>
   {% set sent_titles = form.getlist('step_title[]') if form.getlist is defined and not service else [] %}{% set sent_bodies = form.getlist('step_body[]') if form.getlist is defined else [] %}
   {% set steps_on = (form.get('has_steps') == 'on') if form.getlist is defined and form.get('name') is not none else (service.has_steps if service else false) %}
@@ -53,20 +59,22 @@
   <div class="form-actions"><a class="btn btn-secondary" href="{{ url_for('service_detail', service_id=service.id) if service else url_for('services') }}">Cancel</a><button class="btn btn-primary" type="submit">{{ 'Save changes' if service else 'Create service' }}</button></div>
 </form>
 <script>
-(function () {           /* information lines: add and remove rows (no cost; saved with the Service) */
-  var list = document.querySelector('[data-info-lines]'), add = document.querySelector('[data-info-add]');
+[['[data-info-lines]', '[data-info-add]', 'info_line[]', 'Permit and inspection included', 'Information line'],
+ ['[data-client-lines]', '[data-client-add]', 'client_line[]', 'Professional installation of a whole home surge protection system', 'Client-facing line']].forEach(function (kind) {
+  /* information lines and client-facing lines (1.88.0): add and remove rows (saved with the Service) */
+  var list = document.querySelector(kind[0]), add = document.querySelector(kind[1]);
   if (!list || !add) return;
   function row(text) {
     var div = document.createElement('div'); div.className = 'info-line-row';
-    var input = document.createElement('input'); input.name = 'info_line[]'; input.maxLength = 300; input.value = text || '';
-    input.placeholder = 'Permit and inspection included'; input.setAttribute('aria-label', 'Information line');
+    var input = document.createElement('input'); input.name = kind[2]; input.maxLength = 300; input.value = text || '';
+    input.placeholder = kind[3]; input.setAttribute('aria-label', kind[4]);
     var x = document.createElement('button'); x.type = 'button'; x.className = 'btn btn-ghost btn-small'; x.setAttribute('data-info-remove', ''); x.setAttribute('aria-label', 'Remove this line'); x.textContent = '✕';
     div.appendChild(input); div.appendChild(x); list.appendChild(div); return input;
   }
   add.addEventListener('click', function () { row('').focus(); });
   list.addEventListener('click', function (e) { var b = e.target.closest('[data-info-remove]'); if (b) b.parentNode.remove(); });
-  list.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.name === 'info_line[]') { e.preventDefault(); row('').focus(); } });
-})();
+  list.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.name === kind[2]) { e.preventDefault(); row('').focus(); } });
+});
 </script>
 <script src="{{ url_for('static', filename='js/image-crop.js', v=asset_version) }}"></script>
 <template id="step-row-template">{% with key='KEY', number='N', step=none, title='', body='' %}{% include '_step_row.html' %}{% endwith %}</template>
