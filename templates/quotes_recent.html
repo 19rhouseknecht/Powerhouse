@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Recently quoted — Power House Electrical Solutions{% endblock %}
+{% block content %}
+<div class="page-heading heading-actions"><div><span class="eyebrow">Quoting</span><h1>Recently quoted</h1><p class="muted">The newest saved quotes. Marking one reviewed stores it in Caden's memory, so he sees it as an example on jobs like it.</p></div>
+  <div class="view-tabs">{% for key, label in [('', 'All'), ('review', 'Needs review'), ('reviewed', 'Reviewed')] %}<a class="{{ 'active' if show == key }}" href="{{ url_for('recent_quotes', show=key or none) }}">{{ label }}</a>{% endfor %}</div></div>
+<section class="panel section-panel dq-list">
+  {% for quote in quotes %}{% with back=url_for('recent_quotes', show=show or none), schedule=false %}{% include "_quote_row.html" %}{% endwith %}
+  {% else %}<p class="muted">No saved quotes{{ ' here' if show }} yet.</p>{% endfor %}
+</section>
+{% endblock %}

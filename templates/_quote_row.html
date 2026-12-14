@@ -1,0 +1,11 @@
+{# 1.91.0: one saved quote on the dashboard / Recently quoted: who, which version, and what to do next. `back` = where its buttons come back to. #}
+<article class="dq-row" id="dq-{{ quote.id }}">
+  <a class="dq-main" href="{{ url_for('quote_presentation', quote_id=quote.id) }}"><strong>{{ quote.job.client.full_name if quote.job.client else quote.job.title }}</strong>
+    <span>{{ quote.job.title }} · version {{ quote.revision }}{% if quote.kind == 'commercial' %} · Commercial{% endif %}</span>
+    <small>Saved {{ (quote.confirmed_at|local).strftime('%b %-d') if quote.confirmed_at else '' }}{% if quote.reviewed_at %} · reviewed {{ (quote.reviewed_at|local).strftime('%b %-d') }}{% if reviewers and reviewers.get(quote.reviewed_by_user_id) %} by {{ reviewers[quote.reviewed_by_user_id] }}{% endif %}{% endif %}{% if quote.job.quote_presentation_at %} · presenting {{ quote.job.quote_presentation_at.strftime('%a %b %-d, %-I:%M %p') }}{% endif %}</small></a>
+  <div class="dq-acts">
+    {% if not quote.reviewed_at %}<form method="POST" action="{{ url_for('mark_quote_reviewed', quote_id=quote.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="back" value="{{ back }}"><button class="btn btn-small btn-primary" data-mark-reviewed>✓ Mark reviewed</button></form>
+    {% elif schedule %}<form method="POST" action="{{ url_for('set_presentation_day', quote_id=quote.id) }}" class="dq-day"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="back" value="{{ back }}"><input type="datetime-local" name="when" required aria-label="Day and time to present it"><button class="btn btn-small btn-primary">Set the day</button></form>
+    {% else %}<span class="dq-done">✓ Reviewed</span>{% endif %}
+  </div>
+</article>

@@ -2631,3 +2631,24 @@ dialog.older-version h2 { color:#e0a03c; letter-spacing:.02em; }
 @media (max-width:700px) { .res-plan-head { display:none; } .res-plan-row { grid-template-columns:1fr 1fr; } }
 .job-kind-pill { background:#2a2f3a; color:#cfd6e4; }
 .job-kind-pill.is-unsaid { background:transparent; border:1px dashed #6b7280; color:var(--muted); text-decoration:none; }
+/* 1.91.0: reviewed quotes on the dashboard, Recently quoted */
+.dash-quotes { display:flex; flex-direction:column; gap:16px; margin-bottom:18px; }
+.dash-quote-cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:16px; }
+.dq-list { display:flex; flex-direction:column; gap:0; }
+.dq-count { margin-left:6px; padding:1px 8px; border-radius:999px; background:#2a2f3a; color:#cfd6e4; font-size:12px; font-style:normal; vertical-align:2px; }
+.dq-row, .dash-present { display:flex; align-items:center; gap:12px; padding:10px 2px; border-bottom:1px solid #302c29; }
+.dq-row:last-child, .dash-present:last-child { border-bottom:0; }
+.dq-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; color:var(--text); text-decoration:none; }
+.dq-main span, .dash-present span { color:var(--muted); font-size:13px; }
+.dq-main small, .dash-present small { color:var(--muted); font-size:12px; }
+.dash-present > div:nth-child(2) { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+.dq-acts { display:flex; flex-wrap:wrap; align-items:center; gap:6px; justify-content:flex-end; }
+.dq-acts form { margin:0; }
+.dq-day { display:flex; gap:6px; align-items:center; }
+.dq-day input { max-width:200px; }
+.dq-done, .version-reviewed { color:#8fd19e; font-size:12px; font-weight:600; font-style:normal; }
+.version-reviewed { margin-left:6px; padding:1px 7px; border-radius:999px; background:#22392a; vertical-align:1px; }
+.dash-today { border-color:#a16207; }
+.dash-present-time { min-width:84px; font-size:18px; font-weight:700; color:#f5b84a; }
+.presentation-controls .is-reviewed { color:#8fd19e; }
+@media (max-width:620px) { .dq-row, .dash-present { flex-direction:column; align-items:stretch; } .dq-acts { justify-content:flex-start; } .dq-day { flex-wrap:wrap; } }

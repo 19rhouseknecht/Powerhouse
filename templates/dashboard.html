@@ -2,6 +2,20 @@
 {% block title %}Dashboard — Power House Electrical Solutions{% endblock %}
 {% block content %}
 <div class="page-heading"><div><span class="eyebrow">Powerhouse workspace</span><h1>Good to see you, {{ current_user.username }}</h1><p>Build a dependable service library now, then use it to generate consistent quotes later.</p></div></div>
+{% if quotes %}
+<section class="dash-quotes">
+  {% if quotes.presenting %}<div class="panel section-panel dash-today"><div class="section-title"><div><span class="eyebrow">Today · {{ quotes.today.strftime('%A, %B %-d') }}</span><h2>Presenting a quote today</h2></div></div>
+    <div class="dash-today-list">{% for row in quotes.presenting %}{% set job = row.job %}<article class="dash-present" id="present-{{ job.id }}"><div class="dash-present-time">{{ job.quote_presentation_at.strftime('%-I:%M %p') }}</div>
+      <div><strong>{{ job.client.full_name if job.client else job.title }}</strong><span>{{ job.title }}</span><small>{{ job.job_address }}</small></div>
+      <div class="dq-acts">{% if row.quote %}<a class="btn btn-small btn-primary" href="{{ url_for('quote_presentation', quote_id=row.quote.id) }}">Present version {{ row.quote.revision }}</a>{% else %}<a class="btn btn-small btn-secondary" href="{{ url_for('quote_assistant', job_id=job.id) }}">No saved quote yet: open it</a>{% endif %}<a class="btn btn-small btn-ghost" href="{{ url_for('job_detail', job_id=job.id) }}">Job</a></div></article>{% endfor %}</div></div>{% endif %}
+  <div class="dash-quote-cols">
+    <div class="panel section-panel dq-list" id="needs-review"><div class="section-title"><div><span class="eyebrow">Saved quotes</span><h2>Needs review <em class="dq-count">{{ quotes.review|length }}</em></h2></div><a class="btn btn-small btn-ghost" href="{{ url_for('recent_quotes') }}">Recently quoted →</a></div>
+      {% for quote in quotes.review %}{% with back=url_for('dashboard') ~ '#needs-review', schedule=false, reviewers=none %}{% include "_quote_row.html" %}{% endwith %}{% else %}<p class="muted">Every saved quote has been reviewed.</p>{% endfor %}</div>
+    <div class="panel section-panel dq-list" id="needs-scheduling"><div class="section-title"><div><span class="eyebrow">Reviewed</span><h2>Needs a day to present <em class="dq-count">{{ quotes.schedule|length }}</em></h2></div></div>
+      {% for quote in quotes.schedule %}{% with back=url_for('dashboard') ~ '#needs-scheduling', schedule=true, reviewers=none %}{% include "_quote_row.html" %}{% endwith %}{% else %}<p class="muted">Every reviewed quote has a day to present it.</p>{% endfor %}</div>
+  </div>
+</section>
+{% endif %}
 <div class="metric-grid">
   <a class="metric-card" href="{{ url_for('services') }}"><span class="metric-icon">⚡</span><strong>{{ service_count }}</strong><span>Services ready</span><small>View service library →</small></a>
   <div class="metric-card muted-card"><span class="metric-icon">◫</span><strong>6</strong><span>Quote options</span><small>Economy through Platinum</small></div>

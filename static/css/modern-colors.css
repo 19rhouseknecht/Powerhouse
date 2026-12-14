@@ -593,3 +593,9 @@
 :where(html[data-theme="modern"]) dialog.older-version h2 { color: #7238fa; }
 :where(html[data-theme="modern"]) .job-kind-pill { background: #ebeaf3; color: #2f3c56; }
 :where(html[data-theme="modern"]) .job-kind-pill.is-unsaid { border: 1px dashed #8680a3; }
+:where(html[data-theme="modern"]) .dq-count { background: #ebeaf3; color: #2f3c56; }
+:where(html[data-theme="modern"]) .dq-row, :where(html[data-theme="modern"]) .dash-present { border-bottom: 1px solid #edecf5; }
+:where(html[data-theme="modern"]) .dq-done, :where(html[data-theme="modern"]) .version-reviewed { color: #255f32; }
+:where(html[data-theme="modern"]) .version-reviewed { background: #edebf4; }
+:where(html[data-theme="modern"]) .dash-today { border-color: #7238fa; }
+:where(html[data-theme="modern"]) .dash-present-time { color: #4b1bbb; }
