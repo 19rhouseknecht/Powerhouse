@@ -1954,6 +1954,16 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 .type-it-in-grid .wide { grid-column:1 / -1; }
 .type-it-in-save { grid-column:1 / 3; display:flex !important; align-items:center; gap:6px; }
 @media (max-width:640px) { .type-it-in-grid { grid-template-columns:1fr 1fr; } }
+.split-item { margin-top:8px; font-size:12px; }
+.split-item > summary { cursor:pointer; color:var(--accent-hover); font-weight:600; }
+.split-item p { margin:6px 0; font-size:11px; }
+.split-item-grid { display:grid; grid-template-columns:minmax(0,1fr) 90px; gap:6px 8px; margin:6px 0 8px; align-items:end; }
+.split-item-grid label { display:grid; gap:3px; font-size:11px; color:var(--muted); }
+.split-item-grid input { width:100%; min-width:0; box-sizing:border-box; }
+.same-line-ask { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 10px; border-radius:8px; border:1px solid var(--accent-hover); background:var(--panel-2); font-size:12px; }
+.same-line-ask span { flex:1 1 220px; }
+.new-line-all { grid-column:1 / -1; display:flex !important; align-items:center; gap:6px; font-size:12px; }
+.new-line-all input { width:auto !important; }
 /* inside an option card: the parts panel spans the line, keeps its own layout, and its menus stay closed until searched */
 .draft-option details > div > .svc-parts { grid-column:1 / -1; border-top:0; padding-top:4px; }
 .draft-option .svc-parts div { padding-top:0; }
