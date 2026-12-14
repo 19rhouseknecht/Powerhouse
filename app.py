@@ -1622,7 +1622,7 @@ class QuoteOption(db.Model):
     manual_total_override = db.Column(db.Float, nullable=True)
     manual_total_base = db.Column(db.Float, nullable=True)          # 1.63.1: what the lines added up to when that price was typed
     lighting_json = db.Column(db.Text, nullable=False, default="")          # this option's lighting layout (room, fixture, positions)
-    tier_diff_json = db.Column(db.Text, nullable=True)      # 1.98.0: {"text", "for", "by"}: one sentence, what this option adds over the one below
+    tier_diff_json = db.Column(db.Text, nullable=True)      # 1.98.0: {"text", "for", "by"}: one sentence, how this option differs from the tier above (1.98.1)
     # 1.77.0 (the user, Dec 11, 2026: "keep all services even the ones i manually add at the top of the option"): Service lines first
     lines = db.relationship("QuoteOptionService", backref="option", cascade="all, delete-orphan",
                             order_by=lambda: [QuoteOptionService.service_id.is_(None), QuoteOptionService.position])
@@ -1678,13 +1678,30 @@ class QuoteOption(db.Model):
         return ordered[at - 1] if at > 0 else None
 
     @property
+    def above(self):
+        """1.98.1: the option one tier up (the next more expensive one), None for the top option."""
+        ordered = sorted(self.quote.options, key=lambda o: o.position or 0)
+        at = ordered.index(self) if self in ordered else len(ordered) - 1
+        return ordered[at + 1] if at + 1 < len(ordered) else None
+
+    @property
     def bullet_marks(self):
-        """1.98.0: [(line item, new)]: new = the option below doesn't have that line item (the presentation highlights it)."""
-        below = self.below
-        if below is None:
+        """[(line item, differs)]: differs = the tier above doesn't have that line item (highlighted in the editor and the presentation).
+        1.98.1 (the user, Dec 14, 2026, asked which way: "Compare the tier above"): compared with the tier ABOVE, no longer the one below."""
+        above = self.above
+        if above is None:
             return [(b, False) for b in self.bullets]
-        theirs = {bullet_key(b) for b in below.bullets}
+        theirs = {bullet_key(b) for b in above.bullets}
         return [(b, bool(bullet_key(b)) and bullet_key(b) not in theirs) for b in self.bullets]
+
+    @property
+    def left_out(self):
+        """1.98.1: the tier above's line items this option doesn't have (what the sentence names; they can't be highlighted here)."""
+        above = self.above
+        if above is None:
+            return []
+        mine = {bullet_key(b) for b in self.bullets}
+        return [b for b in above.bullets if bullet_key(b) and bullet_key(b) not in mine and "craftsmanship warrant" not in str(b).lower()]
 
     @property
     def tier_diff(self):
@@ -1696,7 +1713,7 @@ class QuoteOption(db.Model):
 
     @property
     def tier_diff_text(self):
-        """The sentence the client reads under the option's name (none for the lowest option unless someone typed one)."""
+        """The sentence the client reads under the option's name (none for the top option unless someone typed one)."""
         return str(self.tier_diff.get("text") or "").strip()
 
     @property
@@ -7103,22 +7120,23 @@ def beautify_quote_lines(quote_id):
     return jsonify({"lines": rewritten, "how": how})
 
 
-# ---------------- What each option adds over the one below (1.98.0) ----------------
+# ---------------- How each option differs from the tier above (1.98.0, 1.98.1) ----------------
 # The user, Dec 14, 2026: "Within manual editing of a quote Add descriptions one sentence within the option highlighting the differences
-# from the tier above it. Highlight the differences in the list. AI should do this after manual changes are saved."
-# Read as: each option says, in one sentence, what it adds or upgrades over the next tier down ("Everything in Silver, plus ..."), and
-# its line items the tier down doesn't have are highlighted. Caden writes the sentences after the manual editor is saved: the saved
-# page asks for them (one AI call, never on the save itself, so saving stays instant); a sentence the office typed is kept until the
-# line items change.
+# from the tier above it. Highlight the differences in the list. AI should do this after manual changes are saved." 1.98.0 compared each
+# option with the tier below; asked which way, the user chose "Compare the tier above" (1.98.1). So each option says, in one sentence, how
+# it differs from the next tier UP ("Compared with Gold, this option leaves out ..."), and its line items the tier above doesn't have are
+# highlighted (what the tier above has instead can't be highlighted in this option's list: the sentence names it). Caden writes the
+# sentences after the manual editor is saved: the saved page asks for them (one AI call, never on the save itself); a sentence the
+# office typed is kept until the line items change.
 TIER_DIFF_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["options"],
                     "properties": {"options": {"type": "array", "items": {"type": "object", "additionalProperties": False,
                                                                            "required": ["id", "sentence"],
                                                                            "properties": {"id": {"type": "integer"}, "sentence": {"type": "string"}}}}}}
 TIER_DIFF_RULES = """For each option of a homeowner's electrical proposal, write ONE sentence (at most 30 words) the homeowner reads under the
-option's name, saying what this option adds or upgrades over the option one tier down (named in "below").
-- When it has everything the tier down has, start "Everything in <below>, plus" and name what it adds.
-- When it swaps something for a better one, say what is upgraded.
-- Only things in the two lists; never invent work, never a price, no acronyms or trade names, no pressure, one sentence, ending with a period.
+option's name, saying how this option differs from the option one tier UP (named in "above"): what it leaves out ("left_out") and what it
+does more simply or differently ("different").
+- Start "Compared with <above>," and say it plainly and kindly: this option still does its job well; never run it down or call it unsafe.
+- Only things in the lists; never invent work, never a price, no acronyms or trade names, no pressure, one sentence, ending with a period.
 Return one sentence for every id you were given."""
 TIER_DIFF_TIMEOUT = 45
 TIER_DIFF_CHARS = 300
@@ -7134,16 +7152,16 @@ def _client_bullets(option):
 
 
 def tier_diff_signature(option):
-    """What a sentence was written for: this option's line items and the tier down's (its name too)."""
-    below = option.below
-    raw = json.dumps([[bullet_key(b) for b in _client_bullets(option)],
-                      [below.tier, [bullet_key(b) for b in _client_bullets(below)]] if below else None])
+    """What a sentence was written for: this option's line items and the tier above's (its name too)."""
+    above = option.above
+    raw = json.dumps(["above", [bullet_key(b) for b in _client_bullets(option)],
+                      [above.tier, [bullet_key(b) for b in _client_bullets(above)]] if above else None])
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
 
 
 def tier_diff_due(option):
-    """True when the option's sentence is missing or was written for other line items (an option with a tier down only)."""
-    if option.below is None:
+    """True when the option's sentence is missing or was written for other line items (an option with a tier above only)."""
+    if option.above is None:
         return False
     return option.tier_diff.get("for") != tier_diff_signature(option)
 
@@ -7152,22 +7170,32 @@ def tier_diffs_due(quote):
     return [o for o in sorted(quote.options, key=lambda o: o.position or 0) if tier_diff_due(o)]
 
 
+def _listed(items, most=3):
+    words = [a[:1].lower() + a[1:] if a[:2] != a[:2].upper() else a for a in (x.strip().rstrip(".") for x in items[:most])]
+    text = words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+    return text + (" and more" if len(items) > most else "")
+
+
 def tier_diff_by_rules(option):
-    """Without the AI: "Everything in Silver, plus a, b and c." from the line items the tier down doesn't have."""
-    below = option.below
-    if below is None:
+    """Without the AI: "Compared with Gold, this option leaves out a and b, and has c instead." from the two lists."""
+    above = option.above
+    if above is None:
         return ""
-    added = [b for b, new in option.bullet_marks if new and "craftsmanship warrant" not in str(b).lower()]
-    if not added:
+    out = option.left_out
+    different = [b for b, d in option.bullet_marks if d and "craftsmanship warrant" not in str(b).lower()]
+    if out and different:
+        text = f"Compared with {above.tier}, this option leaves out {_listed(out)}, and has {_listed(different, 2)} instead."
+    elif out:
+        text = f"Compared with {above.tier}, this option leaves out {_listed(out)}."
+    elif different:
+        text = f"Compared with {above.tier}, this option has {_listed(different)} instead."
+    else:
         return ""
-    words = [a[:1].lower() + a[1:] if a[:2] != a[:2].upper() else a for a in (x.strip().rstrip(".") for x in added[:4])]
-    listed = words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
-    more = " and more" if len(added) > 4 else ""
-    return f"Everything in {below.tier}, plus {listed}{more}."[:TIER_DIFF_CHARS]
+    return text[:TIER_DIFF_CHARS]
 
 
 def write_tier_diffs(asked):
-    """{option id: sentence} for the options asked ([{id, tier, bullets, below, below_bullets, new}]): ONE AI call, else by rules (None)."""
+    """{option id: sentence} for the options asked ([{id, tier, bullets, above, above_bullets, left_out, different}]): ONE AI call, else None."""
     if not asked or OpenAI is None or not os.environ.get("OPENAI_API_KEY"):
         return None
     try:
@@ -7202,9 +7230,9 @@ def write_tier_differences(quote_id):
     check_csrf()
     quote = db.get_or_404(Quote, quote_id)
     due = tier_diffs_due(quote) if quote.status == "confirmed" else []
-    asked = [{"id": o.id, "tier": o.tier, "bullets": _client_bullets(o)[:20], "below": o.below.tier,
-              "below_bullets": _client_bullets(o.below)[:20],
-              "new": [b for b, new in o.bullet_marks if new][:20]} for o in due]
+    asked = [{"id": o.id, "tier": o.tier, "bullets": _client_bullets(o)[:20], "above": o.above.tier,
+              "above_bullets": _client_bullets(o.above)[:20], "left_out": o.left_out[:20],
+              "different": [b for b, d in o.bullet_marks if d][:20]} for o in due]
     signatures = {o.id: tier_diff_signature(o) for o in due}
     db.session.commit()                       # never hold the database while the AI thinks
     found = write_tier_diffs(asked)
@@ -7215,7 +7243,7 @@ def write_tier_differences(quote_id):
             continue                          # changed while Caden was writing: the next save asks again
         text = (found or {}).get(option.id) or tier_diff_by_rules(option)
         save_tier_diff(option, text, how if (found or {}).get(option.id) else "rules")
-        sentences[option.id] = {"text": option.tier_diff_text, "below": option.below.tier}
+        sentences[option.id] = {"text": option.tier_diff_text, "above": option.above.tier}
     db.session.commit()
     return jsonify({"sentences": {str(k): v for k, v in sentences.items()}, "how": how})
 

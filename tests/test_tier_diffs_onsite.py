@@ -19,6 +19,7 @@ A = "Professional replacement of the electrical panel"
 B = "Turnkey installation of a whole-home surge protector"
 C = "Turnkey installation of an outdoor outlet"
 D = "Complete inspection and testing of the smoke detectors"
+F = "Turnkey installation of a plug-in surge protector"
 with app.app_context():
     me = m.User.query.filter_by(username="owner").first()
     person = m.Client(first_name="Pat", last_name="Lee"); db.session.add(person); db.session.flush()
@@ -26,7 +27,7 @@ with app.app_context():
     db.session.add(job); db.session.flush()
     quote = m.Quote(job=job, created_by_user_id=me.id, status="confirmed", option_count=3, travel_origin_snapshot="", travel_destination_snapshot="")
     db.session.add(quote); db.session.flush()
-    for pos, (tier, bl) in enumerate([("Economy", [A]), ("Silver", [A, B]), ("Gold", [A, B, C, D])]):
+    for pos, (tier, bl) in enumerate([("Economy", [A, F]), ("Silver", [A, B]), ("Gold", [A, B, C, D])]):
         o = m.QuoteOption(tier=tier, title=tier + " panel", bullets_json=json.dumps(bl), position=pos); quote.options.append(o)
         o.lines.append(m.QuoteOptionService(service_name="Panel", example_quantity="1 ea", multiplier=1, unit_price=900 + pos * 100, material_unit_price=500,
                                             labor_hours_per_unit=4, labor_rate_snapshot=100, manual_priced=True, position=0))
@@ -50,18 +51,19 @@ def form(changes=None, diffs=None):
     return data
 
 
-# ---- what's new is worked out from the line items ----
+# ---- what differs from the tier above is worked out from the line items ----
 with app.app_context():
-    check(opt("Economy").below is None and opt("Silver").below.tier == "Economy" and opt("Gold").below.tier == "Silver", "each option knows the one below it")
-    check(opt("Silver").bullet_marks == [(A, False), (B, True)], "Silver's surge protector is new over Economy, the panel is not")
-    check([new for _, new in opt("Gold").bullet_marks] == [False, False, True, True], "Gold's outlet and smoke detectors are new over Silver")
-    check(not any(new for _, new in opt("Economy").bullet_marks), "the lowest option highlights nothing")
-    check([o.tier for o in m.tier_diffs_due(db.session.get(m.Quote, quote_id))] == ["Silver", "Gold"], "Silver and Gold need a sentence, Economy doesn't")
+    check(opt("Gold").above is None and opt("Silver").above.tier == "Gold" and opt("Economy").above.tier == "Silver", "each option knows the one above it")
+    check(opt("Economy").bullet_marks == [(A, False), (F, True)], "Economy's plug-in surge protector is highlighted: Silver doesn't have it")
+    check(opt("Economy").left_out == [B], "Economy leaves out Silver's whole-home surge protector")
+    check(not any(d for _, d in opt("Silver").bullet_marks) and opt("Silver").left_out == [C, D], "Silver leaves out Gold's outlet and smoke detectors")
+    check(not any(d for _, d in opt("Gold").bullet_marks), "the top option highlights nothing")
+    check([o.tier for o in m.tier_diffs_due(db.session.get(m.Quote, quote_id))] == ["Economy", "Silver"], "Economy and Silver need a sentence, Gold doesn't")
 
 page = owner.get("/quotes/%d/manual-edit" % quote_id).get_data(as_text=True)
-check(page.count("saved-line-row is-new") == 3, "the manual editor highlights the three line items the tier below doesn't have")
-check("What's different from Economy" in page and "What's different from Silver" in page and "One sentence about this option" in page,
-      "each option has its one-sentence box, named after the option below it")
+check(page.count("saved-line-row is-new") == 1, "the manual editor highlights the line item the tier above doesn't have")
+check("How it differs from Silver" in page and "How it differs from Gold" in page and "the top option has nothing above it" in page,
+      "each option has its one-sentence box, named after the option above it")
 check("data-tier-diffs=" not in page, "opening the editor asks Caden for nothing")
 pres = owner.get("/quotes/%d" % quote_id).get_data(as_text=True)
 check("data-tier-diffs=" not in pres, "neither does opening the presentation (old quotes are not rewritten by a page load)")
@@ -71,19 +73,20 @@ r = owner.post("/quotes/%d/manual-edit" % quote_id, data=form())
 check(r.status_code == 302 and "diffs=1" in r.headers["Location"], "saving goes back to the presentation, asking for the sentences")
 pres = owner.get(r.headers["Location"]).get_data(as_text=True)
 check('data-tier-diffs="/quotes/%d/tier-differences"' % quote_id in pres, "which the page asks Caden for after it opens")
-check(pres.count('class="is-new"') == 3, "the presentation highlights the new line items too")
+check(pres.count('class="is-new"') == 1 and 'title="Not in Silver"' in pres, "the presentation highlights it too")
 
 r = owner.post("/quotes/%d/tier-differences" % quote_id, data=CSRF).get_json()
 check(r["how"] == "rules", "without the AI the sentences are written by rules")
-check(r["sentences"][str(ids["Silver"])]["text"] == "Everything in Economy, plus turnkey installation of a whole-home surge protector.",
-      "Silver: everything in Economy, plus the surge protector")
-check(r["sentences"][str(ids["Gold"])]["text"].startswith("Everything in Silver, plus turnkey installation of an outdoor outlet and complete inspection"),
-      "Gold: everything in Silver, plus the outlet and the smoke detectors")
-check(str(ids["Economy"]) not in r["sentences"], "the lowest option gets none")
+check(r["sentences"][str(ids["Economy"])]["text"] == ("Compared with Silver, this option leaves out turnkey installation of a whole-home surge protector, "
+                                                    "and has turnkey installation of a plug-in surge protector instead."),
+      "Economy: compared with Silver, what it leaves out and what it has instead")
+check(r["sentences"][str(ids["Silver"])]["text"].startswith("Compared with Gold, this option leaves out turnkey installation of an outdoor outlet and complete inspection"),
+      "Silver: compared with Gold, what it leaves out")
+check(str(ids["Gold"]) not in r["sentences"], "the top option gets none")
 with app.app_context():
     check(not m.tier_diffs_due(db.session.get(m.Quote, quote_id)), "nothing is due once written")
 pres = owner.get("/quotes/%d?diffs=1" % quote_id).get_data(as_text=True)
-check("data-tier-diffs=" not in pres and "Everything in Economy, plus" in pres, "the presentation shows them and asks again for nothing")
+check("data-tier-diffs=" not in pres and "Compared with Gold, this option" in pres, "the presentation shows them and asks again for nothing")
 check(owner.post("/quotes/%d/tier-differences" % quote_id, data=CSRF).get_json()["sentences"] == {}, "asking again writes nothing")
 check(owner.post("/quotes/%d/tier-differences" % quote_id, data={}).status_code == 400, "the ask needs the form's token")
 
@@ -98,9 +101,9 @@ class FakeOpenAI:
     def create(self, **kw):
         calls.append(kw)
         asked = json.loads(kw["input"])["options"]
-        out = [{"id": a["id"], "sentence": ("Everything in %s, plus a weatherproof outdoor outlet and an outdoor light" % a["below"])} for a in asked]
-        if asked and asked[0]["tier"] == "Platinum":
-            out = [{"id": asked[0]["id"], "sentence": "Adds everything for only $499 more."}]
+        out = [{"id": a["id"], "sentence": ("Compared with %s, this option skips the outdoor outlet, the outdoor light and the smoke detector check" % a["above"])} for a in asked]
+        if asked and asked[0]["above"] == "Platinum":
+            out = [{"id": asked[0]["id"], "sentence": "Saves you $499 compared with Platinum."}]
         return type("R", (), {"output_text": json.dumps({"options": out}), "output": []})()
 
 
@@ -109,49 +112,50 @@ m.OpenAI = FakeOpenAI
 E = "Turnkey installation of an outdoor light"
 owner.post("/quotes/%d/manual-edit" % quote_id, data=form({"Gold": [A, B, C, D, E]}))
 with app.app_context():
-    check([o.tier for o in m.tier_diffs_due(db.session.get(m.Quote, quote_id))] == ["Gold"], "changing Gold's line items makes only Gold's sentence due")
+    check([o.tier for o in m.tier_diffs_due(db.session.get(m.Quote, quote_id))] == ["Silver"], "changing Gold's line items makes only Silver's sentence due")
 r = owner.post("/quotes/%d/tier-differences" % quote_id, data=CSRF).get_json()
 check(len(calls) == 1 and calls[0]["text"]["format"]["name"] == "powerhouse_tier_diffs", "Caden is asked once")
 sent = json.loads(calls[0]["input"])["options"]
-check(len(sent) == 1 and sent[0]["below"] == "Silver" and E in sent[0]["new"] and A not in sent[0]["new"], "he is given the option, the one below it and what's new")
-check("$" not in calls[0]["instructions"] or "never a price" in calls[0]["instructions"], "and told never to name a price")
-check(r["how"] == "ai" and r["sentences"][str(ids["Gold"])]["text"] == "Everything in Silver, plus a weatherproof outdoor outlet and an outdoor light.",
+check(len(sent) == 1 and sent[0]["above"] == "Gold" and E in sent[0]["left_out"] and A not in sent[0]["left_out"],
+      "he is given the option, the one above it and what it leaves out")
+check("never a price" in calls[0]["instructions"] and "never run it down" in calls[0]["instructions"], "and told never to name a price or run the option down")
+check(r["how"] == "ai" and r["sentences"][str(ids["Silver"])]["text"] == "Compared with Gold, this option skips the outdoor outlet, the outdoor light and the smoke alarm check.",
       "his sentence is kept (with a period)")
 with app.app_context():
-    check(opt("Gold").tier_diff.get("by") == "ai" and opt("Silver").tier_diff_text.startswith("Everything in Economy"), "Silver's sentence was left alone")
+    check(opt("Silver").tier_diff.get("by") == "ai" and opt("Economy").tier_diff_text.startswith("Compared with Silver"), "Economy's sentence was left alone")
 
 # ---- a sentence the office types stays until the line items change ----
-MINE = "Our most complete option for an older home."
-owner.post("/quotes/%d/manual-edit" % quote_id, data=form(diffs={"Gold": MINE}))
+MINE = "A solid choice if the outdoor work can wait."
+owner.post("/quotes/%d/manual-edit" % quote_id, data=form(diffs={"Silver": MINE}))
 with app.app_context():
-    check(opt("Gold").tier_diff_text == MINE and opt("Gold").tier_diff.get("by") == "office", "a typed sentence is the office's")
+    check(opt("Silver").tier_diff_text == MINE and opt("Silver").tier_diff.get("by") == "office", "a typed sentence is the office's")
     check(not m.tier_diffs_due(db.session.get(m.Quote, quote_id)), "and Caden doesn't rewrite it")
 calls.clear()
 check(owner.post("/quotes/%d/tier-differences" % quote_id, data=CSRF).get_json()["sentences"] == {} and not calls, "no AI call when nothing is due")
 owner.post("/quotes/%d/manual-edit" % quote_id, data=form({"Gold": [A, B, C, D]}))
 with app.app_context():
-    check([o.tier for o in m.tier_diffs_due(db.session.get(m.Quote, quote_id))] == ["Gold"], "change Gold's line items and it is due again")
+    check([o.tier for o in m.tier_diffs_due(db.session.get(m.Quote, quote_id))] == ["Silver"], "change Gold's line items and Silver's is due again")
 # a sentence with a price in it is never used
 with app.app_context():
     g = opt("Gold"); g.tier = "Platinum"; db.session.commit()
 r = owner.post("/quotes/%d/tier-differences" % quote_id, data=CSRF).get_json()
-check(r["how"] == "ai" and "$" not in r["sentences"][str(ids["Gold"])]["text"] and r["sentences"][str(ids["Gold"])]["text"].startswith("Everything in Silver"),
+check(r["how"] == "ai" and "$" not in r["sentences"][str(ids["Silver"])]["text"] and r["sentences"][str(ids["Silver"])]["text"].startswith("Compared with Platinum, this option leaves out"),
       "a sentence naming a price is dropped for the rule-based one")
 with app.app_context():
     g = opt("Gold"); g.tier = "Gold"; db.session.commit()
 os.environ.pop("OPENAI_API_KEY", None)
 
-# renaming the option below makes the one above due (its sentence names it)
-owner.post("/quotes/%d/manual-edit" % quote_id, data=dict(form(), **{"option_tier_%d" % ids["Economy"]: "Basic"}))
+# renaming the option above makes the one below due (its sentence names it)
+owner.post("/quotes/%d/manual-edit" % quote_id, data=dict(form(), **{"option_tier_%d" % ids["Silver"]: "Better"}))
 with app.app_context():
-    check("Silver" in [o.tier for o in m.tier_diffs_due(db.session.get(m.Quote, quote_id))], "renaming Economy makes Silver's sentence due")
+    check("Economy" in [o.tier for o in m.tier_diffs_due(db.session.get(m.Quote, quote_id))], "renaming Silver makes Economy's sentence due")
 owner.post("/quotes/%d/tier-differences" % quote_id, data=CSRF)
 with app.app_context():
-    check(opt("Silver").tier_diff_text.startswith("Everything in Basic"), "and it is written with the new name")
+    check(opt("Economy").tier_diff_text.startswith("Compared with Better"), "and it is written with the new name")
 
-# the lowest option: a typed sentence shows
-owner.post("/quotes/%d/manual-edit" % quote_id, data=form(diffs={"Basic": "The safe, simple fix."}))
-check("The safe, simple fix." in owner.get("/quotes/%d" % quote_id).get_data(as_text=True), "a sentence typed on the lowest option shows too")
+# the top option: a typed sentence shows
+owner.post("/quotes/%d/manual-edit" % quote_id, data=form(diffs={"Gold": "Everything we'd do in our own homes."}))
+check("Everything we&#39;d do in our own homes." in owner.get("/quotes/%d" % quote_id).get_data(as_text=True), "a sentence typed on the top option shows too")
 
 # ---- the site visit, step by step ----
 page = owner.get("/sales/onsite-checklist/%d" % job_id).get_data(as_text=True)
@@ -235,11 +239,11 @@ else:
             # the presentation fills the sentences in after a save
             page.set_viewport_size({"width": 1366, "height": 800})
             with app.app_context():
-                g = opt("Gold"); g.tier_diff_json = None; db.session.commit()
+                g = opt("Economy"); g.tier_diff_json = None; db.session.commit()
             page.goto(base + "/quotes/%d?diffs=1" % quote_id)
-            page.wait_for_function("() => { const p = document.querySelector('[data-tier-diff=\"%d\"]'); return p && !p.hidden && p.textContent.length > 10; }" % ids["Gold"], timeout=8000)
-            check(page.locator('[data-tier-diff="%d"]' % ids["Gold"]).inner_text().startswith("Everything in Silver"), "the presentation fills in the sentence once it's written")
-            check(page.locator("li.is-new").count() >= 3, "and highlights the new line items")
+            page.wait_for_function("() => { const p = document.querySelector('[data-tier-diff=\"%d\"]'); return p && !p.hidden && p.textContent.length > 10; }" % ids["Economy"], timeout=8000)
+            check(page.locator('[data-tier-diff="%d"]' % ids["Economy"]).inner_text().startswith("Compared with Better"), "the presentation fills in the sentence once it's written")
+            check(page.locator("li.is-new").count() == 1, "and highlights the line item the tier above doesn't have")
             check(not errors, "no script errors" + (": " + "; ".join(errors) if errors else ""))
             browser.close()
     finally:
