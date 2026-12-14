@@ -546,3 +546,8 @@ source (`askSame` in the autosave script, `[data-same-ask]`); only **Update all 
 rename), which sets that figure the way the option editor does (`set_line_field`, `LINE_FIELDS`) on the same line of every other option; **Just this
 one** changes nothing else. **Add it to every option** (`new_line_all` on Add another manual line, when there are 2+ options): `edit_quote_option`
 adds the line to every option through `add_manual_line` (a picked or matched Pricing Sheet item prices each). `tests/test_quote_split_all.py`.
+
+## Option tabs on the manual quote editor too (1.96.0, the user, Dec 14, 2026: "Manually editing the quote should show the tabs on the side of the screen of the options to auto scroll to just like doing the quote")
+The book tabs (1.86.0) are one partial, `_option_tabs.html` (`tab_options` in the page's order), included by Generate quote's draft and the manual
+editor (`quote_manual_edit.html`, its options top first: `quote.options|reverse`); `.saved-option-editor` has the same `scroll-margin-top`. A tab
+follows its option's name as it is typed (`option_tier_<id>`). `tests/test_option_tabs.py`.
