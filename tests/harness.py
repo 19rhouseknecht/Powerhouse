@@ -48,6 +48,7 @@ def make_site():
     appmod.geocode_us_address = lambda address: (40.0379, -76.3055)       # no Census calls in tests
     appmod.app.config["TESTING"] = True
     appmod.app.config["QUOTE_SYNC"] = True                                # Caden answers in the request, not a thread
+    appmod.FIND_THREADS = False                                           # 1.94.0: the quote search's table fills in the search, not a thread
     return appmod
 
 

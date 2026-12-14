@@ -28,6 +28,8 @@ with app.app_context():
     other = m.PriceItem(name="200A meter base", lookup_key="200a meter base", category="Meters", unit="ea", price=150, specs_json=SPEC)
     gone = m.PriceItem(name="Old THHN spool", lookup_key="old thhn spool", category="Wire", unit="ft", price=1, active=False)
     db.session.add_all([mine, other, gone]); db.session.commit()
+    m.FIND_THREADS = False         # 1.94.0: the quote search's table is filled once, in the background on the live site; filled here
+    m.fill_find_rows()             # first, so its one-time read of the sheet isn't counted as this page's
     path = db.engine.url.database
     engine = db.engine
     names = {row[1] for row in db.session.execute(m.text("PRAGMA index_list(price_item)"))}
