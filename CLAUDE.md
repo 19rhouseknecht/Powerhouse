@@ -489,3 +489,13 @@ commercial?" on its page). Generate quote's new draft starts on the job's kind (
 `residential_plans`, edited on Payments → Residential yearly plans, `residential_plans_save`, at most `RESIDENTIAL_PLANS_MAX`), not said = both;
 `save_plan` accepts only that kind's levels or Custom. The four plan Services are commercial-only (`maintenance_plans_commercial_once`, only
 those still on 'both'). `tests/test_job_kind.py`.
+
+## Reviewed quotes, Recently quoted, today's presentations (1.91.0, the user, Dec 14, 2026: "Add a way to see recently quoted and add a "reviewed" option for quotes so that in the dashboard saved quotes can be shown as needing reviewed. Reviewed quotes that need scheduled go on a separate spot as well. All quotes marked reviewed automatically get stored in memory ... if there is any quotes being presented scheduled that day they show up individually on the dashboard")
+A saved quote is marked **✓ Mark reviewed** (`mark_quote_reviewed`: `Quote.reviewed_at`, `reviewed_by_user_id`) from the presentation, the dashboard or
+Recently quoted; marking it stores it in Caden's memory (`remember_quote`, the same as Store in memory, its note kept). Taking the mark off
+(`unmark_quote_reviewed`) leaves the memory (Stop using it as an example takes it out). Sidebar → **Recently quoted** (`recent_quotes`, `/quotes/recent`,
+the newest `RECENT_QUOTES`, All · Needs review · Reviewed). The dashboard (`dashboard_quotes`, only with view_quoting; each job's newest version,
+`DASHBOARD_ROWS` each, archived jobs never): **Presenting a quote today** (each job with `quote_presentation_at` today, Pennsylvania's day, its time
+and Present version N), **Needs review** (saved, not reviewed, job in `QUOTE_STAGE_STATUSES`), **Needs a day to present** (reviewed, job in
+`TO_SCHEDULE_STATUSES`, no presentation day from today on; **Set the day** = `set_presentation_day`: the job's `quote_presentation_at`, a job not
+presented yet → quote_scheduled). Rows are `_quote_row.html`. No AI call. `tests/test_quotes_reviewed.py`.

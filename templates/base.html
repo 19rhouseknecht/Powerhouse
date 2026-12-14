@@ -53,6 +53,7 @@
     {% if can('view_quoting') or can('view_pricing') or can('view_services') %}<div class="side-section">Quoting</div>{% endif %}
     {% if can('view_quoting') %}
     <a href="{{ url_for('generate_quote') }}" class="side-link {{ 'active' if request.endpoint in ['generate_quote', 'quote_assistant', 'quote_presentation'] else '' }}"><span>＋</span> Generate Quote</a>
+    <a href="{{ url_for('recent_quotes') }}" class="side-link {{ 'active' if request.endpoint == 'recent_quotes' else '' }}"><span>☰</span> Recently quoted</a>
     {% endif %}{% if can('view_pricing') %}
     <a href="{{ url_for('pricing_sheet') }}" class="side-link {{ 'active' if request.endpoint in ['pricing_sheet', 'create_price_item', 'edit_price_item', 'delete_price_item', 'cooper_account', 'test_cooper_account', 'check_cooper_prices', 'cooper_sync_status', 'cooper_sync_preview', 'apply_cooper_prices', 'labor_calculator', 'upload_labor_reference', 'apply_labor_proposals', 'ask_mike', 'tools_library', 'create_tool', 'edit_tool', 'delete_tool'] else '' }}"><span>＄</span> Pricing Sheet</a>
     {% endif %}{% if can('view_services') %}

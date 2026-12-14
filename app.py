@@ -1437,6 +1437,8 @@ class Quote(db.Model):
     proposal_saved_at = db.Column(db.DateTime, nullable=True)                 # 1.66.0: a person saved the proposal: a rebuild keeps its wording
     setup_confirmed_at = db.Column(db.DateTime, nullable=True)                # 1.85.0: a person confirmed Residential/Commercial and the number of options
     from_quote_id = db.Column(db.Integer, nullable=True)                      # 1.89.0: the version this one was started from (a copy; that one never changes)
+    reviewed_at = db.Column(db.DateTime, nullable=True)                       # 1.91.0: a person marked the saved quote reviewed (it is then in Caden's memory)
+    reviewed_by_user_id = db.Column(db.Integer, nullable=True)
     scope_of_work = db.Column(db.Text, nullable=False, default="")            # 1.67.0: the proposal's Scope of work, a description ("- " lines are points)
     ai_stage = db.Column(db.String(200), nullable=False, default="")        # what Caden is doing now (the live view)
     rate_key = db.Column(db.String(20), nullable=False, default="standard")   # commercial: which rate on the rate sheet (standard · saturday · emergency · sunday)
@@ -2531,7 +2533,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "kohler_upload":"view_pricing", "kohler_review":"view_pricing", "kohler_apply":"view_pricing", "paste_list":"view_pricing", "paste_review":"view_pricing", "paste_apply":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting", "resize_line_generator":"view_quoting", "make_generator_size":"view_services",
-        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "residential_plans_save":"view_jobs", "new_quote_version":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "mark_quote_reviewed":"view_quoting", "unmark_quote_reviewed":"view_quoting", "set_presentation_day":"view_quoting", "recent_quotes":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "residential_plans_save":"view_jobs", "new_quote_version":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -2618,7 +2620,8 @@ def logout():
 @app.route("/")
 @login_required
 def dashboard():
-    return render_template("dashboard.html", service_count=Service.query.count())
+    quotes = dashboard_quotes() if current_user.can("view_quoting") else None
+    return render_template("dashboard.html", service_count=Service.query.count(), quotes=quotes)
 
 
 @app.route("/quoting/services")
@@ -6089,20 +6092,135 @@ def store_quote_memory(quote_id):
     if quote.status == "draft":
         flash("Save the quote first: only a saved quote can be stored in memory.", "error")
         return redirect(url_for("quote_assistant", job_id=quote.job_id))
-    title, request_text, produced, wording, words = quote_memory_parts(quote)
-    row = QuoteMemory.query.filter_by(quote_id=quote.id).first()
-    if row is None:
-        row = QuoteMemory(quote_id=quote.id, stored_by_user_id=current_user.id)
-        db.session.add(row)
-    row.kind = quote.kind or "residential"
-    row.title, row.request, row.produced, row.wording, row.words = title, request_text, produced, wording, words
-    row.note = request.form.get("note", "").strip()[:2000]
-    row.active = True
-    row.stored_by_user_id = current_user.id
-    row.updated_at = datetime.utcnow()
+    remember_quote(quote, request.form.get("note", "").strip()[:2000])
     db.session.commit()
     flash("Stored in Caden's memory: he will see this quote as an example on jobs like it.", "success")
     return redirect(back)
+
+
+def remember_quote(quote, note=None):
+    """Store (or store again) a saved quote in Caden's memory. `note` None keeps the note it has."""
+    title, request_text, produced, wording, words = quote_memory_parts(quote)
+    row = QuoteMemory.query.filter_by(quote_id=quote.id).first()
+    if row is None:
+        row = QuoteMemory(quote_id=quote.id, stored_by_user_id=current_user.id, note="")
+        db.session.add(row)
+    row.kind = quote.kind or "residential"
+    row.title, row.request, row.produced, row.wording, row.words = title, request_text, produced, wording, words
+    if note is not None:
+        row.note = note
+    row.active = True
+    row.stored_by_user_id = current_user.id
+    row.updated_at = datetime.utcnow()
+    return row
+
+
+# 1.91.0 (the user, Dec 14, 2026: "Add a way to see recently quoted and add a "reviewed" option for quotes so that in the dashboard saved quotes can
+# be shown as needing reviewed. Reviewed quotes that need scheduled go on a separate spot as well. All quotes marked reviewed automatically get
+# stored in memory ... if there is any quotes being presented scheduled that day they show up individually on the dashboard").
+QUOTE_STAGE_STATUSES = ("new_request", "review_scheduled", "working_quote", "quote_scheduled", "awaiting_decision")   # still being quoted / presented
+TO_SCHEDULE_STATUSES = ("new_request", "review_scheduled", "working_quote", "quote_scheduled")                       # not presented yet
+RECENT_QUOTES = 60
+DASHBOARD_ROWS = 25
+
+
+def _safe_back(default):
+    back = request.form.get("back", "")
+    return back if back.startswith("/") and not back.startswith("//") else default
+
+
+@app.route("/quotes/<int:quote_id>/reviewed", methods=["POST"])
+@login_required
+def mark_quote_reviewed(quote_id):
+    """A saved quote marked reviewed: noted who and when, and stored in Caden's memory (its note kept)."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    back = _safe_back(url_for("quote_presentation", quote_id=quote.id))
+    if quote.status != "confirmed":
+        flash("Only a saved quote can be marked reviewed.", "error")
+        return redirect(back)
+    quote.reviewed_at = datetime.utcnow()
+    quote.reviewed_by_user_id = current_user.id
+    remember_quote(quote)
+    db.session.commit()
+    flash(f"Quote version {quote.revision} for {quote.job.client.full_name if quote.job.client else quote.job.title} is reviewed and stored in Caden's memory.", "success")
+    return redirect(back)
+
+
+@app.route("/quotes/<int:quote_id>/unreviewed", methods=["POST"])
+@login_required
+def unmark_quote_reviewed(quote_id):
+    """Take the reviewed mark off (it stays in Caden's memory: the presentation's Stop using it as an example takes it out)."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    quote.reviewed_at = None
+    quote.reviewed_by_user_id = None
+    db.session.commit()
+    flash(f"Quote version {quote.revision} needs reviewing again.", "success")
+    return redirect(_safe_back(url_for("quote_presentation", quote_id=quote.id)))
+
+
+@app.route("/quotes/<int:quote_id>/presentation-day", methods=["POST"])
+@login_required
+def set_presentation_day(quote_id):
+    """The day and time to present a reviewed quote (Job.quote_presentation_at, kept as typed like the job form); a job not presented yet moves
+    to Quote ready on the Pipeline."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    job = quote.job
+    when, error = parse_optional_datetime(request.form.get("when", ""), "The presentation day")
+    if error or when is None:
+        flash(error or "Pick the day and time to present the quote.", "error")
+        return redirect(_safe_back(url_for("dashboard")))
+    job.quote_presentation_at = when
+    if job.status in TO_SCHEDULE_STATUSES:
+        job.status = "quote_scheduled"
+    db.session.commit()
+    flash(f"Presenting quote version {quote.revision} to {job.client.full_name if job.client else job.title} on {when.strftime('%A, %B %-d at %-I:%M %p')}.", "success")
+    return redirect(_safe_back(url_for("dashboard")))
+
+
+def _newest_saved(quotes):
+    """Of saved quotes, only each job's newest version (a later version with work in it makes one older)."""
+    return [q for q in quotes if newest_version(q) is None]
+
+
+def dashboard_quotes():
+    """The dashboard's quotes: saved ones still to review, reviewed ones with no day to present them, and today's presentations.
+    Only jobs still being quoted or presented; each job's newest version; a few rows each."""
+    today = pa_today()
+    start = datetime.combine(today, datetime.min.time())
+    base = (Quote.query.join(Job, Quote.job_id == Job.id).options(db.contains_eager(Quote.job))
+            .filter(Quote.status == "confirmed", Job.archived_at.is_(None)))
+    review = _newest_saved(base.filter(Quote.reviewed_at.is_(None), Job.status.in_(QUOTE_STAGE_STATUSES))
+                           .order_by(Quote.confirmed_at.desc()).limit(DASHBOARD_ROWS * 2).all())[:DASHBOARD_ROWS]
+    schedule = _newest_saved(base.filter(Quote.reviewed_at.isnot(None), Job.status.in_(TO_SCHEDULE_STATUSES),
+                                         db.or_(Job.quote_presentation_at.is_(None), Job.quote_presentation_at < start))
+                             .order_by(Quote.reviewed_at.desc()).limit(DASHBOARD_ROWS * 2).all())[:DASHBOARD_ROWS]
+    jobs = (Job.query.filter(Job.archived_at.is_(None), Job.quote_presentation_at >= start, Job.quote_presentation_at < start + timedelta(days=1))
+            .order_by(Job.quote_presentation_at).all())
+    newest = {}
+    if jobs:
+        for q in (Quote.query.filter(Quote.job_id.in_([j.id for j in jobs]), Quote.status == "confirmed")
+                  .order_by(Quote.revision.desc(), Quote.id.desc()).all()):
+            newest.setdefault(q.job_id, q)
+    presenting = [{"job": j, "quote": newest.get(j.id)} for j in jobs]
+    return {"review": review, "schedule": schedule, "presenting": presenting, "today": today}
+
+
+@app.route("/quotes/recent")
+@login_required
+def recent_quotes():
+    """Recently quoted: the newest saved quotes, with whether each was reviewed and when it is being presented."""
+    show = request.args.get("show", "")
+    query = Quote.query.join(Job, Quote.job_id == Job.id).options(db.contains_eager(Quote.job)).filter(Quote.status == "confirmed")
+    if show == "review":
+        query = query.filter(Quote.reviewed_at.is_(None))
+    elif show == "reviewed":
+        query = query.filter(Quote.reviewed_at.isnot(None))
+    quotes = query.order_by(Quote.confirmed_at.desc(), Quote.id.desc()).limit(RECENT_QUOTES).all()
+    names = dict(db.session.query(User.id, User.username).filter(User.id.in_({q.reviewed_by_user_id for q in quotes if q.reviewed_by_user_id} or {0})).all())
+    return render_template("quotes_recent.html", quotes=quotes, show=show, reviewers=names)
 
 
 @app.route("/quotes/<int:quote_id>/memory/forget", methods=["POST"])
@@ -16683,6 +16801,8 @@ with app.app_context():
     add_column_if_missing("quote", "setup_confirmed_at", "DATETIME")
     add_column_if_missing("quote", "from_quote_id", "INTEGER")                                # 1.89.0
     add_column_if_missing("job", "kind", "VARCHAR(20) NOT NULL DEFAULT ''")                    # 1.90.0
+    add_column_if_missing("quote", "reviewed_at", "DATETIME")                                 # 1.91.0
+    add_column_if_missing("quote", "reviewed_by_user_id", "INTEGER")                          # 1.91.0
     add_column_if_missing("service", "use_calculated_labor", "BOOLEAN NOT NULL DEFAULT 0")
     add_column_if_missing("price_item", "dup_key", "VARCHAR(180)")
     add_column_if_missing("price_item", "part_key", "VARCHAR(100)")
