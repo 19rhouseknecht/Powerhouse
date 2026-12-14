@@ -499,3 +499,15 @@ the newest `RECENT_QUOTES`, All · Needs review · Reviewed). The dashboard (`da
 and Present version N), **Needs review** (saved, not reviewed, job in `QUOTE_STAGE_STATUSES`), **Needs a day to present** (reviewed, job in
 `TO_SCHEDULE_STATUSES`, no presentation day from today on; **Set the day** = `set_presentation_day`: the job's `quote_presentation_at`, a job not
 presented yet → quote_scheduled). Rows are `_quote_row.html`. No AI call. `tests/test_quotes_reviewed.py`.
+
+## The job board in schedule order; today's jobs on the dashboard; a new job starts with the checklist (1.92.0, the user, Dec 14, 2026: "Jobs on the job screen in all tabs should be top down based on when they're scheduled. And jobs scheduled that day should be on dashboard as well. Also on iPhone screens the jobs extend wayyy past the screen width wise. Also if a job is created and no quote or anything starting an on site checklist should be at the very top")
+`/jobs` sorts the open tab's jobs with `order_by_schedule` from `board_dates` (two queries for any number of jobs: each job's site review,
+quote presentation, run of work days (not for a job whose visits came from Jobber, as on the schedule) and visits not done, in
+Pennsylvania's time). Open tabs: from today on, soonest first; then jobs whose days have all passed, latest first; then no day, newest
+first. Completed and Archived: the last scheduled day, newest first. Each row shows the day it is sorted by (`job.board_when`); on a phone
+under the job, never hidden. The board's lists are `grid-template-columns: minmax(0, 1fr)` (a nowrap address had sized the grid past the
+screen). The dashboard's **On the schedule today** (`dashboard_schedule`, `#scheduled-today`) is `schedule_events` for today, open jobs once
+each, everybody's for `view_all_schedules`, else the person's own; presentations stay in their own card when the person sees quotes.
+A job's page puts **Onsite inspection** first (`onsite_first`, `.onsite-first`, Start checklist as the main button) while the job is at New
+request / Assessment scheduled with no checklist, no Jobber quote and no quote with work; otherwise it stays where it was.
+`tests/test_jobs_schedule_order.py`.

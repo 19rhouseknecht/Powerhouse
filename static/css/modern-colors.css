@@ -599,3 +599,8 @@
 :where(html[data-theme="modern"]) .version-reviewed { background: #edebf4; }
 :where(html[data-theme="modern"]) .dash-today { border-color: #7238fa; }
 :where(html[data-theme="modern"]) .dash-present-time { color: #4b1bbb; }
+:where(html[data-theme="modern"]) .job-next.is-today strong { color: #4b1bbb; }
+:where(html[data-theme="modern"]) .dash-sched-time { color: #4b1bbb; }
+:where(html[data-theme="modern"]) .dash-sched-what em { background: #ebeaf3; color: #2f3c56; }
+:where(html[data-theme="modern"]) .dash-sched-row { border-bottom: 1px solid #edecf5; }
+:where(html[data-theme="modern"]) .onsite-first { border-color: #7238fa; }
