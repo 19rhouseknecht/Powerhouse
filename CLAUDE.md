@@ -535,3 +535,14 @@ number, refreshes its row in the same transaction); a bulk UPDATE must call `ref
 by `price_find_claim`, started from `find_table_poll`, never at import) while searches read the sheet the old way; items changed while an older
 build ran are refreshed after start (`price_find_checked` → `price_find_stale_from`, index `ix_price_item_updated_at`). Never search the items'
 rows or specs from a search box again. `tests/test_quote_find_instant.py` measures the bytes a search reads and the plan.
+
+## Split an item, a line on every option, a new line on every option (1.95.0, the user, Dec 14, 2026: "Sometimes when the generate quote gives things that need a pricing sheet item it should really be a couple things, you should be able to split it into 2", "Update a line item on all quote options if need be like price or labor, so when editing a line item it should ask if you wanna update all options with this line item", "Be able to in generate quote add an item to all options")
+**Split it** (each Needs a price card, `details.split-item`, `split_name_<i>[]` / `split_per_<i>[]` in the panel's form → `split_missing_item`): the
+card's lines on every option (`missing_lines_for_key`, the card's grouping, shared with Type it in) are replaced in place by 2 to `SPLIT_PARTS_MAX`
+items, each quantity = the original's × "Each", mark-up kept, positions renumbered; each still needs a price (nothing priced or added to the sheet).
+**Update all options**: a line that is on other options too (`same_line_elsewhere`: the same Service, else the same Pricing Sheet item, else the same
+name; `QuoteOptionService.same_elsewhere_tiers` → `section[data-same]`) asks after a change of its name, quantity, material, labor, mark-up or price
+source (`askSame` in the autosave script, `[data-same-ask]`); only **Update all options** posts `line_to_all_options` (field, value, `was_name` for a
+rename), which sets that figure the way the option editor does (`set_line_field`, `LINE_FIELDS`) on the same line of every other option; **Just this
+one** changes nothing else. **Add it to every option** (`new_line_all` on Add another manual line, when there are 2+ options): `edit_quote_option`
+adds the line to every option through `add_manual_line` (a picked or matched Pricing Sheet item prices each). `tests/test_quote_split_all.py`.

@@ -1761,6 +1761,11 @@ class QuoteOptionService(db.Model):
         return other.service_id == self.service_id or bool(group and other.service.option_group_id == group)
 
     @property
+    def same_elsewhere_tiers(self):
+        """1.95.0: the other options with this same line item (same_line_elsewhere), by name, for the page's Update all options."""
+        return [line.option.tier for line in same_line_elsewhere(self)]
+
+    @property
     def other_options_with_service(self):
         """The quote's other options that have this Service (or another option of it) on a line."""
         option = self.option
@@ -5270,6 +5275,32 @@ def remove_draft_option(option_id):
     return redirect(back)
 
 
+def add_manual_line(option, quote, name, quantity, material, labor, markup, picked=None, matched=None, source=""):
+    """A line typed into Add another manual line, on one option: priced from a picked Pricing Sheet item (1.77.0), else typed figures on a
+    commercial quote, else from the one strong Pricing Sheet match, else it waits under Needs a price."""
+    commercial = quote.kind == "commercial"
+    line = QuoteOptionService(service_name=name, example_quantity="Pricing pending", multiplier=quantity, unit_price=0, manually_edited=True,
+                              position=len(option.lines), markup_pct=markup)
+    option.lines.append(line)               # listed under Needs a price, to be matched to the Pricing Sheet
+    if picked is not None:
+        # 1.77.0 (the user, Dec 11, 2026: "when adding line items i want to be able to see existing pricing sheet materials below
+        # to select. but if its not in the pricing sheet thats fine to"): a picked Pricing Sheet item prices the line from the sheet
+        price_line_from_item(line, picked)
+        if labor > 0 and labor != (picked.labor_hours_per_unit or 0):
+            line.labor_hours_per_unit = labor; line.unit_price = line.material_unit_price + labor * line.labor_rate_snapshot
+            if not picked.labor_hours_per_unit:
+                picked.labor_hours_per_unit = labor        # a labor time typed for an item without one is kept on the sheet
+        if commercial:
+            line.labor_rate_snapshot = quote.labor_rate; line.unit_price = line.material_unit_price + line.labor_hours_per_unit * line.labor_rate_snapshot
+    elif commercial and (material > 0 or labor > 0):
+        line.material_unit_price = material; line.labor_hours_per_unit = labor; line.labor_rate_snapshot = quote.labor_rate
+        line.unit_price = material + labor * line.labor_rate_snapshot; line.manual_priced = True; line.example_quantity = "1"
+        set_line_source(line, source, material)
+    elif matched is not None:
+        price_line_from_item(line, matched)
+    return line
+
+
 @app.route("/quote-options/<int:option_id>/edit", methods=["POST"])
 @login_required
 def edit_quote_option(option_id):
@@ -5330,30 +5361,24 @@ def edit_quote_option(option_id):
             new_quantity = float(request.form.get("new_line_quantity", "1")); new_material = float(request.form.get("new_line_material", "0")); new_labor = float(request.form.get("new_line_labor_hours", "0"))
             if new_quantity <= 0 or new_material < 0 or new_labor < 0:
                 raise ValueError
-            rate = get_labor_rate()
-            line = QuoteOptionService(service_name=new_name, example_quantity="Pricing pending", multiplier=new_quantity, unit_price=0, manually_edited=True, position=len(option.lines),
-                                      markup_pct=clean_markup(request.form.get("new_line_markup", "")))
-            option.lines.append(line)               # listed under Needs a price, to be matched to the Pricing Sheet
+            markup = clean_markup(request.form.get("new_line_markup", ""))
             picked = request.form.get("new_line_item", "")
             picked = db.session.get(PriceItem, int(picked)) if picked.isdigit() else None
-            if picked is not None and picked.active:
-                # 1.77.0 (the user, Dec 11, 2026: "when adding line items i want to be able to see existing pricing sheet materials below
-                # to select. but if its not in the pricing sheet thats fine to"): a picked Pricing Sheet item prices the line from the sheet
-                price_line_from_item(line, picked)
-                if new_labor > 0 and new_labor != (picked.labor_hours_per_unit or 0):
-                    line.labor_hours_per_unit = new_labor; line.unit_price = line.material_unit_price + new_labor * line.labor_rate_snapshot
-                    if not picked.labor_hours_per_unit:
-                        picked.labor_hours_per_unit = new_labor        # a labor time typed for an item without one is kept on the sheet
-                if commercial:
-                    line.labor_rate_snapshot = quote.labor_rate; line.unit_price = line.material_unit_price + line.labor_hours_per_unit * line.labor_rate_snapshot
-            elif commercial and (new_material > 0 or new_labor > 0):
-                line.material_unit_price = new_material; line.labor_hours_per_unit = new_labor; line.labor_rate_snapshot = quote.labor_rate
-                line.unit_price = new_material + new_labor * line.labor_rate_snapshot; line.manual_priced = True; line.example_quantity = "1"
-                set_line_source(line, request.form.get("new_line_source", ""), new_material)
-            else:
+            if picked is not None and not picked.active:
+                picked = None
+            matched = None
+            if picked is None and not (commercial and (new_material > 0 or new_labor > 0)):
                 match = sheet_matches(new_name, limit=2)
                 if match and match[0][0] >= SHEET_AUTO_SCORE and not (len(match) > 1 and match[1][0] >= SHEET_AUTO_SCORE):
-                    price_line_from_item(line, match[0][1])
+                    matched = match[0][1]
+            # 1.95.0 (the user, Dec 14, 2026: "Be able to in generate quote add an item to all options"): ticked, the same line goes on every option
+            targets = [option] + ([o for o in sorted(quote.options, key=lambda o: o.position) if o.id != option.id]
+                                  if request.form.get("new_line_all") else [])
+            for target in targets:
+                add_manual_line(target, quote, new_name, new_quantity, new_material, new_labor, markup, picked, matched,
+                                request.form.get("new_line_source", ""))
+            if len(targets) > 1:
+                quote.messages.append(QuoteMessage(role="user", content=f"Manual edit: added {new_name} to every option ({', '.join(t.tier for t in targets)})."))
     except (ValueError, IndexError):
         db.session.rollback()
         return autosave_reply("Quantities must be greater than zero; material prices, labor hours and mark-ups cannot be negative (a mark-up is at most %g%%)." % MARKUP_MAX,
@@ -14499,6 +14524,177 @@ def save_line_parts(line_id):
     return autosave_reply(None, back, f"Saved {line.service_name}'s parts for this quote: {len(rows)} part(s), ${line.total:,.2f} for this line.")
 
 
+SPLIT_PARTS_MAX = 6          # 1.95.0: a Needs a price item split into at most this many
+
+
+def missing_lines_for_key(quote, key):
+    """The unpriced lines a Needs a price card stands for, on every option (the card's grouping: the same name, or nearly)."""
+    return [line for option in quote.options for line in option.lines if line.is_missing and
+            ((normalize_item_name(line.service_name) or f"line-{line.id}") == key or
+             (not key.startswith("line-") and SequenceMatcher(None, normalize_item_name(line.service_name), key).ratio() >= .88))]
+
+
+@app.route("/quotes/<int:quote_id>/split-missing", methods=["POST"])
+@login_required
+def split_missing_item(quote_id):
+    """1.95.0 (the user, Dec 14, 2026: "Sometimes when the generate quote gives things that need a pricing sheet item it should really be a
+    couple things, you should be able to split it into 2"): a Needs a price item becomes two or more, on every option that has it, each
+    with its own name and how many go with one of the original (quantity = the original's × that). Each still needs a price; nothing is
+    priced or added to the Pricing Sheet here."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    back = url_for("quote_assistant", job_id=quote.job_id) + "#needs-price"
+    if quote.status != "draft":
+        flash("Only a draft quote can be changed here.", "error")
+        return redirect(back)
+    index = request.form.get("split", "")
+    key = request.form.get(f"key_{index}", "").strip()
+    lines = missing_lines_for_key(quote, key) if key else []
+    if not lines:
+        flash("That item is no longer waiting for a price.", "error")
+        return redirect(back)
+    parts = []
+    for name, per in zip(request.form.getlist(f"split_name_{index}"), request.form.getlist(f"split_per_{index}")):
+        name = " ".join(name.split())[:180]
+        if not name:
+            continue
+        try:
+            amount = float(str(per).strip() or 1)
+        except ValueError:
+            amount = -1
+        if not amount > 0:
+            flash(f"How many {name} go with one {lines[0].service_name} must be more than 0.", "error")
+            return redirect(back)
+        parts.append((name, amount))
+    parts = parts[:SPLIT_PARTS_MAX]
+    if len(parts) < 2:
+        flash("Type at least two items to split it into (a blank row is left out).", "error")
+        return redirect(back)
+    asked = lines[0].service_name
+    tiers = []
+    for line in lines:
+        option = line.option
+        ordered = sorted(option.lines, key=lambda l: (l.position, l.id or 0))
+        made = [QuoteOptionService(service_name=name, example_quantity="Pricing pending", multiplier=round(line.multiplier * amount, 4), unit_price=0,
+                                   manually_edited=True, markup_pct=line.markup_pct or 0) for name, amount in parts]
+        at = ordered.index(line)
+        option.lines.remove(line)
+        db.session.delete(line)
+        for new in made:
+            option.lines.append(new)
+        for position, row in enumerate(ordered[:at] + made + ordered[at + 1:]):
+            row.position = position
+        if option.tier not in tiers:
+            tiers.append(option.tier)
+    said = f"Split {asked} into " + ", ".join(f"{name}" + (f" (×{amount:g} each)" if amount != 1 else "") for name, amount in parts) + f" on {', '.join(tiers)}."
+    quote.messages.append(QuoteMessage(role="assistant", content=said + " Each still needs a price from the Pricing Sheet."))
+    db.session.commit()
+    flash(said + " Each now needs its own price below.", "success")
+    return redirect(back)
+
+
+LINE_FIELDS = {"name": "name", "quantity": "quantity", "material": "material price", "labor": "labor hours", "markup": "mark-up", "source": "price source"}
+
+
+def same_line_key(line, name=None):
+    """What makes two lines on different options "the same line item": the same Service, else the same Pricing Sheet item, else the same
+    name (for a line with neither)."""
+    if line.service_id:
+        return ("service", line.service_id)
+    if line.price_item_id:
+        return ("item", line.price_item_id)
+    return ("name", normalize_item_name(line.service_name if name is None else name))
+
+
+def same_line_elsewhere(line, was_name=None):
+    """1.95.0: the same line item on the quote's other options (one per option, the first that is the same)."""
+    option = line.option
+    if option is None or option.quote is None:
+        return []
+    key = same_line_key(line, was_name)
+    if key[0] == "name" and not key[1]:
+        return []
+    found = []
+    for other in sorted(option.quote.options, key=lambda o: o.position):
+        if other.id == option.id:
+            continue
+        match = next((l for l in other.lines if same_line_key(l) == key), None)
+        if match is not None:
+            found.append(match)
+    return found
+
+
+def set_line_field(line, field, value, quote):
+    """One of a line's figures as the option editor sets it (edit_quote_option does the same per line). ValueError when it can't be."""
+    if field == "name":
+        value = " ".join(str(value or "").split())[:180]
+        if not value:
+            raise ValueError
+        line.service_name = value
+    elif field == "quantity":
+        number = float(value)
+        if not number > 0:
+            raise ValueError
+        line.multiplier = number
+    elif field in ("material", "labor"):
+        number = float(value)
+        if not number >= 0:
+            raise ValueError
+        if field == "material":
+            line.material_unit_price = number
+        else:
+            if line.service_id and abs((line.labor_hours_per_unit or 0) - number) > 1e-9:
+                line.labor_typed_hours = number
+            line.labor_hours_per_unit = number
+        line.labor_rate_snapshot = quote.labor_rate
+        material = line.material_unit_price if line.material_unit_price is not None else line.unit_price
+        line.unit_price = (material or 0) + (line.labor_hours_per_unit or 0) * line.labor_rate_snapshot
+        if quote.kind == "commercial" and line.is_missing and ((material or 0) > 0 or (line.labor_hours_per_unit or 0) > 0):
+            line.manual_priced = True
+    elif field == "markup":
+        line.markup_pct = clean_markup(value)
+    elif field == "source":
+        set_line_source(line, str(value or ""), line.material_unit_price if line.material_unit_price is not None else line.unit_price)
+    else:
+        raise ValueError
+    line.manually_edited = True
+
+
+@app.route("/quotes/lines/<int:line_id>/to-all-options", methods=["POST"])
+@login_required
+def line_to_all_options(line_id):
+    """1.95.0 (the user, Dec 14, 2026: "Update a line item on all quote options if need be like price or labor, so when editing a line item it
+    should ask if you wanna update all options with this line item"): after a line's name, quantity, material price, labor, mark-up or price
+    source is changed, the page asks; Update all options sets that same figure on the same line item (same_line_elsewhere) of every other
+    option. Only when pressed."""
+    check_csrf()
+    line = db.get_or_404(QuoteOptionService, line_id)
+    quote = line.option.quote
+    back = url_for("quote_assistant", job_id=quote.job_id) + f"#option-{line.option.id}"
+    if quote.status != "draft":
+        return autosave_reply("Only a draft quote can be changed here.", back)
+    field = request.form.get("field", "")
+    if field not in LINE_FIELDS:
+        return autosave_reply("That can't be changed on every option.", back)
+    value = request.form.get("value", "")
+    others = same_line_elsewhere(line, request.form.get("was_name") if field == "name" else None)
+    try:
+        set_line_field(line, field, value, quote)
+        for other in others:
+            set_line_field(other, field, value, quote)
+    except ValueError:
+        db.session.rollback()
+        return autosave_reply("Quantities must be more than 0; prices, labor and mark-ups can't be negative (a mark-up is at most %g%%)." % MARKUP_MAX, back)
+    if not others:
+        db.session.commit()
+        return autosave_reply(None, back, "No other option has this line item.")
+    tiers = [other.option.tier for other in others]
+    said = f"Changed the {LINE_FIELDS[field]} of {line.service_name} on every option ({', '.join([line.option.tier] + tiers)})."
+    quote.messages.append(QuoteMessage(role="user", content="Manual edit: " + said + " Preserve this if the quote is reworked."))
+    db.session.commit()
+    return autosave_reply(None, back, said)
+
+
 @app.route("/quotes/<int:quote_id>/type-missing", methods=["POST"])
 @login_required
 def type_missing_item(quote_id):
@@ -14513,9 +14709,7 @@ def type_missing_item(quote_id):
         return redirect(back)
     index = request.form.get("typed", "")
     key = request.form.get(f"key_{index}", "").strip()
-    lines = [line for option in quote.options for line in option.lines if line.is_missing and
-             ((normalize_item_name(line.service_name) or f"line-{line.id}") == key or
-              (not key.startswith("line-") and SequenceMatcher(None, normalize_item_name(line.service_name), key).ratio() >= .88))]
+    lines = missing_lines_for_key(quote, key)
     name = request.form.get(f"typed_name_{index}", "").strip()[:180] or (lines[0].service_name if lines else "")
     qty = _num(request.form.get(f"typed_qty_{index}"))
     unit = (request.form.get(f"typed_unit_{index}", "").strip() or "ea")[:40]
