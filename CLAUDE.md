@@ -511,3 +511,13 @@ each, everybody's for `view_all_schedules`, else the person's own; presentations
 A job's page puts **Onsite inspection** first (`onsite_first`, `.onsite-first`, Start checklist as the main button) while the job is at New
 request / Assessment scheduled with no checklist, no Jobber quote and no quote with work; otherwise it stays where it was.
 `tests/test_jobs_schedule_order.py`.
+
+## The Pricing Sheet's search reads an index, never the sheet (1.93.0, the user, Dec 14, 2026: "searching something on the pricing sheet takes hours to load. ive brought this up before. why do you not fix things the first time. it should be INSTANT")
+1.79.1's fix was timed on a fast disk with small rows and passed; on the live sheet every PriceItem row carries Cooper's spec sheet (about
+1 GB) and each search still read every row twice (count + page), plus once each for the Unconfirmed count and the lists, from PythonAnywhere's
+disk. `pricing_sheet` now filters, counts and sorts `db.session.query(PriceItem.id)` on columns of the covering index `ix_price_item_find`
+(active, category, name, cooper_part_number, unit, price, labor_hours_per_unit) and the supplier numbers' `ix_supplier_part_number_find` /
+`_supplier` (supplier and part-number matches are `PriceItem.id.in_(…)`), then loads only the page's 50 rows by id (specs deferred).
+Never filter or sort that page on a column outside the index, and never select whole rows before the page is cut. The indexes are made at
+start (a busy database skips it to the next start). `tests/test_pricing_search_instant.py` measures the bytes a search reads from the file and
+checks the database's plan never walks the items' rows: a speed test must measure what is read, not only seconds on this machine's disk.
