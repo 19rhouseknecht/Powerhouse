@@ -5871,7 +5871,7 @@ def start_find_filler():
     def run():
         with app.app_context():
             try:
-                if _claim_find_filler():
+                if find_table_kind() and find_still_to_fill() and _claim_find_filler():
                     fill_find_rows(pause=0.05)
             except Exception:  # noqa: BLE001
                 db.session.rollback()
@@ -5902,17 +5902,12 @@ def find_ready():
 
 @app.before_request
 def find_table_poll():
-    """Now and then, a worker looks whether the search table is missing items and starts the background filler (never at import:
-    a worker forked after it would lose the thread)."""
+    """Now and then, a worker starts a thread that looks whether the search table is missing items and fills them (never at import:
+    a worker forked after it would lose the thread; never a query in the page's own request)."""
     if not FIND_THREADS or _FIND["running"] or time.time() - _FIND["looked"] < FIND_LOOK_EVERY or request.endpoint == "static":
         return
     _FIND["looked"] = time.time()
-    try:
-        if find_table_kind() and find_still_to_fill():
-            db.session.commit()
-            start_find_filler()
-    except Exception:  # noqa: BLE001
-        db.session.rollback()
+    start_find_filler()                                       # the thread looks (no query in the page's own request)
 
 
 def _like_word(value):
