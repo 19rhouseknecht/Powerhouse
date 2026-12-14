@@ -2621,7 +2621,27 @@ def logout():
 @login_required
 def dashboard():
     quotes = dashboard_quotes() if current_user.can("view_quoting") else None
-    return render_template("dashboard.html", service_count=Service.query.count(), quotes=quotes)
+    return render_template("dashboard.html", service_count=Service.query.count(), quotes=quotes,
+                           todays_jobs=dashboard_schedule(skip_presentations=quotes is not None), all_schedules=current_user.can("view_all_schedules"))
+
+
+def dashboard_schedule(day=None, skip_presentations=False):
+    """1.92.0 (the user, Dec 14, 2026: "jobs scheduled that day should be on dashboard as well"): every open job on today's schedule
+    (Pennsylvania), once each, earliest first, with what it is on for: [{"job", "time", "what": [...]}]. Whoever sees every schedule
+    sees everybody's day, anyone else only theirs (the schedule's own rule). A quote presentation already has its own card above when
+    the person sees quotes, so it is left out here then."""
+    day = day or pa_today()
+    rows = {}
+    for event in schedule_events(day, day, None if current_user.can("view_all_schedules") else current_user).get(day, []):
+        job = event["job"]
+        if job.status in ("completed", "declined") or job.archived_at or (skip_presentations and event["type"] == "quote"):
+            continue
+        row = rows.setdefault(job.id, {"job": job, "time": event["time"].split(" · ")[0], "what": []})
+        if event["label"] not in row["what"]:
+            row["what"].append(event["label"])
+        if not row["time"]:
+            row["time"] = event["time"].split(" · ")[0]
+    return list(rows.values())
 
 
 @app.route("/quoting/services")
@@ -7832,7 +7852,60 @@ def jobs():
     for job, job_bucket in rows:
         job.board_bucket = job_bucket
         shown_jobs.append(job)
-    return render_template("jobs.html", jobs=shown_jobs, tab=tab, counts=counts, search=search)
+    shown_jobs = order_by_schedule(shown_jobs, done=tab in ("completed", "archived"))
+    return render_template("jobs.html", jobs=shown_jobs, tab=tab, counts=counts, search=search, today=pa_today())
+
+
+def board_dates(jobs):
+    """{job id: [(when, what)]}: every day a job is on the schedule, in Pennsylvania's time: its site review, its quote presentation,
+    its run of work days (unless its visits came from Jobber, as on the schedule) and its visits not done yet. Two queries for any
+    number of jobs (the visits read only their job, time and name)."""
+    found = {job.id: [] for job in jobs}
+    ids = list(found)
+    jobber_jobs, visits = set(), []
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        jobber_jobs.update(job_id for (job_id,) in db.session.query(JobScheduleVisit.job_id).filter(JobScheduleVisit.job_id.in_(chunk), JobScheduleVisit.jobber_id != "").distinct())
+        visits += db.session.query(JobScheduleVisit.job_id, JobScheduleVisit.start_at, JobScheduleVisit.title).filter(
+            JobScheduleVisit.job_id.in_(chunk), JobScheduleVisit.start_at.isnot(None), JobScheduleVisit.completed_at.is_(None)).all()
+    for job_id, start_at, title in visits:
+        found[job_id].append((to_local(start_at), re.sub(r"\s*·\s*day \d+/\d+$", "", title or "") or "Visit"))
+    for job in jobs:
+        if job.review_at:
+            found[job.id].append((job.review_at, "Site review"))
+        if job.quote_presentation_at:
+            found[job.id].append((job.quote_presentation_at, "Quote presentation"))
+        if job.work_start_date and job.id not in jobber_jobs:
+            start_time = datetime.strptime(job.work_start_time, "%H:%M").time() if re.fullmatch(r"\d\d:\d\d", job.work_start_time or "") else datetime.min.time()
+            days = max(job.duration_days or 1, 1)
+            for offset in range(days):
+                found[job.id].append((datetime.combine(job.work_start_date + timedelta(days=offset), start_time), "Work" if days == 1 else f"Work day {offset + 1}/{days}"))
+    return found
+
+
+def order_by_schedule(jobs, done=False, today=None):
+    """1.92.0 (the user, Dec 14, 2026: "Jobs on the job screen in all tabs should be top down based on when they're scheduled"): the
+    job board in schedule order. Open tabs: what is on the schedule from today on, soonest first; then jobs whose days have all passed,
+    the most recent first; then jobs with no day, newest first. Completed and Archived: the last day each was scheduled, newest first.
+    Each job gets `board_when` (when, what, is_today, passed) for its row, the day it is sorted by, or None."""
+    today = today or pa_today()
+    dates = board_dates(jobs)
+    keyed = []
+    for job in jobs:
+        days = sorted(dates.get(job.id, []), key=lambda d: d[0])
+        coming = [d for d in days if d[0].date() >= today]
+        pick = (coming[0] if coming and not done else days[-1]) if days else None
+        job.board_when = {"when": pick[0], "what": pick[1], "is_today": pick[0].date() == today, "passed": pick[0].date() < today} if pick else None
+        stamp = (job.updated_at or job.created_at).timestamp() if (job.updated_at or job.created_at) else 0
+        if pick is None:
+            key = (2, -stamp)
+        elif done or pick[0].date() < today:
+            key = (1, -pick[0].timestamp(), -stamp)
+        else:
+            key = (0, pick[0].timestamp(), -stamp)
+        keyed.append((key, job))
+    keyed.sort(key=lambda pair: pair[0])
+    return [job for _, job in keyed]
 
 
 def job_bucket_sql():

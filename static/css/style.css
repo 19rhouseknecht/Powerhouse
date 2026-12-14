@@ -513,7 +513,7 @@ body:has(.client-presentation) .topbar, body:has(.client-presentation) .sidebar 
   .contact-grid, .job-detail-grid { grid-template-columns: 1fr; }.job-summary { position: static; }.client-contact { display: none; }.job-stage { width: 170px; }.calendar-day { min-height: 105px; padding: 5px; }.calendar-event small { display: none; }
 }
 @media (max-width: 620px) {
-  .contact-grid { grid-template-columns: 1fr; }.client-row { gap: 10px; }.job-count { display: none; }.job-row { align-items: flex-start; }.job-stage, .job-next { display: none; }.calendar-legend { display: none; }.calendar { display: none; }.mobile-agenda { display: grid; gap: 14px; }.mobile-agenda section { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 13px; }.mobile-agenda h3 { margin: 0 0 9px; font-size: 13px; }.mobile-agenda .calendar-event { margin-top: 5px; padding: 9px; }.mobile-agenda .calendar-event strong, .mobile-agenda .calendar-event span, .mobile-agenda .calendar-event small { display: block; font-size: 10px; }.calendar-toolbar { flex-wrap: wrap; }.calendar-toolbar h2 { min-width: 145px; }.client-title { align-items: flex-start; }.client-avatar.large { width: 48px; height: 48px; }
+  .contact-grid { grid-template-columns: 1fr; }.client-row { gap: 10px; }.job-count { display: none; }.job-row { align-items: flex-start; }.job-stage { display: none; }.calendar-legend { display: none; }.calendar { display: none; }.mobile-agenda { display: grid; gap: 14px; }.mobile-agenda section { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 13px; }.mobile-agenda h3 { margin: 0 0 9px; font-size: 13px; }.mobile-agenda .calendar-event { margin-top: 5px; padding: 9px; }.mobile-agenda .calendar-event strong, .mobile-agenda .calendar-event span, .mobile-agenda .calendar-event small { display: block; font-size: 10px; }.calendar-toolbar { flex-wrap: wrap; }.calendar-toolbar h2 { min-width: 145px; }.client-title { align-items: flex-start; }.client-avatar.large { width: 48px; height: 48px; }
 }
 
 /* Guided application tour — steps are centralized in static/js/tour.js. */
@@ -2633,7 +2633,7 @@ dialog.older-version h2 { color:#e0a03c; letter-spacing:.02em; }
 .job-kind-pill.is-unsaid { background:transparent; border:1px dashed #6b7280; color:var(--muted); text-decoration:none; }
 /* 1.91.0: reviewed quotes on the dashboard, Recently quoted */
 .dash-quotes { display:flex; flex-direction:column; gap:16px; margin-bottom:18px; }
-.dash-quote-cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:16px; }
+.dash-quote-cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap:16px; }
 .dq-list { display:flex; flex-direction:column; gap:0; }
 .dq-count { margin-left:6px; padding:1px 8px; border-radius:999px; background:#2a2f3a; color:#cfd6e4; font-size:12px; font-style:normal; vertical-align:2px; }
 .dq-row, .dash-present { display:flex; align-items:center; gap:12px; padding:10px 2px; border-bottom:1px solid #302c29; }
@@ -2652,3 +2652,30 @@ dialog.older-version h2 { color:#e0a03c; letter-spacing:.02em; }
 .dash-present-time { min-width:84px; font-size:18px; font-weight:700; color:#f5b84a; }
 .presentation-controls .is-reviewed { color:#8fd19e; }
 @media (max-width:620px) { .dq-row, .dash-present { flex-direction:column; align-items:stretch; } .dq-acts { justify-content:flex-start; } .dq-day { flex-wrap:wrap; } }
+
+/* 1.92.0: the job board in schedule order; a row never wider than the screen (the list was a grid sized to the longest address) */
+.client-list, .job-board-list { grid-template-columns: minmax(0, 1fr); }
+.client-row, .job-row { min-width: 0; max-width: 100%; }
+.job-row-main strong { overflow-wrap: anywhere; }
+.board-order-note { margin: -6px 0 12px; font-size: 12px; }
+.job-next strong em { font-style: normal; font-weight: 500; color: var(--muted); font-size: 12px; }
+.job-next.is-today strong { color: #f5b84a; }
+@media (max-width: 620px) {
+  .job-row { flex-wrap: wrap; row-gap: 6px; }
+  .job-row-main { flex: 1 1 calc(100% - 60px); }
+  .job-next { order: 5; width: auto; flex: 1 1 100%; flex-direction: row; align-items: baseline; gap: 8px; text-align: left; padding-left: 19px; }
+  .job-next strong { font-size: 13px; }
+}
+/* 1.92.0: today's schedule on the dashboard */
+.dash-sched-time { min-width: 84px; font-size: 15px; font-weight: 700; color: #f5b84a; }
+.dash-sched-what { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; }
+.dash-sched-what em { font-style: normal; font-size: 11px; padding: 1px 8px; border-radius: 999px; background: #2a2f3a; color: #cfd6e4; }
+.dash-sched-row > div:nth-child(2) { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dash-sched-row span, .dash-sched-row small { color: var(--muted); font-size: 13px; }
+.dash-sched-row { display: flex; align-items: center; gap: 12px; padding: 10px 2px; border-bottom: 1px solid #302c29; }
+.dash-sched-row:last-child { border-bottom: 0; }
+@media (max-width: 620px) { .dash-sched-row { flex-direction: column; align-items: stretch; } }
+/* 1.92.0: a new job's first step, the on-site checklist, at the top of its page */
+.onsite-first { border-color: #a16207; }
+.onsite-first .section-title .btn { white-space: nowrap; }
+.dash-schedule { margin-bottom: 16px; }
