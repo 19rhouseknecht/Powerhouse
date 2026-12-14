@@ -1024,6 +1024,10 @@ class OnsiteInspection(db.Model):
     findings_json = db.Column(db.Text, nullable=False, default="{}")
     observations = db.Column(db.Text, nullable=False, default="")
     client_priorities = db.Column(db.Text, nullable=False, default="")
+    # 1.98.0 (the user, Dec 14, 2026: "On site checklist needs to be a step by step process"): the walkthrough's own steps
+    client_wants = db.Column(db.Text, nullable=False, default="")      # 1. what does the client want done
+    client_why = db.Column(db.Text, nullable=False, default="")        # 2. why do they want it done
+    challenges = db.Column(db.Text, nullable=False, default="")        # 4. what about what they want may be a challenge
     ai_tip = db.Column(db.Text, nullable=False, default="")
     home_age = db.Column(db.String(20), nullable=False, default="unknown")
     top_sellers_json = db.Column(db.Text, nullable=False, default="[]")
@@ -1618,6 +1622,7 @@ class QuoteOption(db.Model):
     manual_total_override = db.Column(db.Float, nullable=True)
     manual_total_base = db.Column(db.Float, nullable=True)          # 1.63.1: what the lines added up to when that price was typed
     lighting_json = db.Column(db.Text, nullable=False, default="")          # this option's lighting layout (room, fixture, positions)
+    tier_diff_json = db.Column(db.Text, nullable=True)      # 1.98.0: {"text", "for", "by"}: one sentence, what this option adds over the one below
     # 1.77.0 (the user, Dec 11, 2026: "keep all services even the ones i manually add at the top of the option"): Service lines first
     lines = db.relationship("QuoteOptionService", backref="option", cascade="all, delete-orphan",
                             order_by=lambda: [QuoteOptionService.service_id.is_(None), QuoteOptionService.position])
@@ -1664,6 +1669,35 @@ class QuoteOption(db.Model):
             return json.loads(self.bullets_json)
         except (TypeError, json.JSONDecodeError):
             return []
+
+    @property
+    def below(self):
+        """1.98.0: the option one tier down (the next cheaper one), None for the lowest."""
+        ordered = sorted(self.quote.options, key=lambda o: o.position or 0)
+        at = ordered.index(self) if self in ordered else 0
+        return ordered[at - 1] if at > 0 else None
+
+    @property
+    def bullet_marks(self):
+        """1.98.0: [(line item, new)]: new = the option below doesn't have that line item (the presentation highlights it)."""
+        below = self.below
+        if below is None:
+            return [(b, False) for b in self.bullets]
+        theirs = {bullet_key(b) for b in below.bullets}
+        return [(b, bool(bullet_key(b)) and bullet_key(b) not in theirs) for b in self.bullets]
+
+    @property
+    def tier_diff(self):
+        try:
+            value = json.loads(self.tier_diff_json or "{}")
+            return value if isinstance(value, dict) else {}
+        except ValueError:
+            return {}
+
+    @property
+    def tier_diff_text(self):
+        """The sentence the client reads under the option's name (none for the lowest option unless someone typed one)."""
+        return str(self.tier_diff.get("text") or "").strip()
 
     @property
     def lines_total(self):
@@ -2541,7 +2575,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "kohler_upload":"view_pricing", "kohler_review":"view_pricing", "kohler_apply":"view_pricing", "paste_list":"view_pricing", "paste_review":"view_pricing", "paste_apply":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting", "resize_line_generator":"view_quoting", "make_generator_size":"view_services",
-        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "mark_quote_reviewed":"view_quoting", "unmark_quote_reviewed":"view_quoting", "set_presentation_day":"view_quoting", "recent_quotes":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "residential_plans_save":"view_jobs", "new_quote_version":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "mark_quote_reviewed":"view_quoting", "unmark_quote_reviewed":"view_quoting", "set_presentation_day":"view_quoting", "recent_quotes":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "residential_plans_save":"view_jobs", "new_quote_version":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "write_tier_differences":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -6472,7 +6506,9 @@ def quote_memory_parts(quote):
                                             *("Said: " + a for a in asked)]))[:4000]
     inspection = OnsiteInspection.query.filter_by(job_id=job.id).order_by(OnsiteInspection.updated_at.desc()).first() if job else None
     if inspection:
-        seen = "; ".join(filter(None, [str(inspection.observations or "").strip(), str(inspection.client_priorities or "").strip()]))
+        seen = "; ".join(filter(None, [str(inspection.client_wants or "").strip(), str(inspection.client_why or "").strip(),
+                                       str(inspection.observations or "").strip(), str(inspection.client_priorities or "").strip(),
+                                       str(inspection.challenges or "").strip()]))
         if seen:
             request_text = (request_text + "\nSite visit: " + seen)[:4500]
     produced, wording = [], []
@@ -6771,6 +6807,10 @@ def edit_saved_quote(quote_id):
                 option.bullets_json = json.dumps(bullets)
                 set_typed_price(option, final_price)
                 option.manually_edited = True
+            for option in quote.options:            # 1.98.0: a sentence typed or changed here is the office's
+                typed = request.form.get(f"option_diff_{option.id}")
+                if typed is not None and _same_text(typed) != _same_text(request.form.get(f"option_diff_was_{option.id}", "")):
+                    save_tier_diff(option, " ".join(typed.split()), "office")
             found = [line.strip(" -•") for line in request.form.get("observations_found", "").splitlines() if line.strip(" -•")]
             plan = [line.strip(" -•") for line in request.form.get("observations_plan", "").splitlines() if line.strip(" -•")]
             if "observations_found" in request.form:
@@ -6793,7 +6833,7 @@ def edit_saved_quote(quote_id):
                 return redirect(url_for("edit_saved_quote", quote_id=quote.id) + f"#option-{target.id}")
             db.session.commit()
             flash(f"Saved your changes and removed {name}.", "success")
-            return redirect(url_for("edit_saved_quote", quote_id=quote.id))
+            return redirect(url_for("edit_saved_quote", quote_id=quote.id, diffs=1))
         if then == "add" or then.startswith("duplicate-"):
             if len(quote.options) >= MAX_OPTIONS:
                 db.session.rollback()
@@ -6806,11 +6846,11 @@ def edit_saved_quote(quote_id):
         db.session.commit()
         if added:
             flash(f"Saved your changes and added {added.tier}: change its name, line items and price, then Save.", "success")
-            return redirect(url_for("edit_saved_quote", quote_id=quote.id) + f"#option-{added.id}")
+            return redirect(url_for("edit_saved_quote", quote_id=quote.id, diffs=1) + f"#option-{added.id}")
         flash(f"Saved manual wording and pricing for quote version {quote.revision}.", "success")
         if followed:
             flash("The same line item was also changed on " + ", ".join(followed) + ".", "success")
-        return redirect(url_for("quote_presentation", quote_id=quote.id))
+        return redirect(url_for("quote_presentation", quote_id=quote.id, diffs=1))   # 1.98.0: the page asks Caden for the sentences
     return render_template("quote_manual_edit.html", quote=quote)
 
 
@@ -7061,6 +7101,123 @@ def beautify_quote_lines(quote_id):
     context = " · ".join(request.form.get(k, "")[:200] for k in ("tier", "title", "description") if request.form.get(k))
     rewritten, how = beautify_lines([str(x) for x in lines if str(x).strip()], context)
     return jsonify({"lines": rewritten, "how": how})
+
+
+# ---------------- What each option adds over the one below (1.98.0) ----------------
+# The user, Dec 14, 2026: "Within manual editing of a quote Add descriptions one sentence within the option highlighting the differences
+# from the tier above it. Highlight the differences in the list. AI should do this after manual changes are saved."
+# Read as: each option says, in one sentence, what it adds or upgrades over the next tier down ("Everything in Silver, plus ..."), and
+# its line items the tier down doesn't have are highlighted. Caden writes the sentences after the manual editor is saved: the saved
+# page asks for them (one AI call, never on the save itself, so saving stays instant); a sentence the office typed is kept until the
+# line items change.
+TIER_DIFF_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["options"],
+                    "properties": {"options": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                                                                           "required": ["id", "sentence"],
+                                                                           "properties": {"id": {"type": "integer"}, "sentence": {"type": "string"}}}}}}
+TIER_DIFF_RULES = """For each option of a homeowner's electrical proposal, write ONE sentence (at most 30 words) the homeowner reads under the
+option's name, saying what this option adds or upgrades over the option one tier down (named in "below").
+- When it has everything the tier down has, start "Everything in <below>, plus" and name what it adds.
+- When it swaps something for a better one, say what is upgraded.
+- Only things in the two lists; never invent work, never a price, no acronyms or trade names, no pressure, one sentence, ending with a period.
+Return one sentence for every id you were given."""
+TIER_DIFF_TIMEOUT = 45
+TIER_DIFF_CHARS = 300
+
+
+def bullet_key(text):
+    """A line item as compared between options: lower case, letters and digits only."""
+    return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))
+
+
+def _client_bullets(option):
+    return [b for b in option.bullets if "craftsmanship warrant" not in str(b).lower()]
+
+
+def tier_diff_signature(option):
+    """What a sentence was written for: this option's line items and the tier down's (its name too)."""
+    below = option.below
+    raw = json.dumps([[bullet_key(b) for b in _client_bullets(option)],
+                      [below.tier, [bullet_key(b) for b in _client_bullets(below)]] if below else None])
+    return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+
+def tier_diff_due(option):
+    """True when the option's sentence is missing or was written for other line items (an option with a tier down only)."""
+    if option.below is None:
+        return False
+    return option.tier_diff.get("for") != tier_diff_signature(option)
+
+
+def tier_diffs_due(quote):
+    return [o for o in sorted(quote.options, key=lambda o: o.position or 0) if tier_diff_due(o)]
+
+
+def tier_diff_by_rules(option):
+    """Without the AI: "Everything in Silver, plus a, b and c." from the line items the tier down doesn't have."""
+    below = option.below
+    if below is None:
+        return ""
+    added = [b for b, new in option.bullet_marks if new and "craftsmanship warrant" not in str(b).lower()]
+    if not added:
+        return ""
+    words = [a[:1].lower() + a[1:] if a[:2] != a[:2].upper() else a for a in (x.strip().rstrip(".") for x in added[:4])]
+    listed = words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+    more = " and more" if len(added) > 4 else ""
+    return f"Everything in {below.tier}, plus {listed}{more}."[:TIER_DIFF_CHARS]
+
+
+def write_tier_diffs(asked):
+    """{option id: sentence} for the options asked ([{id, tier, bullets, below, below_bullets, new}]): ONE AI call, else by rules (None)."""
+    if not asked or OpenAI is None or not os.environ.get("OPENAI_API_KEY"):
+        return None
+    try:
+        response = ask_quote_model(OpenAI(max_retries=0), instructions=TIER_DIFF_RULES, input=json.dumps({"options": asked}),
+                                   timeout=TIER_DIFF_TIMEOUT,
+                                   text={"format": {"type": "json_schema", "name": "powerhouse_tier_diffs", "schema": TIER_DIFF_SCHEMA, "strict": True}})
+        found = (_json_or_none(response) or {}).get("options")
+    except Exception:  # noqa: BLE001
+        app.logger.exception("Writing what each option adds failed; using the rule-based sentence")
+        return None
+    wanted = {a["id"] for a in asked}
+    out = {}
+    for row in found if isinstance(found, list) else []:
+        if isinstance(row, dict) and row.get("id") in wanted:
+            text = plain_terms(" ".join(str(row.get("sentence") or "").split()))[:TIER_DIFF_CHARS]
+            if text and not re.search(r"\$\s?\d", text):
+                out[row["id"]] = text if text.endswith((".", "!")) else text + "."
+    return out
+
+
+def save_tier_diff(option, text, by):
+    option.tier_diff_json = json.dumps({"text": str(text or "").strip()[:TIER_DIFF_CHARS], "for": tier_diff_signature(option), "by": by})
+
+
+app.jinja_env.globals["tier_diffs_due"] = tier_diffs_due
+
+
+@app.route("/quotes/<int:quote_id>/tier-differences", methods=["POST"])
+@login_required
+def write_tier_differences(quote_id):
+    """The saved quote's pages ask for this after a manual save: Caden writes each due option's sentence (JSON {sentences, how})."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    due = tier_diffs_due(quote) if quote.status == "confirmed" else []
+    asked = [{"id": o.id, "tier": o.tier, "bullets": _client_bullets(o)[:20], "below": o.below.tier,
+              "below_bullets": _client_bullets(o.below)[:20],
+              "new": [b for b, new in o.bullet_marks if new][:20]} for o in due]
+    signatures = {o.id: tier_diff_signature(o) for o in due}
+    db.session.commit()                       # never hold the database while the AI thinks
+    found = write_tier_diffs(asked)
+    how = "ai" if found is not None else "rules"
+    sentences = {}
+    for option in tier_diffs_due(quote) if due else []:
+        if signatures.get(option.id) != tier_diff_signature(option):
+            continue                          # changed while Caden was writing: the next save asks again
+        text = (found or {}).get(option.id) or tier_diff_by_rules(option)
+        save_tier_diff(option, text, how if (found or {}).get(option.id) else "rules")
+        sentences[option.id] = {"text": option.tier_diff_text, "below": option.below.tier}
+    db.session.commit()
+    return jsonify({"sentences": {str(k): v for k, v in sentences.items()}, "how": how})
 
 
 # ---------------- Payment terms, invoices and the client's link (1.57.0) ----------------
@@ -8167,12 +8324,21 @@ def onsite_checklist():
     return render_template("onsite_checklist_select.html", jobs=jobs)
 
 
+# 1.98.0 (the user, Dec 14, 2026: "On site checklist needs to be a step by step process, what does the client want done. Why do they
+# want it done, Move to checklist for additional things / help build options, what did you observe about what the client wanted that
+# will maybe be a challenge"): the walkthrough is these steps in order, one on screen at a time, all saved by the same form.
+ONSITE_STEPS = [("want", "What they want done"), ("why", "Why they want it"), ("more", "The checklist"), ("challenge", "Challenges")]
+ONSITE_STEP_KEYS = {key for key, _ in ONSITE_STEPS}
+
+
 @app.route("/sales/onsite-checklist/<int:job_id>")
 @login_required
 def onsite_checklist_job(job_id):
     job = db.get_or_404(Job, job_id)
     inspection = OnsiteInspection.query.filter_by(job_id=job.id).order_by(OnsiteInspection.updated_at.desc()).first()
-    return render_template("onsite_checklist.html", job=job, inspection=inspection, checklist=ONSITE_CHECKLIST, findings=inspection.findings if inspection else {}, top_sellers=TOP_SELLER_OPPORTUNITIES, api_ready=bool(os.environ.get("OPENAI_API_KEY")))
+    step = request.args.get("step", "")
+    return render_template("onsite_checklist.html", job=job, inspection=inspection, checklist=ONSITE_CHECKLIST, findings=inspection.findings if inspection else {}, top_sellers=TOP_SELLER_OPPORTUNITIES, api_ready=bool(os.environ.get("OPENAI_API_KEY")),
+                           steps=ONSITE_STEPS, step=step if step in ONSITE_STEP_KEYS else ONSITE_STEPS[0][0])
 
 
 @app.route("/sales/onsite-checklist/<int:job_id>/save", methods=["POST"])
@@ -8190,6 +8356,9 @@ def save_onsite_checklist(job_id):
     inspection.findings_json = json.dumps({key: values for key, values in findings.items() if values})
     inspection.observations = request.form.get("observations", "").strip()
     inspection.client_priorities = request.form.get("client_priorities", "").strip()
+    for field in ("client_wants", "client_why", "challenges"):          # 1.98.0: the walkthrough's steps
+        if field in request.form:
+            setattr(inspection, field, request.form.get(field, "").strip())
     home_age = request.form.get("home_age", "unknown")
     inspection.home_age = home_age if home_age in {"older", "newer", "unknown"} else "unknown"
     selected_top_sellers = [item for item in request.form.getlist("top_seller") if item in TOP_SELLER_OPPORTUNITIES]
@@ -8210,8 +8379,9 @@ def save_onsite_checklist(job_id):
     if not inspection.ai_tip:
         inspection.ai_tip = generate_inspection_tip(job)
     db.session.commit()
-    flash(f"Saved {inspection.checked_count} onsite finding(s) to job #{job.job_number}.", "success")
-    return redirect(url_for("onsite_checklist_job", job_id=job.id))
+    flash(f"Saved the site visit ({inspection.checked_count} checklist item(s)) to job #{job.job_number}.", "success")
+    step = request.form.get("step", "")
+    return redirect(url_for("onsite_checklist_job", job_id=job.id, step=step) if step in ONSITE_STEP_KEYS else url_for("onsite_checklist_job", job_id=job.id))
 
 
 @app.route("/sales/inspection-photos/<path:filename>")
@@ -12757,6 +12927,8 @@ def observation_facts(quote):
     scope = quote.scope or {}
     return {"request": job.description or job.title, "home_age": inspection.home_age if inspection else "",
             "technician_observations": inspection.observations if inspection else "", "client_priorities": inspection.client_priorities if inspection else "",
+            "client_wants": inspection.client_wants if inspection else "", "client_why": inspection.client_why if inspection else "",
+            "challenges": inspection.challenges if inspection else "",
             "checked_on_site": checked[:40], "site": scope.get("site", ""), "assumptions": scope.get("assumptions", [])[:8],
             "options": [{"tier": o.tier, "title": o.title, "description": o.description, "bullets": o.bullets[:8]} for o in sorted(quote.options, key=lambda o: o.position)]}
 
@@ -13429,8 +13601,10 @@ def build_ai_quote_response(job, quote):
     tiers = quote_tiers(getattr(quote, "option_count", 6))
     agent = AiAgent.query.filter(db.func.lower(AiAgent.name) == "caden", AiAgent.active.is_(True)).first()
     inspection = OnsiteInspection.query.filter_by(job_id=job.id).order_by(OnsiteInspection.updated_at.desc()).first() if getattr(job, "id", None) else None
-    site = {"home_age": inspection.home_age, "checked": inspection.findings, "observed": inspection.observations,
-            "client_priorities": inspection.client_priorities, "top_sellers": inspection.top_sellers} if inspection else "No site visit saved."
+    site = {"client_wants": inspection.client_wants, "why_they_want_it": inspection.client_why,
+            "home_age": inspection.home_age, "checked": inspection.findings, "observed": inspection.observations,
+            "client_priorities": inspection.client_priorities, "challenges_to_plan_for": inspection.challenges,
+            "top_sellers": inspection.top_sellers} if inspection else "No site visit saved."
     lighting_note = ("LIGHTING: the app lays out this room's lights itself (the fixture, how many, and the wire and connectors). Do not list the "
                      "light fixtures, wire or cable connectors; list the switches or dimmers and anything else the lights need. Never ask about the "
                      "number of lights or which light to use.\n") if getattr(quote, "lighting_room", None) else ""
@@ -13503,6 +13677,15 @@ ground, conduit and gas pipe sizes it lists, the pad, the rip-out of an old unit
     return result
 
 
+def _visit_words(job):
+    """1.98.0: what the newest site visit says the client wants, why, and what may be hard (for the tip)."""
+    visit = OnsiteInspection.query.filter_by(job_id=job.id).order_by(OnsiteInspection.updated_at.desc()).first() if getattr(job, "id", None) else None
+    if not visit:
+        return []
+    return [("The client wants", (visit.client_wants or "")[:600]), ("Why", (visit.client_why or "")[:400]),
+            ("May be a challenge", (visit.challenges or "")[:600])]
+
+
 def generate_inspection_tip(job):
     fallback = "Start with the requested work, then check service and panel capacity, required protection, grounding, nearby wiring condition, and any related areas the client may not realize are affected."
     if OpenAI is None or not os.environ.get("OPENAI_API_KEY"):
@@ -13511,7 +13694,8 @@ def generate_inspection_tip(job):
         response = OpenAI().responses.create(
             model=os.environ.get("OPENAI_MODEL", "gpt-5-mini"),
             instructions="You are Caden, Power House Electrical Solutions' onsite sales assistant. Give one concise, practical inspection tip for an electrician. Focus on safety, related systems, useful client questions, and scope dependencies. Do not diagnose unseen conditions, invent code violations, mention prices, or pressure a sale. Keep it under 90 words.",
-            input=f"Job title: {job.title}\nClient request: {job.description}\nWork address: {job.job_address}",
+            input=f"Job title: {job.title}\nClient request: {job.description}\nWork address: {job.job_address}" + "".join(
+                f"\n{label}: {value}" for label, value in _visit_words(job) if value),
         )
         return response.output_text.strip() or fallback
     except Exception:
@@ -16771,8 +16955,9 @@ def caleb_run_tool(name, args, user):
                                      "total": round(option.total, 2) if prices else "hidden for this role",
                                      "chosen": bool(job.material_order and job.material_order.quote_option_id == option.id)}
                                     for option in quote.options]} for quote in job.quotes[:4]],
-            "site_visits": [{"date": visit.updated_at.strftime("%Y-%m-%d"), "observations": visit.observations[:1500],
-                             "client_priorities": visit.client_priorities[:800]} for visit in job.inspections[:3]],
+            "site_visits": [{"date": visit.updated_at.strftime("%Y-%m-%d"), "client_wants": (visit.client_wants or "")[:800],
+                             "client_why": (visit.client_why or "")[:600], "observations": visit.observations[:1500],
+                             "client_priorities": visit.client_priorities[:800], "challenges": (visit.challenges or "")[:800]} for visit in job.inspections[:3]],
             "generator_sizings": [sizing.summary for sizing in job.generator_sizings[:3]],
             "page": url_for("job_detail", job_id=job.id),
         })
@@ -17524,6 +17709,10 @@ with app.app_context():
     add_column_if_missing("ai_agent", "prompt", "TEXT NOT NULL DEFAULT ''")
     add_column_if_missing("onsite_inspection", "home_age", "TEXT NOT NULL DEFAULT 'unknown'")
     add_column_if_missing("onsite_inspection", "top_sellers_json", "TEXT NOT NULL DEFAULT '[]'")
+    add_column_if_missing("onsite_inspection", "client_wants", "TEXT NOT NULL DEFAULT ''")    # 1.98.0
+    add_column_if_missing("onsite_inspection", "client_why", "TEXT NOT NULL DEFAULT ''")      # 1.98.0
+    add_column_if_missing("onsite_inspection", "challenges", "TEXT NOT NULL DEFAULT ''")      # 1.98.0
+    add_column_if_missing("quote_option", "tier_diff_json", "TEXT")                           # 1.98.0
     add_column_if_missing("quote", "option_count", "INTEGER NOT NULL DEFAULT 6")
     add_column_if_missing("quote", "ai_snapshot_json", "TEXT NOT NULL DEFAULT ''")
     add_column_if_missing("quote", "travel_minutes_snapshot", "FLOAT NOT NULL DEFAULT 0")

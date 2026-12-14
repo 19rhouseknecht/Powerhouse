@@ -1,0 +1,21 @@
+{# 1.98.0: after a manual save, ask Caden for each option's "what's different" sentence once; fill it in where it shows #}
+<script>(function () {
+  var box = document.querySelector('[data-tier-diffs]');
+  if (!box) return;
+  var body = new FormData(); body.append('csrf_token', '{{ csrf_token() }}');
+  document.querySelectorAll('[data-tier-diff]').forEach(function (el) { if (el.tagName === 'TEXTAREA' && !el.value) el.placeholder = 'Caden is writing this…'; });
+  fetch(box.dataset.tierDiffs, {method: 'POST', body: body, credentials: 'same-origin'}).then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
+    if (!data || !data.sentences) return;
+    Object.keys(data.sentences).forEach(function (id) {
+      var text = data.sentences[id].text;
+      document.querySelectorAll('[data-tier-diff="' + id + '"]').forEach(function (el) {
+        if (el.tagName === 'TEXTAREA') {
+          if (document.activeElement === el || el.value !== (el.dataset.was || el.defaultValue)) return;   // being typed in: leave it
+          el.value = text; el.defaultValue = text;
+          var was = el.parentNode.querySelector('input[name^="option_diff_was_"]'); if (was) was.value = text;
+        } else { el.textContent = text; el.hidden = !text; }
+      });
+    });
+    box.removeAttribute('data-tier-diffs');
+  }).catch(function () {});
+})();</script>
