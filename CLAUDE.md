@@ -521,3 +521,17 @@ disk. `pricing_sheet` now filters, counts and sorts `db.session.query(PriceItem.
 Never filter or sort that page on a column outside the index, and never select whole rows before the page is cut. The indexes are made at
 start (a busy database skips it to the next start). `tests/test_pricing_search_instant.py` measures the bytes a search reads from the file and
 checks the database's plan never walks the items' rows: a speed test must measure what is read, not only seconds on this machine's disk.
+
+## The quote's Find it box reads a search table (1.94.0, the user, Dec 14, 2026: "when searching for pricing sheet items on generate quote where it wants me to fill it in. that search takes half an hour for any items to appear. this needs to be instant")
+`find_pricing_items` (Needs a price's Find it, the manual line picker, a job's materials, the Service form) searched name, part number, category and
+`specs_json` with LIKE, reading every item's row (Cooper's spec sheets, ~1 GB live) on every search. It now searches `price_item_find` (one row per
+item, rowid = its id: `find_text` = name, Cooper and supplier part numbers with and without dashes, category, the sizes found in the name and specs,
+then the specs' values, lowercased, at most `FIND_TEXT_MAX`; plus name, part, category, price, active, unconfirmed, name_len): FTS5 with the trigram
+tokenizer where SQLite has it (`text LIKE '%box%'` reads the index), else a plain small table (`make_find_table`, `find_table_kind`).
+`find_sheet_candidates` / `find_sheet_exact` (the indexed `dup_key`, `part_key`) give light rows to `rank_sheet_search`; only the 20 shown are
+loaded, specs deferred. The table is kept by the ORM (`_find_after_flush`: an item added, changed in `FIND_FIELDS` or removed, or a supplier part
+number, refreshes its row in the same transaction); a bulk UPDATE must call `refresh_find_rows(ids)` (move-selected does). Items not in it yet
+(id above Setting `price_find_upto`) are filled by the search when few (`FIND_SYNC_GAP`), else in the background (`start_find_filler`, one worker
+by `price_find_claim`, started from `find_table_poll`, never at import) while searches read the sheet the old way; items changed while an older
+build ran are refreshed after start (`price_find_checked` → `price_find_stale_from`, index `ix_price_item_updated_at`). Never search the items'
+rows or specs from a search box again. `tests/test_quote_find_instant.py` measures the bytes a search reads and the plan.

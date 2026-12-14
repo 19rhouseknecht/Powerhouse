@@ -35,6 +35,8 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from sqlalchemy import text
 from sqlalchemy import event as sa_event
+from sqlalchemy import inspect as sa_inspect
+from types import SimpleNamespace
 import httpx
 from bs4 import BeautifulSoup
 from cryptography.fernet import Fernet, InvalidToken
@@ -5655,6 +5657,323 @@ def rank_sheet_search(typed, items):
     return sorted(items, key=score)
 
 
+# 1.94.0 (the user, Dec 14, 2026: "when searching for pricing sheet items on generate quote ... that search takes half an hour for any
+# items to appear. this needs to be instant"): the quote's Find it box (find_pricing_items) searched every item's name, part number,
+# category AND Cooper's specs with LIKE, which read every row of the sheet (Cooper's spec sheets, ~1 GB on the live site) for every
+# search. It now searches `price_item_find`: one small row per item (its name, part numbers, supplier part numbers, category, the sizes
+# and a short piece of its specs, lowercased), a full-text index of three-letter pieces (SQLite FTS5 trigram, so `text LIKE '%box%'`
+# reads the index, not the rows) where this SQLite has it, else a plain small table. Kept by the ORM (`_find_after_flush`: every
+# item or supplier part number added, changed or removed refreshes its row in the same transaction), filled once in the background
+# (`fill_find_rows`, `price_find_upto`), and refreshed after a rollback-and-forward (`price_find_checked`, `price_find_stale_from`).
+FIND_TEXT_MAX = 600            # characters of an item's search text (name, parts and sizes first, then its specs)
+FIND_SYNC_GAP = 2000           # a search fills up to this many items not in the table yet itself; more go to the background filler
+FIND_BATCH = 400               # items filled per transaction in the background
+FIND_FIELDS = ("name", "cooper_part_number", "category", "price", "active", "specs_json")
+FIND_THREADS = True            # tests switch the background filler off and fill by hand
+FIND_LOOK_EVERY = 60           # seconds between a worker's looks for items still to fill
+_FIND = {"kind": None, "looked": 0.0, "running": False}
+SIZE_IN_TEXT = re.compile(r"\d+(?:\.\d+)?\s*(?:in\.?|inch(?:es)?|\"|''|”|-?in)?\s*(?:x|×|by)\s*\d+(?:\.\d+)?"
+                          r"(?:\s*(?:in\.?|inch(?:es)?|\"|''|”|-?in)?\s*(?:x|×|by)\s*\d+(?:\.\d+)?)?", re.IGNORECASE)
+
+
+def find_table_kind(refresh=False):
+    """'fts' (FTS5 trigram), 'plain', or '' when the table is not there (then every search reads the sheet as before)."""
+    if _FIND["kind"] is None or refresh:
+        try:
+            row = db.session.execute(text("SELECT sql FROM sqlite_master WHERE name = 'price_item_find'")).first()
+        except Exception:  # noqa: BLE001
+            return ""
+        _FIND["kind"] = "" if row is None else ("fts" if "fts5" in (row[0] or "").lower() else "plain")
+    return _FIND["kind"]
+
+
+def make_find_table():
+    """The search table, made once: FTS5 with the trigram tokenizer when this SQLite has it (3.34+), else a plain table."""
+    if find_table_kind(refresh=True):
+        return _FIND["kind"]
+    try:
+        db.session.execute(text("CREATE VIRTUAL TABLE price_item_find USING fts5(text, name UNINDEXED, part UNINDEXED, category UNINDEXED, "
+                                "price UNINDEXED, active UNINDEXED, unconfirmed UNINDEXED, name_len UNINDEXED, tokenize = 'trigram')"))
+        db.session.execute(text("SELECT rowid FROM price_item_find WHERE text LIKE '%abc%' LIMIT 1")).all()
+        db.session.commit()
+    except Exception:  # noqa: BLE001
+        db.session.rollback()
+        try:
+            db.session.execute(text("DROP TABLE IF EXISTS price_item_find"))
+            db.session.execute(text("CREATE TABLE price_item_find (id INTEGER PRIMARY KEY, text TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', "
+                                    "part TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '', price REAL NOT NULL DEFAULT 0, "
+                                    "active INTEGER NOT NULL DEFAULT 1, unconfirmed INTEGER NOT NULL DEFAULT 0, name_len INTEGER NOT NULL DEFAULT 0)"))
+            db.session.commit()
+        except Exception:  # noqa: BLE001
+            db.session.rollback()
+            app.logger.warning("The quote search's table could not be made; searches read the sheet as before")
+    return find_table_kind(refresh=True)
+
+
+def find_text(name, part, category, specs_json, supplier_parts=()):
+    """An item's search text: what a person might type to find it, lowercased, most telling first, at most FIND_TEXT_MAX."""
+    bits = [name or "", part or "", canonical_part_number(part), category or ""]
+    for supplier, number in supplier_parts:
+        bits += [supplier or "", number or "", canonical_part_number(number)]
+    specs = specs_json or ""
+    values = specs
+    try:
+        loaded = json.loads(specs) if specs.strip().startswith(("{", "[")) else None
+        if isinstance(loaded, dict):
+            values = " | ".join(str(v) for v in loaded.values() if v not in (None, ""))
+        elif isinstance(loaded, list):
+            values = " | ".join(str(v) for v in loaded if v not in (None, ""))
+    except ValueError:
+        pass
+    sizes = list(dict.fromkeys(m.group(0) for m in SIZE_IN_TEXT.finditer(f"{name or ''} | {values}")))[:8]
+    head = " | ".join(b for b in bits + sizes if b)
+    return (head + " | " + " ".join(values.split()))[:FIND_TEXT_MAX].lower() if values.strip() else head[:FIND_TEXT_MAX].lower()
+
+
+def refresh_find_rows(ids, conn=None):
+    """Write the search rows of these items again from price_item (a removed or missing item loses its row)."""
+    ids = sorted({int(i) for i in ids if i})
+    if not ids or not find_table_kind():
+        return 0
+    conn = conn if conn is not None else db.session.connection()
+    written = 0
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        bind = {"ids": chunk}
+        rows = conn.execute(text("SELECT id, name, cooper_part_number, category, price, active, specs_json FROM price_item WHERE id IN :ids")
+                            .bindparams(db.bindparam("ids", expanding=True)), bind).all()
+        parts = {}
+        for item_id, supplier, number in conn.execute(text("SELECT price_item_id, supplier, part_number FROM supplier_part_number WHERE price_item_id IN :ids")
+                                                      .bindparams(db.bindparam("ids", expanding=True)), bind):
+            parts.setdefault(item_id, []).append((supplier, number))
+        conn.execute(text("DELETE FROM price_item_find WHERE rowid IN :ids").bindparams(db.bindparam("ids", expanding=True)), bind)
+        values = [{"id": r[0], "text": find_text(r[1], r[2], r[3], r[6], parts.get(r[0], ())), "name": r[1] or "", "part": r[2] or "",
+                   "category": r[3] or "", "price": float(r[4] or 0), "active": 1 if r[5] else 0, "unconfirmed": 1 if r[3] == UNCONFIRMED else 0,
+                   "name_len": len(r[1] or "")} for r in rows]
+        if values:
+            conn.execute(text("INSERT INTO price_item_find (rowid, text, name, part, category, price, active, unconfirmed, name_len) "
+                              "VALUES (:id, :text, :name, :part, :category, :price, :active, :unconfirmed, :name_len)"), values)
+        written += len(values)
+    return written
+
+
+def _find_after_flush(session, flush_context):
+    """Every Pricing Sheet item or supplier part number added, changed (in what the search reads) or removed refreshes its search row,
+    in the same transaction, so a search sees what was saved the moment it is saved."""
+    if not _FIND["kind"]:
+        return
+    ids, gone = set(), set()
+    for obj in session.new:
+        if isinstance(obj, PriceItem):
+            ids.add(obj.id)
+        elif isinstance(obj, SupplierPartNumber):
+            ids.add(obj.price_item_id)
+    for obj in session.dirty:
+        if isinstance(obj, PriceItem):
+            state = sa_inspect(obj)
+            if any(state.attrs[f].history.has_changes() for f in FIND_FIELDS):
+                ids.add(obj.id)
+        elif isinstance(obj, SupplierPartNumber):
+            ids.add(obj.price_item_id)
+            ids.update(v for v in sa_inspect(obj).attrs.price_item_id.history.deleted or () if v)
+    for obj in session.deleted:
+        if isinstance(obj, PriceItem):
+            gone.add(obj.id)
+        elif isinstance(obj, SupplierPartNumber):
+            ids.add(obj.price_item_id)
+    ids = {i for i in ids if i} | {i for i in gone if i}
+    if not ids:
+        return
+    try:
+        refresh_find_rows(ids, session.connection())
+    except Exception:  # noqa: BLE001
+        app.logger.exception("The quote search's rows were not refreshed for items %s", sorted(ids)[:20])
+
+
+sa_event.listen(db.session, "after_flush", _find_after_flush)
+
+
+def _setting_text(key, default=""):
+    row = db.session.get(CompanySetting, key)
+    return row.value if row is not None else default
+
+
+def _put_setting_text(key, value):
+    row = db.session.get(CompanySetting, key) or CompanySetting(key=key)
+    row.value = str(value)
+    db.session.add(row)
+
+
+def fill_find_rows(batch=FIND_BATCH, most=None, pause=0.0, stale=True):
+    """Items not in the search table yet (id above `price_find_upto`), then items changed while an older build ran (updated after
+    `price_find_stale_from`), a batch per transaction. Returns how many were written."""
+    if not find_table_kind():
+        return 0
+    written = 0
+    while most is None or written < most:
+        upto = int(_setting_text("price_find_upto", "0") or 0)
+        ids = [i for (i,) in db.session.query(PriceItem.id).filter(PriceItem.id > upto).order_by(PriceItem.id).limit(batch)]
+        if not ids:
+            break
+        written += refresh_find_rows(ids)
+        _put_setting_text("price_find_upto", max(ids))
+        _put_setting_text("price_find_claim", datetime.utcnow().isoformat(timespec="seconds"))
+        db.session.commit()
+        if pause:
+            time.sleep(pause)
+    while stale and (most is None or written < most):
+        since = _setting_text("price_find_stale_from", "")
+        if not since:
+            break
+        cursor = int(_setting_text("price_find_stale_cursor", "0") or 0)
+        ids = [i for (i,) in db.session.query(PriceItem.id).filter(PriceItem.updated_at > datetime.fromisoformat(since), PriceItem.id > cursor)
+               .order_by(PriceItem.id).limit(batch)]
+        if ids:
+            written += refresh_find_rows(ids)
+            _put_setting_text("price_find_stale_cursor", max(ids))
+        else:
+            _put_setting_text("price_find_stale_from", "")
+            _put_setting_text("price_find_stale_cursor", "0")
+        _put_setting_text("price_find_claim", datetime.utcnow().isoformat(timespec="seconds"))
+        db.session.commit()
+        if pause:
+            time.sleep(pause)
+    return written
+
+
+def find_still_to_fill():
+    """How many items the search table is still missing (new since the last fill, or changed while an older build ran)."""
+    upto = int(_setting_text("price_find_upto", "0") or 0)
+    top = db.session.query(db.func.max(PriceItem.id)).scalar() or 0
+    missing = db.session.query(db.func.count(PriceItem.id)).filter(PriceItem.id > upto).scalar() if top > upto else 0
+    return missing + (1 if _setting_text("price_find_stale_from", "") else 0)
+
+
+def _claim_find_filler():
+    """One worker fills at a time: the claim is a time, taken when the last holder has not written for two minutes."""
+    now = datetime.utcnow()
+    stale = (now - timedelta(minutes=2)).isoformat(timespec="seconds")
+    if db.session.get(CompanySetting, "price_find_claim") is None:
+        db.session.add(CompanySetting(key="price_find_claim", value=""))
+        db.session.commit()
+    taken = db.session.execute(text("UPDATE company_setting SET value = :now WHERE key = 'price_find_claim' AND value < :stale"),
+                               {"now": now.isoformat(timespec="seconds"), "stale": stale}).rowcount
+    db.session.commit()
+    return bool(taken)
+
+
+def start_find_filler():
+    """Fill the search table in the background (once per worker at a time), a batch per transaction with a short pause between, so
+    pages that save never wait long for the database."""
+    if not FIND_THREADS or _FIND["running"]:
+        return
+
+    def run():
+        with app.app_context():
+            try:
+                if _claim_find_filler():
+                    fill_find_rows(pause=0.05)
+            except Exception:  # noqa: BLE001
+                db.session.rollback()
+                app.logger.exception("Filling the quote search's table stopped; the next look starts it again")
+            finally:
+                _FIND["running"] = False
+                db.session.remove()
+    _FIND["running"] = True
+    threading.Thread(target=run, daemon=True).start()
+
+
+def find_ready():
+    """True when the search table covers the whole sheet. A few items short (just added by a bulk insert, say) are filled here; many
+    (the first start of this build on the live sheet) start the background filler and this search reads the sheet the old way."""
+    if not find_table_kind():
+        return False
+    upto = int(_setting_text("price_find_upto", "0") or 0)
+    top = db.session.query(db.func.max(PriceItem.id)).scalar() or 0
+    missing = db.session.query(db.func.count(PriceItem.id)).filter(PriceItem.id > upto).scalar() if top > upto else 0
+    if not missing:
+        return True                                           # (items being refreshed after a restart are searched as they were)
+    if missing <= FIND_SYNC_GAP:
+        fill_find_rows(most=missing, stale=False)
+        return True
+    start_find_filler()
+    return False
+
+
+@app.before_request
+def find_table_poll():
+    """Now and then, a worker looks whether the search table is missing items and starts the background filler (never at import:
+    a worker forked after it would lose the thread)."""
+    if not FIND_THREADS or _FIND["running"] or time.time() - _FIND["looked"] < FIND_LOOK_EVERY or request.endpoint == "static":
+        return
+    _FIND["looked"] = time.time()
+    try:
+        if find_table_kind() and find_still_to_fill():
+            db.session.commit()
+            start_find_filler()
+    except Exception:  # noqa: BLE001
+        db.session.rollback()
+
+
+def _like_word(value):
+    return re.sub(r"[%_\\]", "", str(value or "")).lower()
+
+
+def find_sheet_candidates(terms, catalog, limit=SEARCH_CANDIDATES):
+    """Search rows holding every typed term (shortest names first), else the most of them; each a light row the ranking reads
+    (id, name, cooper_part_number, category, price, specs_json = its search text)."""
+    base = "active = 1" + ("" if catalog else " AND unconfirmed = 0")
+    conditions, params = [], {}
+    for index, (kind, value) in enumerate(terms):
+        if kind == "size":
+            numbers = [_like_word(v) for v in value]
+            params[f"t{index}"] = "%" + "%x%".join(numbers) + "%"
+            conditions.append(f"text LIKE :t{index}")
+            continue
+        stem = _like_word(word_stem(value))
+        if not stem:
+            continue
+        params[f"t{index}"] = f"%{stem}%"
+        alternatives = [f"text LIKE :t{index}"]
+        part = canonical_part_number(value)
+        if len(part) >= 4 and re.search(r"\d", part) and re.search(r"[a-z]", part) and part != stem:
+            params[f"p{index}"] = f"%{part}%"
+            alternatives.append(f"text LIKE :p{index}")
+        conditions.append("(" + " OR ".join(alternatives) + ")")
+    if not conditions:
+        return []
+    select = "SELECT rowid, name, part, category, price, text FROM price_item_find WHERE "
+    rows = db.session.execute(text(select + base + " AND " + " AND ".join(conditions) + " ORDER BY name_len LIMIT :limit"),
+                              dict(params, limit=limit)).all()
+    if not rows and len(conditions) > 1:
+        hits = " + ".join(f"({c})" for c in conditions)
+        rows = db.session.execute(text(select + base + " AND (" + " OR ".join(conditions) + f") ORDER BY {hits} DESC, name_len LIMIT :limit"),
+                                  dict(params, limit=limit)).all()
+    return [_find_row(r) for r in rows]
+
+
+def _find_row(row):
+    return SimpleNamespace(id=row[0], name=row[1], cooper_part_number=row[2], category=row[3], price=row[4], specs_json=row[5])
+
+
+def find_sheet_exact(typed, catalog):
+    """The item whose name or part number (Cooper's or a supplier's) is exactly what was typed, through the indexed keys."""
+    name_key, part = duplicate_name_key(typed), canonical_part_number(typed)
+    matches = [PriceItem.dup_key == name_key] if name_key else []
+    if part:
+        matches += [PriceItem.part_key == part,
+                    PriceItem.id.in_(db.session.query(SupplierPartNumber.price_item_id).filter(SupplierPartNumber.part_key == part))]
+    if not matches:
+        return []
+    ids = [i for (i,) in db.session.query(PriceItem.id).filter(db.or_(*matches)).limit(50)]
+    if not ids:
+        return []
+    base = "active = 1" + ("" if catalog else " AND unconfirmed = 0")
+    rows = db.session.execute(text("SELECT rowid, name, part, category, price, text FROM price_item_find WHERE rowid IN :ids AND " + base)
+                              .bindparams(db.bindparam("ids", expanding=True)), {"ids": ids}).all()
+    return [_find_row(r) for r in rows]
+
+
 @app.route("/quoting/pricing/find.json")
 @login_required
 def find_pricing_items():
@@ -5684,20 +6003,28 @@ def find_pricing_items():
                                    for s in services.order_by(Service.name).limit(15 if only_services else 5).all()]
     if only_services:
         return jsonify({"results": found})
-    part = canonical_part_number(typed)
-    exact = base.filter(db.or_(db.func.lower(PriceItem.name) == typed.lower(), PriceItem.name.ilike(f"{typed}%"),
-                               db.func.lower(PriceItem.cooper_part_number) == typed.lower(),
-                               PriceItem.id.in_(db.session.query(SupplierPartNumber.price_item_id).filter(db.func.lower(SupplierPartNumber.part_number) == typed.lower())))
-                        ).limit(50).all() if part else []
-    pool = items.order_by(db.func.length(PriceItem.name)).limit(SEARCH_CANDIDATES).all()
-    if not pool and len(terms) > 1:                          # no item holds every word: the ones holding the most of them
-        conditions = [sheet_search_filter(term, columns) for term in terms]
-        hits = sum(db.case((condition, 1), else_=0) for condition in conditions)
-        pool = base.filter(db.or_(*conditions)).order_by(hits.desc(), db.func.length(PriceItem.name)).limit(SEARCH_CANDIDATES).all()
+    if find_ready():                                          # 1.94.0: the search table, never the items' rows
+        db.session.commit()
+        exact = find_sheet_exact(typed, catalog)
+        pool = find_sheet_candidates(terms, catalog)
+    else:                                                     # the table is still being filled (the first minutes of this build)
+        part = canonical_part_number(typed)
+        exact = base.filter(db.or_(db.func.lower(PriceItem.name) == typed.lower(), PriceItem.name.ilike(f"{typed}%"),
+                                   db.func.lower(PriceItem.cooper_part_number) == typed.lower(),
+                                   PriceItem.id.in_(db.session.query(SupplierPartNumber.price_item_id).filter(db.func.lower(SupplierPartNumber.part_number) == typed.lower())))
+                            ).limit(50).all() if part else []
+        pool = items.order_by(db.func.length(PriceItem.name)).limit(SEARCH_CANDIDATES).all()
+        if not pool and len(terms) > 1:                      # no item holds every word: the ones holding the most of them
+            conditions = [sheet_search_filter(term, columns) for term in terms]
+            hits = sum(db.case((condition, 1), else_=0) for condition in conditions)
+            pool = base.filter(db.or_(*conditions)).order_by(hits.desc(), db.func.length(PriceItem.name)).limit(SEARCH_CANDIDATES).all()
     sizes = [size_pattern(value) for kind, value in terms if kind == "size"]
     if sizes:                                                 # the size really is the one typed (SQL only narrowed it)
         pool = [item for item in pool if all(pattern.search(f"{item.name} {item.specs_json or ''}") for pattern in sizes)]
-    rows = rank_sheet_search(typed, list(dict.fromkeys(exact + pool)))[:20]
+    ranked = rank_sheet_search(typed, list({item.id: item for item in exact + pool}.values()))[:20]
+    ids = [item.id for item in ranked]                        # only the 20 shown are read from the sheet, without their specs
+    loaded = {item.id: item for item in PriceItem.query.options(db.defer(PriceItem.specs_json)).filter(PriceItem.id.in_(ids or [0]))}
+    rows = [loaded[i] for i in ids if i in loaded]
     found += [{"id": str(i.id), "name": i.name, "kind": ("Cooper's catalog, not confirmed yet" if catalog else "Pricing Sheet (Unconfirmed)") if i.category == UNCONFIRMED else "Pricing Sheet",
                "price": round(i.price, 2), "unit": i.unit, "part": i.cooper_part_number, "no_price": not i.price or i.price <= 0,
                "labor": i.labor_hours_per_unit or 0, "profile": url_for("price_item_profile", item_id=i.id),
@@ -10631,6 +10958,7 @@ def move_selected_price_items():
         flash("Select items and type a category.", "error")
         return redirect(request.referrer or url_for("pricing_sheet"))
     moved = PriceItem.query.filter(PriceItem.id.in_(ids), PriceItem.active.is_(True)).update({"category": category}, synchronize_session=False)
+    refresh_find_rows(ids)                                  # 1.94.0: a bulk UPDATE passes the flush hook by
     db.session.commit()
     flash(f"Moved {moved} item{'s' if moved != 1 else ''} to {category}.", "success")
     return redirect(request.referrer or url_for("pricing_sheet"))
@@ -13719,7 +14047,7 @@ def sheet_matches(name, limit=3):
     hits = sum(db.case((PriceItem.name.ilike(f"%{w}%"), 1), else_=0) for w in set(words[:8]))   # items holding more of the words first
     rows = query.filter(db.or_(*[PriceItem.name.ilike(f"%{w}%") for w in distinctive],
                                *[PriceItem.cooper_part_number.ilike(f"%{w}%") for w in distinctive])
-                        ).order_by(hits.desc(), PriceItem.category == UNCONFIRMED, PriceItem.id).limit(400).all()
+                        ).order_by(hits.desc(), PriceItem.category == UNCONFIRMED, PriceItem.id).options(db.defer(PriceItem.specs_json)).limit(400).all()
     want_words, want_sizes = set(words), _sizes(words)
     want_canon = canonical_item_name(name)
     scored = []
@@ -16910,6 +17238,23 @@ with app.app_context():
             db.session.rollback()
             app.logger.warning("Pricing Sheet index not made yet (the database was busy): %s", statement[27:60])
     fill_sheet_keys()
+    # 1.94.0: the quote's Find it box searches price_item_find (see find_table_kind). Made here; filled in the background by the first
+    # worker that looks (find_table_poll). An item changed while an older build ran (a rollback, then this build again) is refreshed:
+    # everything updated after this build last started.
+    try:
+        db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_price_item_updated_at ON price_item (updated_at)"))
+        db.session.commit()
+        if make_find_table():
+            started = datetime.utcnow().isoformat(timespec="seconds")
+            last = _setting_text("price_find_checked", "")
+            if last and not _setting_text("price_find_stale_from", ""):
+                _put_setting_text("price_find_stale_from", last)
+                _put_setting_text("price_find_stale_cursor", "0")
+            _put_setting_text("price_find_checked", started)
+            db.session.commit()
+    except Exception:  # noqa: BLE001
+        db.session.rollback()
+        app.logger.warning("The quote search's table was not checked at this start (the database was busy)")
     # 1.64.0: tier names are no longer reset at every start (the office may rename an option or add one by hand). Once, a draft
     # of 2 to 5 options still on the old names (Platinum on top) takes the new ones; a sent quote keeps what the client saw.
     tier_names_once()
