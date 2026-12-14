@@ -2689,3 +2689,14 @@ dialog.older-version h2 { color:#e0a03c; letter-spacing:.02em; }
 .onsite-first { border-color: #a16207; }
 .onsite-first .section-title .btn { white-space: nowrap; }
 .dash-schedule { margin-bottom: 16px; }
+
+/* 1.97.0: options only one thing apart */
+.options-apart { border:1px solid var(--accent); margin:12px 0; }
+.options-apart h3 { margin:0 0 6px; }
+.options-apart p { margin:0 0 8px; }
+.options-apart-list { margin:0 0 10px; padding-left:18px; font-size:13px; }
+.options-apart-list li { margin:2px 0; overflow-wrap:anywhere; }
+.options-apart-actions { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-start; margin-bottom:8px; }
+.options-apart-actions form { display:flex; flex-direction:column; gap:4px; max-width:100%; }
+.options-apart-actions form small { font-size:11px; color:var(--muted); max-width:360px; }
+.options-apart-actions .btn { white-space:normal; text-align:left; }

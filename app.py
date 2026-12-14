@@ -1441,6 +1441,7 @@ class Quote(db.Model):
     from_quote_id = db.Column(db.Integer, nullable=True)                      # 1.89.0: the version this one was started from (a copy; that one never changes)
     reviewed_at = db.Column(db.DateTime, nullable=True)                       # 1.91.0: a person marked the saved quote reviewed (it is then in Caden's memory)
     reviewed_by_user_id = db.Column(db.Integer, nullable=True)
+    options_apart_ok = db.Column(db.Text, nullable=True)                      # 1.97.0: "Keep them as they are": the options' make-up when that was pressed
     scope_of_work = db.Column(db.Text, nullable=False, default="")            # 1.67.0: the proposal's Scope of work, a description ("- " lines are points)
     ai_stage = db.Column(db.String(200), nullable=False, default="")        # what Caden is doing now (the live view)
     rate_key = db.Column(db.String(20), nullable=False, default="standard")   # commercial: which rate on the rate sheet (standard · saturday · emergency · sunday)
@@ -4693,10 +4694,12 @@ def quote_assistant(job_id):
     shown = {c["id"] for row in pricing_rows for c in row["candidates"] if not c["image"]}
     shown |= {line.price_item_id for option in quote.options for line in option.lines if line.price_item_id and line.price_item and not line.price_item.image_path}
     picture_watch = ask_cooper_for_pictures(PriceItem.query.filter(PriceItem.id.in_(shown)).all()) if shown else ""
+    thin_steps = options_apart(quote) if not caden_busy(quote) else []
     return render_template("quote_assistant.html", job=job, quote=quote, api_ready=bool(os.environ.get("OPENAI_API_KEY")), missing_groups=missing_groups,
                            web_prices=quote_web_prices(quote),
                            caden_working=caden_busy(quote), picture_watch=picture_watch, zero_labor=zero_labor_items(quote),
-                           pricing_rows=pricing_rows,
+                           pricing_rows=pricing_rows, options_apart=thin_steps, fewer_options=fewer_options_plan(quote) if thin_steps else [],
+                           options_apart_ask=OPTIONS_APART_ASK,
                            lighting_room=quote.lighting_room, lighting_types=lighting.ROOM_TYPES, lighting_fields=lighting.FIELDS, lighting_shapes=lighting.SHAPES,
                            lighting_plans=lighting_plans_for(quote)[1], lights_missing=lights_without_lumens() if quote.lighting_room or request.args.get("lighting") else [],
                            sheet_categories=[row[0] for row in db.session.query(PriceItem.category).filter(PriceItem.category != UNCONFIRMED).distinct().order_by(PriceItem.category)])
@@ -5249,6 +5252,68 @@ def ai_repair_quote_pricing(quote_id):
         app.logger.exception("AI pricing repair failed")
         db.session.rollback()
         flash("Caden could not apply that pricing repair. Your existing quote was not changed.", "error")
+    return redirect(url_for("quote_assistant", job_id=quote.job_id))
+
+
+@app.route("/quotes/<int:quote_id>/fewer-options", methods=["POST"])
+@login_required
+def keep_fewer_options(quote_id):
+    """1.97.0: Keep these options (the draft's prompt): the options not listed are removed (remove_quote_option), the rest keep their lines.
+    Standard tier names are given again for the new count (TIERS_FOR) when every option still has one; a name typed by the office stays."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    back = url_for("quote_assistant", job_id=quote.job_id)
+    if quote.status != "draft":
+        flash("Only a draft quote's options can be changed here.", "error")
+        return redirect(back)
+    keep = {int(v) for v in request.form.getlist("keep") if v.isdigit()}
+    ours = {o.id for o in quote.options}
+    if not keep or not keep <= ours:
+        flash("Those options are no longer on this quote: look again.", "error")
+        return redirect(back)
+    gone, refused = [], []
+    for option in sorted(quote.options, key=lambda o: o.position):
+        if option.id in keep:
+            continue
+        name = option.tier
+        why = remove_quote_option(option)
+        if why:
+            refused.append(f"{name} ({why})")
+        else:
+            gone.append(name)
+    rest = sorted(quote.options, key=lambda o: o.position)
+    standard = {name for names in TIERS_FOR.values() for name in names} | {name for names in OLD_TIERS_FOR.values() for name in names}
+    renamed = ""
+    if gone and len(rest) in TIERS_FOR and all(o.tier in standard for o in rest):
+        before = [o.tier for o in rest]
+        for option in rest:
+            option.tier = "~" + str(option.id)               # never two options with one name on the way
+        db.session.flush()
+        for option, tier in zip(rest, TIERS_FOR[len(rest)]):
+            option.tier = tier
+        if before != [o.tier for o in rest]:
+            renamed = " Named " + ", ".join(o.tier for o in rest) + " for " + str(len(rest)) + " options."
+    if gone:
+        quote.messages.append(QuoteMessage(role="user", content=f"Manual edit: kept {len(rest)} options, each at least two things apart; removed "
+                                           f"{', '.join(gone)}. Keep {len(rest)} options if the quote is reworked."))
+    db.session.commit()
+    if gone:
+        flash(f"Removed {', '.join(gone)}: {len(rest)} options left, each at least two things apart.{renamed}", "success")
+    if refused:
+        flash("Not removed: " + "; ".join(refused) + ".", "error")
+    return redirect(back + "#options-apart")
+
+
+@app.route("/quotes/<int:quote_id>/options-apart-ok", methods=["POST"])
+@login_required
+def keep_options_as_they_are(quote_id):
+    """1.97.0: Keep them as they are: the prompt stays away until the options' lines change."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    if quote.status == "draft":
+        quote.options_apart_ok = options_apart_signature(quote)
+        db.session.commit()
+        flash("Kept the options as they are.", "success")
     return redirect(url_for("quote_assistant", job_id=quote.job_id))
 
 
@@ -6855,6 +6920,89 @@ def remove_quote_option(option):
     quote.option_count = len(rest)
     db.session.flush()
     return ""
+
+
+# 1.97.0 (the user, Dec 14, 2026: "Options can never just add 1 thing as you go up ... if i say i want 6 options but when you build it each
+# option only adds one thing it should prompt you and say hey everything is only different by one item and offer to just reduce the number of
+# options so that there is at least 2 different things between them or ask you what should be done about the issue"). Each option is compared
+# with the one below it (`option_changes`); fewer than OPTIONS_APART_MIN changes is a thin step. The draft says so (`options_apart`), never
+# changes anything by itself, and offers: keep fewer options (`fewer_options_plan`, `keep_fewer_options`), ask Caden to make them more different
+# (a message, the AI only when pressed), or keep them as they are (`options_apart_ok`, until the options change).
+OPTIONS_APART_MIN = 2
+OPTIONS_APART_ASK = ("Every option should be at least two things different from the option below it (two more or better Services or parts, not "
+                     "just one item added). Rework the options so each tier adds or upgrades at least two things; if this job can't support that "
+                     "many options, say so.")
+
+
+def _option_makeup(option):
+    """{same_line_key: (quantity, name)} for an option's lines (quantities of the same line item added up)."""
+    makeup = {}
+    for line in option.lines:
+        key = same_line_key(line)
+        qty, name = makeup.get(key, (0, line.service_name))
+        makeup[key] = (qty + (line.multiplier or 0), name)
+    return makeup
+
+
+def option_changes(lower, upper):
+    """What the upper option changes from the one below it: (how many changes, the words). An item swapped for another counts once."""
+    a, b = _option_makeup(lower), _option_makeup(upper)
+    added = [b[k][1] for k in b if k not in a]
+    removed = [a[k][1] for k in a if k not in b]
+    more = [(a[k][1], a[k][0], b[k][0]) for k in b if k in a and abs(a[k][0] - b[k][0]) > 1e-9]
+    words = []
+    for n in range(max(len(added), len(removed))):
+        if n < len(added) and n < len(removed):
+            words.append(f"{removed[n]} → {added[n]}")
+        elif n < len(added):
+            words.append(f"+ {added[n]}")
+        else:
+            words.append(f"− {removed[n]}")
+    words += [f"{name} ×{x:g} → ×{y:g}" for name, x, y in more]
+    return max(len(added), len(removed)) + len(more), words
+
+
+def options_apart_signature(quote):
+    rows = sorted(quote.options, key=lambda o: o.position)
+    return json.dumps([[o.id, sorted([list(k), round(v[0], 4)] for k, v in _option_makeup(o).items())] for o in rows])
+
+
+def options_apart(quote):
+    """The draft's thin steps: [{lower, upper, changes, words}] for each option (lowest to highest) that changes fewer than OPTIONS_APART_MIN
+    things from the one below it. Options without lines are left out. [] when "Keep them as they are" was pressed for these very options."""
+    if quote.status != "draft":
+        return []
+    rows = [o for o in sorted(quote.options, key=lambda o: o.position) if o.lines]
+    if len(rows) < 2:
+        return []
+    if quote.options_apart_ok and quote.options_apart_ok == options_apart_signature(quote):
+        return []
+    thin = []
+    for lower, upper in zip(rows, rows[1:]):
+        count, words = option_changes(lower, upper)
+        if count < OPTIONS_APART_MIN:
+            thin.append({"lower": lower, "upper": upper, "changes": count, "words": words})
+    return thin
+
+
+def fewer_options_plan(quote):
+    """The options to keep so each is at least OPTIONS_APART_MIN changes from the one below it: from the lowest up, an option only one
+    thing above the last one kept is left out; the top option is kept over the one below it when it can be."""
+    rows = [o for o in sorted(quote.options, key=lambda o: o.position) if o.lines]
+    if not rows:
+        return []
+    kept = [rows[0]]
+    for option in rows[1:]:
+        if option_changes(kept[-1], option)[0] >= OPTIONS_APART_MIN:
+            kept.append(option)
+    top = rows[-1]
+    if top not in kept:
+        if len(kept) == 1:
+            if option_changes(kept[0], top)[0] >= OPTIONS_APART_MIN:
+                kept.append(top)
+        elif option_changes(kept[-2], top)[0] >= OPTIONS_APART_MIN:
+            kept[-1] = top
+    return kept
 
 
 def add_blank_option(quote):
@@ -13300,7 +13448,7 @@ def build_ai_quote_response(job, quote):
 OPTION_COUNT: {len(tiers)}
 REQUIRED_TIERS_IN_ORDER: {json.dumps(tiers)}
 Build EXACTLY {len(tiers)} option{'' if len(tiers) == 1 else 's'}, one for each tier, in this order: {json.dumps(tiers)}. Each tier does more (or
-better) than the one below it. Always use a premade Service from SERVICE_LIBRARY when one covers the work (service_id and how many: if a
+better) than the one below it. Each tier adds or upgrades at least TWO things over the tier below it (Services or parts), never just one item. Always use a premade Service from SERVICE_LIBRARY when one covers the work (service_id and how many: if a
 Service covers 1 light and the job needs 4, multiplier 4). For anything a Service does not cover, list the parts in "parts": a plain
 name with its size and type ("100A #2 SER aluminum cable", "3/4 in PVC conduit", "50A 2-pole QO breaker"), the quantity and the unit.
 Services with the same "option_group" are the same work at different levels: a higher "option_sort" is more premium (10 basic, 20 better,
@@ -17400,6 +17548,7 @@ with app.app_context():
     add_column_if_missing("job", "kind", "VARCHAR(20) NOT NULL DEFAULT ''")                    # 1.90.0
     add_column_if_missing("quote", "reviewed_at", "DATETIME")                                 # 1.91.0
     add_column_if_missing("quote", "reviewed_by_user_id", "INTEGER")                          # 1.91.0
+    add_column_if_missing("quote", "options_apart_ok", "TEXT")                                # 1.97.0
     add_column_if_missing("service", "use_calculated_labor", "BOOLEAN NOT NULL DEFAULT 0")
     add_column_if_missing("price_item", "dup_key", "VARCHAR(180)")
     add_column_if_missing("price_item", "part_key", "VARCHAR(100)")
