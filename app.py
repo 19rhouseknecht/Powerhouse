@@ -2723,37 +2723,42 @@ def pricing_sheet():
     sort = request.args.get("sort", "name")
     direction = request.args.get("direction", "asc")
     review_duplicates = request.args.get("duplicates") == "1"
-    query = PriceItem.query.filter_by(active=True)
+    # 1.93.0 (the user, Dec 14, 2026: "searching something on the pricing sheet takes hours to load ... it should be INSTANT"): every
+    # count, filter and sort here reads only the slim covering index ix_price_item_find (name, part number, category, unit, price, labor)
+    # and the supplier numbers' own index, never the Pricing Sheet's rows, which carry Cooper's whole spec sheet (about 1 GB on the live
+    # sheet: every search read it several times). Only the page's 50 rows are read in full, by id. Never filter or sort this page on a
+    # column outside that index, and never select whole rows before the page is cut.
+    query = db.session.query(PriceItem.id).filter(PriceItem.active.is_(True))
     if search:
-        # 1.79.1 (the user, Dec 11, 2026: "searching an item needs to take 2 seconds"): every word typed must be in the name, a part number
-        # or a supplier, in any order; the database counts, sorts and pages, and only the page's rows are loaded
         for word in search.split()[:8]:
             like = f"%{word}%"
-            query = query.filter(db.or_(PriceItem.name.ilike(like), PriceItem.cooper_part_number.ilike(like),
-                                        PriceItem.supplier_parts.any(db.or_(SupplierPartNumber.supplier.ilike(like), SupplierPartNumber.part_number.ilike(like)))))
+            numbers = db.session.query(SupplierPartNumber.price_item_id).filter(
+                db.or_(SupplierPartNumber.supplier.ilike(like), SupplierPartNumber.part_number.ilike(like)))
+            query = query.filter(db.or_(PriceItem.name.ilike(like), PriceItem.cooper_part_number.ilike(like), PriceItem.id.in_(numbers)))
     if category:
-        query = query.filter_by(category=category)
+        query = query.filter(PriceItem.category == category)
     if supplier:
-        query = query.filter(PriceItem.supplier_parts.any(SupplierPartNumber.supplier == supplier))
+        query = query.filter(PriceItem.id.in_(db.session.query(SupplierPartNumber.price_item_id).filter(SupplierPartNumber.supplier == supplier)))
     if unit:
-        query = query.filter_by(unit=unit)
-    unconfirmed_count = PriceItem.query.filter(PriceItem.active.is_(True), PriceItem.category == UNCONFIRMED).count()
+        query = query.filter(PriceItem.unit == unit)
+    unconfirmed_count = db.session.query(db.func.count(PriceItem.id)).filter(PriceItem.active.is_(True), PriceItem.category == UNCONFIRMED).scalar()
     if category != UNCONFIRMED and not search:
         query = query.filter(PriceItem.category != UNCONFIRMED)       # thousands of catalog items stay out of the way
     sort = sort if sort in PRICING_SORTS else "name"
     direction = direction if direction in {"asc", "desc"} else "asc"
     categories = [row[0] for row in db.session.query(PriceItem.category).filter(PriceItem.active.is_(True)).distinct().order_by(PriceItem.category).all()]
-    suppliers = [row[0] for row in db.session.query(SupplierPartNumber.supplier).join(PriceItem).filter(PriceItem.active.is_(True)).distinct().order_by(SupplierPartNumber.supplier).all()]
+    suppliers = [row[0] for row in db.session.query(SupplierPartNumber.supplier).filter(
+        SupplierPartNumber.price_item_id.in_(db.session.query(PriceItem.id).filter(PriceItem.active.is_(True)))).distinct().order_by(SupplierPartNumber.supplier).all()]
     active_sync = PriceSyncRun.query.filter(PriceSyncRun.status.in_(("queued", "running"))).order_by(PriceSyncRun.updated_at.desc()).first()
     latest_sync = PriceSyncRun.query.filter_by(status="complete").order_by(PriceSyncRun.updated_at.desc()).first()
     if review_duplicates:                     # the duplicate review compares every item with every other: it needs them all
-        items = query.all()
+        items = PriceItem.query.filter(PriceItem.id.in_(query)).options(db.defer(PriceItem.specs_json)).all()
         items.sort(key=lambda item: canonical_item_name(item.name), reverse=direction == "desc")
         duplicate_pairs = find_near_duplicate_price_items(items)
         total_items = len(items)
     else:
         duplicate_pairs = []
-        total_items = query.order_by(None).count()
+        total_items = db.session.query(db.func.count()).select_from(query.order_by(None).subquery()).scalar()
     page_count = max(1, -(-total_items // PRICING_PAGE_SIZE))
     page = min(max(request.args.get("page", 1, type=int) or 1, 1), page_count)
     if review_duplicates:
@@ -2763,8 +2768,10 @@ def pricing_sheet():
         for key in PRICING_SORTS[sort]():
             order.append(key.desc() if direction == "desc" else key.asc())
         order.append(PriceItem.id)
-        items = (query.options(db.defer(PriceItem.specs_json), db.selectinload(PriceItem.service_links)).order_by(*order)
-                 .offset((page - 1) * PRICING_PAGE_SIZE).limit(PRICING_PAGE_SIZE).all())
+        ids = [row[0] for row in query.order_by(*order).offset((page - 1) * PRICING_PAGE_SIZE).limit(PRICING_PAGE_SIZE).all()]
+        rows = {item.id: item for item in PriceItem.query.filter(PriceItem.id.in_(ids or [0]))
+                .options(db.defer(PriceItem.specs_json), db.selectinload(PriceItem.service_links), db.selectinload(PriceItem.supplier_parts)).all()}
+        items = [rows[i] for i in ids if i in rows]
     page_args = {k: v for k, v in request.args.items() if k != "page"}
     last_catalog = PriceSyncRun.query.filter_by(mode="catalog").order_by(PriceSyncRun.id.desc()).first()
     return render_template("pricing.html", items=items, categories=categories, suppliers=suppliers, search=search, selected_category=category, selected_supplier=supplier, selected_unit=unit, selected_sort=sort, selected_direction=direction, review_duplicates=review_duplicates, duplicate_pairs=duplicate_pairs, labor_rate=get_labor_rate(), tool_count=ToolCatalog.query.filter_by(active=True).count(), active_sync=active_sync, latest_sync=latest_sync,
@@ -16890,6 +16897,18 @@ with app.app_context():
     db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_price_item_part_key ON price_item (part_key)"))
     db.session.execute(text("CREATE INDEX IF NOT EXISTS ix_supplier_part_number_part_key ON supplier_part_number (part_key)"))
     db.session.commit()
+    # 1.93.0: the Pricing Sheet page counts, searches and sorts on these alone (a few MB) instead of the items' rows (Cooper's specs, ~1 GB)
+    # Made once (it reads the sheet once, maybe a minute on the live sheet); a worker that finds the database busy starts anyway and
+    # the next start makes it. The page works without them, only slower.
+    for statement in ("CREATE INDEX IF NOT EXISTS ix_price_item_find ON price_item (active, category, name, cooper_part_number, unit, price, labor_hours_per_unit)",
+                      "CREATE INDEX IF NOT EXISTS ix_supplier_part_number_find ON supplier_part_number (price_item_id, supplier, part_number)",
+                      "CREATE INDEX IF NOT EXISTS ix_supplier_part_number_supplier ON supplier_part_number (supplier, price_item_id)"):
+        try:
+            db.session.execute(text(statement))
+            db.session.commit()
+        except Exception:  # noqa: BLE001
+            db.session.rollback()
+            app.logger.warning("Pricing Sheet index not made yet (the database was busy): %s", statement[27:60])
     fill_sheet_keys()
     # 1.64.0: tier names are no longer reset at every start (the office may rename an option or add one by hand). Once, a draft
     # of 2 to 5 options still on the old names (Platinum on top) takes the new ones; a sent quote keeps what the client saw.
