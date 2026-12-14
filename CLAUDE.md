@@ -551,3 +551,13 @@ adds the line to every option through `add_manual_line` (a picked or matched Pri
 The book tabs (1.86.0) are one partial, `_option_tabs.html` (`tab_options` in the page's order), included by Generate quote's draft and the manual
 editor (`quote_manual_edit.html`, its options top first: `quote.options|reverse`); `.saved-option-editor` has the same `scroll-margin-top`. A tab
 follows its option's name as it is typed (`option_tier_<id>`). `tests/test_option_tabs.py`.
+
+## Options at least two things apart (1.97.0, the user, Dec 14, 2026: "Options can never just add 1 thing as you go up ... if i say i want 6 options but when you build it each option only adds one thing it should prompt you and say hey everything is only different by one item and offer to just reduce the number of options so that there is at least 2 different things between them or ask you what should be done about the issue")
+Each draft option is compared with the one below it (`option_changes`: lines by `same_line_key`; an item added, removed, swapped for another
+or a different quantity is one change each); fewer than `OPTIONS_APART_MIN` (2) is a thin step (`options_apart`, options without lines left
+out, drafts only). The draft shows `#options-apart` saying which and what each adds, and changes NOTHING by itself; it offers **Keep N options**
+(`fewer_options_plan`: from the lowest up, an option less than two changes above the last one kept is left out, the top kept over the one below
+it when it can be → `keep_fewer_options`: `remove_quote_option` for the rest, `TIERS_FOR` names for the new count while every name is a standard
+one, and a message so a rework keeps the count), **Ask Caden to make them more different** (`OPTIONS_APART_ASK` sent as the office's message:
+the AI only when pressed) and **Keep them as they are** (`Quote.options_apart_ok` = `options_apart_signature`, back once the lines change).
+Caden's residential prompt also says each tier adds or upgrades at least TWO things. `tests/test_options_apart.py`.
