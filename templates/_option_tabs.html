@@ -1,0 +1,31 @@
+{# 1.86.0 option tabs on the right edge (book tabs): Generate quote's draft and, 1.96.0, the manual quote editor. `tab_options` in page order. #}
+{% if tab_options|length > 1 %}<nav class="option-tabs" aria-label="Jump to an option" data-option-tabs>{% for option in tab_options %}<a href="#option-{{ option.id }}" class="option-tab tier-{{ option.tier|lower }}" data-option-tab="option-{{ option.id }}" title="Go to the {{ option.tier }} option">{{ option.tier }}</a>{% endfor %}</nav>
+<script>
+(function () {   /* 1.86.0 (the user: "tabs like on a book that say all the options so you can click on one of those options and it just scroll you to that option") */
+  var nav = document.querySelector('[data-option-tabs]'); if (!nav) return;
+  var tabs = Array.prototype.slice.call(nav.querySelectorAll('[data-option-tab]'));
+  nav.addEventListener('click', function (e) {
+    var tab = e.target.closest('[data-option-tab]'); if (!tab) return;
+    var target = document.getElementById(tab.getAttribute('data-option-tab')); if (!target) return;
+    e.preventDefault();
+    target.scrollIntoView({behavior: 'smooth', block: 'start'});
+    if (history.replaceState) history.replaceState(null, '', '#' + target.id);
+  });
+  function mark() {                 /* the tab of the option on screen is pulled out */
+    var best = null, line = window.innerHeight * 0.3;
+    tabs.forEach(function (tab) {
+      var el = document.getElementById(tab.getAttribute('data-option-tab')); if (!el) return;
+      var box = el.getBoundingClientRect();
+      if (box.top <= line && box.bottom > line) best = tab;
+    });
+    tabs.forEach(function (tab) { tab.classList.toggle('is-here', tab === best); });
+  }
+  window.addEventListener('scroll', mark, {passive: true}); window.addEventListener('resize', mark); mark();
+  /* 1.96.0: an option renamed on the page (the manual editor's Option name) renames its tab as it is typed */
+  document.addEventListener('input', function (e) {
+    var m = e.target.name && /^option_tier_(\d+)$/.exec(e.target.name); if (!m) return;
+    var tab = nav.querySelector('[data-option-tab="option-' + m[1] + '"]');
+    if (tab) { tab.textContent = e.target.value.trim() || tab.textContent; tab.title = 'Go to the ' + tab.textContent + ' option'; }
+  });
+})();
+</script>{% endif %}

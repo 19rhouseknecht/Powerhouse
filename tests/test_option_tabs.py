@@ -29,9 +29,26 @@ with app.app_context():
     db.session.commit()
     job_id = job.id
     ids = {o.tier: o.id for o in quote.options}
+    # 1.96.0 (the user, Dec 14, 2026: "Manually editing the quote should show the tabs on the side of the screen of the options to auto scroll
+    # to just like doing the quote"): a saved quote, on its own job, for the manual editor
+    job2 = m.Job(client=person, title="Generator", job_number=989, address_line1="1 Main St", city="Sunbury", state="PA", postal_code="17801")
+    db.session.add(job2); db.session.flush()
+    saved = m.Quote(job=job2, created_by_user_id=me.id, status="confirmed", option_count=4, travel_origin_snapshot="x", title="Generator quote",
+                    travel_destination_snapshot=job2.job_address, setup_confirmed_at=datetime.datetime(2026, 12, 11))
+    db.session.add(saved); db.session.flush()
+    for pos, tier in enumerate(TIERS):
+        o = m.QuoteOption(tier=tier, title=tier + " generator", bullets_json=json.dumps(["Item %d" % k for k in range(14)]), position=pos); saved.options.append(o)
+        o.lines.append(m.QuoteOptionService(service_name="%s generator" % tier, example_quantity="1 ea", multiplier=1, unit_price=5000, material_unit_price=4000,
+                                            labor_hours_per_unit=10, labor_rate_snapshot=100, manual_priced=True, position=0))
+    db.session.commit()
+    saved_id = saved.id
+    saved_ids = {o.tier: o.id for o in saved.options}
 
 page_html = owner.get("/quoting/generate/%d" % job_id).get_data(as_text=True)
 check("data-option-tabs" in page_html and all('data-option-tab="option-%d"' % ids[t] in page_html for t in TIERS), "the draft has a tab for every option")
+manual_html = owner.get("/quotes/%d/manual-edit" % saved_id).get_data(as_text=True)
+check("data-option-tabs" in manual_html and all('data-option-tab="option-%d"' % saved_ids[t] in manual_html for t in TIERS),
+      "the manual quote editor has a tab for every option too")
 
 try:
     from playwright.sync_api import sync_playwright
@@ -69,6 +86,22 @@ else:
             page.locator('[data-option-tab="option-%d"]' % ids["Economy"]).click()
             page.wait_for_function("() => Math.abs(document.getElementById('option-%d').getBoundingClientRect().top - 84) < 30" % ids["Economy"], timeout=5000)
             check(True, "and back up to another")
+            page.goto(base + "/quotes/%d/manual-edit" % saved_id)
+            tabs = page.locator("[data-option-tab]")
+            check([t.inner_text().strip() for t in tabs.all()] == list(reversed(TIERS)), "manual editor: the tabs follow the page's order (top option first)")
+            box = page.locator("[data-option-tabs]").bounding_box()
+            check(box and box["x"] + box["width"] >= 1366 - 2, "manual editor: on the right edge")
+            page.locator('[data-option-tab="option-%d"]' % saved_ids["Economy"]).click()
+            page.wait_for_function("() => Math.abs(document.getElementById('option-%d').getBoundingClientRect().top - 84) < 30" % saved_ids["Economy"], timeout=5000)
+            check(True, "manual editor: clicking a tab scrolls to that option")
+            page.wait_for_timeout(300)
+            check("is-here" in (page.locator('[data-option-tab="option-%d"]' % saved_ids["Economy"]).get_attribute("class") or ""),
+                  "manual editor: and that option's tab is pulled out")
+            page.fill('input[name="option_tier_%d"]' % saved_ids["Economy"], "Basic")
+            check(page.locator('[data-option-tab="option-%d"]' % saved_ids["Economy"]).inner_text().strip() == "Basic", "manual editor: renaming an option renames its tab")
+            page.locator('[data-option-tab="option-%d"]' % saved_ids["Platinum"]).click()
+            page.wait_for_function("() => Math.abs(document.getElementById('option-%d').getBoundingClientRect().top - 84) < 30" % saved_ids["Platinum"], timeout=5000)
+            check(True, "manual editor: and back up to another")
             small = browser.new_page(viewport={"width": 390, "height": 800})
             small.goto(base + "/quoting/generate/%d" % job_id)
             check(not small.locator("[data-option-tabs]").is_visible(), "a phone-sized screen leaves them off (no room)")

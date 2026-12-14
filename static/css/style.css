@@ -2617,7 +2617,7 @@ dialog.quote-setup[open]:not(:modal) { position:fixed; inset:0; margin:auto; z-i
 .option-tab.is-here { transform:translateX(0); background:var(--panel-2); padding-right:16px; }
 @media (max-width:900px) { .option-tabs { display:none; } }
 @media print { .option-tabs { display:none; } }
-.draft-option { scroll-margin-top:84px; }
+.draft-option, .saved-option-editor { scroll-margin-top:84px; }
 
 /* 1.87.0: a Service part comes off every option that has the Service */
 .svc-line-parts td:last-child { white-space:normal; }

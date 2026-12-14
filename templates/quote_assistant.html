@@ -344,30 +344,7 @@
     {% if review.findings %}<ul class="peer-findings">{% for f in review.findings %}<li class="sev-{{ f.severity }}"><b>{{ f.tier }}</b> · {{ f.problem }}{% if f.fix %} <small class="muted">→ {{ f.fix }}</small>{% endif %}</li>{% endfor %}</ul>{% endif %}
   </section>{% endif %}
   {% if quote.options and quote.scope %}<details class="panel scope-site"><summary>What Caden assumed about the site</summary><p>{{ quote.scope.site }}</p>{% if quote.scope.assumptions %}<ul>{% for a in quote.scope.assumptions %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}</details>{% endif %}
-  {% if quote.options|length > 1 %}<nav class="option-tabs" aria-label="Jump to an option" data-option-tabs>{% for option in quote.options %}<a href="#option-{{ option.id }}" class="option-tab tier-{{ option.tier|lower }}" data-option-tab="option-{{ option.id }}" title="Go to the {{ option.tier }} option">{{ option.tier }}</a>{% endfor %}</nav>
-<script>
-(function () {   /* 1.86.0 (the user: "tabs like on a book that say all the options so you can click on one of those options and it just scroll you to that option") */
-  var nav = document.querySelector('[data-option-tabs]'); if (!nav) return;
-  var tabs = Array.prototype.slice.call(nav.querySelectorAll('[data-option-tab]'));
-  nav.addEventListener('click', function (e) {
-    var tab = e.target.closest('[data-option-tab]'); if (!tab) return;
-    var target = document.getElementById(tab.getAttribute('data-option-tab')); if (!target) return;
-    e.preventDefault();
-    target.scrollIntoView({behavior: 'smooth', block: 'start'});
-    if (history.replaceState) history.replaceState(null, '', '#' + target.id);
-  });
-  function mark() {                 /* the tab of the option on screen is pulled out */
-    var best = null, line = window.innerHeight * 0.3;
-    tabs.forEach(function (tab) {
-      var el = document.getElementById(tab.getAttribute('data-option-tab')); if (!el) return;
-      var box = el.getBoundingClientRect();
-      if (box.top <= line && box.bottom > line) best = tab;
-    });
-    tabs.forEach(function (tab) { tab.classList.toggle('is-here', tab === best); });
-  }
-  window.addEventListener('scroll', mark, {passive: true}); window.addEventListener('resize', mark); mark();
-})();
-</script>{% endif %}
+  {% with tab_options = quote.options %}{% include '_option_tabs.html' %}{% endwith %}
   {% if quote.options %}<div class="draft-option-list">{% for option in quote.options %}
   <article class="draft-option tier-{{ option.tier|lower }}" id="option-{{ option.id }}" data-wording="{{ option.client_wording.lines|length }}">
     <header data-live="opt-head-{{ option.id }}"><span>{{ option.tier }}</span><strong>{{ option.title }}</strong><b><span data-opt-total="{{ option.id }}">{{ 'Pricing pending' if option.has_missing_price else '$' + '{:,.2f}'.format(option.total) }}</span>{% if not option.has_missing_price and quote.tax_rate %}<small class="client-total" title="What the client sees: this total with {{ '%g'|format(quote.tax_rate) }}% tax folded in">client sees <span data-opt-client="{{ option.id }}">${{ '{:,.2f}'.format(option.client_total) }}</span></small>{% endif %}</b></header>
