@@ -50,7 +50,7 @@ with app.app_context():
     q = db.session.get(m.Quote, ids["quote"])
     opts = sorted(q.options, key=lambda o: o.position)
     copy = opts[2] if len(opts) == 3 else None
-    check(r.status_code == 302 and "/manual-edit#option-" in r.headers["Location"], "Duplicate saves and comes back to the editor at the copy")
+    check(r.status_code == 302 and "/manual-edit" in r.headers["Location"] and "#option-" in r.headers["Location"], "Duplicate saves and comes back to the editor at the copy")
     check(opts[0].title == "Plain panel", "the changes on the page were saved before duplicating")
     check(copy is not None and copy.tier == "Gold 2" and copy.title == "Better panel" and copy.bullets == ["Panel swap", "Surge protector"]
           and q.option_count == 3, "the copy sits above Gold, named Gold 2, with its line items")

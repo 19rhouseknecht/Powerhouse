@@ -561,3 +561,17 @@ it when it can be → `keep_fewer_options`: `remove_quote_option` for the rest, 
 one, and a message so a rework keeps the count), **Ask Caden to make them more different** (`OPTIONS_APART_ASK` sent as the office's message:
 the AI only when pressed) and **Keep them as they are** (`Quote.options_apart_ok` = `options_apart_signature`, back once the lines change).
 Caden's residential prompt also says each tier adds or upgrades at least TWO things. `tests/test_options_apart.py`.
+
+## What each option adds; the site visit step by step (1.98.0, the user, Dec 14, 2026: "Within manual editing of a quote Add descriptions one sentence within the option highlighting the differences from the tier above it. Highlight the differences in the list. AI should do this after manual changes are saved", "On site checklist needs to be a step by step process, what does the client want done. Why do they want it done, Move to checklist for additional things / help build options, what did you observe about what the client wanted that will maybe be a challenge")
+Each option of a saved quote has ONE sentence saying what it adds over the option one tier DOWN (`QuoteOption.tier_diff_json`: text, `for` =
+`tier_diff_signature` (its line items and the tier down's name and line items), `by` ai · rules · office; `tier_diff_text`); `QuoteOption.below`
+is the next cheaper option. Its line items the tier down doesn't have (`bullet_marks`, by `bullet_key`) are highlighted in the manual editor
+(`.saved-line-row.is-new`) and on the presentation (`li.is-new`, "New"). The manual editor has the box (`option_diff_<id>`, `option_diff_was_<id>`:
+a changed one is the office's, kept until the line items change). Caden writes them only after a manual save: the save redirects with `?diffs=1`,
+and only then does the page (`_tier_diffs_script.html`, `[data-tier-diffs]`) post `write_tier_differences`: the due options (`tier_diffs_due`),
+a commit, ONE AI call (`write_tier_diffs`, `TIER_DIFF_SCHEMA`, `TIER_DIFF_TIMEOUT`, a sentence with a price dropped), else `tier_diff_by_rules`
+("Everything in Silver, plus …"). Opening a page never asks. **The site visit** (`onsite_checklist.html`) is `ONSITE_STEPS`, one on screen at a
+time (Back / Next / the step tabs, `?step=`; one form, all saved together, saving comes back on the step): what they want done
+(`OnsiteInspection.client_wants`), why (`client_why`, plus `client_priorities`), the checklist (home age, top sellers, the hotlist: things to
+build options from), what may be a challenge (`challenges`, plus `observations` and photos). A post without those boxes keeps them. Caden's
+build, the Observations, the job assistant, quote memory and the site tip (`_visit_words`) read them. `tests/test_tier_diffs_onsite.py`.
