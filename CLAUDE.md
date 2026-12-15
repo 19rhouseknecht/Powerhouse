@@ -601,3 +601,13 @@ nothing), kept on the tool (`ToolCatalog.rental_cost`, the column's old name) fo
 swapping a Service line's option (`swap_line_option`), the bid review, Find Cooper prices and the pricing repair now call
 `apply_client_wording`, which flushes first (a line just pointed at an item or Service has no id until then). Any new place that puts a
 Service or a Pricing Sheet item on a draft's line calls it (or `put_options_in_price_order`). `tests/test_client_wording.py`.
+
+## Just a generator; reviewed quotes lead (1.100.0, the user, Dec 15, 2026: "on the quote page you should be able to select a check box that this quote is just a generator. it should then know to only really focus on building options on generator stuff. i guesss the important thing is to really use the marked reviewed quotes as guides for options etc")
+`Quote.generator_only` is ticked on a draft (the toolbar's **Just a generator**, `set_quote_generator`, a message in the conversation each way)
+or in the setup popup (`generator_only`, read only with `generator_sent`). Caden's build then gets `GENERATOR_ONLY_RULES` (every option is
+generator work: size or model, transfer switch, load management, gas, pad, permits, start-up, maintenance; nothing else unless asked) and only
+the generator Services (`generator_services`, `is_generator_work`: a generator Service or one whose name, category or description has
+`GENERATOR_WORDS`; none = the whole library). Memory (`quote_memories_for`, one query): a quote the office marked reviewed ranks with
+`REVIEWED_BONUS` shared words; on a generator quote the stored generator quotes (flag, or generator words in their title or request) come first,
+reviewed first, no word minimum, `GENERATOR_MEMORY_PICK`; `memory_prompt` labels a reviewed one "REVIEWED BY THE OFFICE (a guide to follow
+closely)". No AI call added. `tests/test_generator_only.py`.

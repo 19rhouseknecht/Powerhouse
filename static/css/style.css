@@ -2729,3 +2729,8 @@ dialog.older-version h2 { color:#e0a03c; letter-spacing:.02em; }
 .hl-tick { display:inline-flex; align-items:center; gap:5px; color:var(--muted); font-size:11px; font-weight:600; white-space:nowrap; cursor:pointer; }
 .hl-tick input { margin:0; }
 .saved-line-row.is-new .hl-tick { color:var(--accent); }
+.quote-generator-switch label { display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap; }
+.quote-generator-switch input { margin:0; }
+.quote-setup-generator { display:flex; gap:8px; align-items:flex-start; margin:0 0 14px; cursor:pointer; }
+.quote-setup-generator span { display:flex; flex-direction:column; gap:2px; }
+.quote-setup-generator small { color:var(--muted); font-size:11px; }
