@@ -6805,7 +6805,15 @@ CONTRACT_NUMBER_MAX = 60
 
 
 def contract_numbers():
-    setting = db.session.get(CompanySetting, "contract_numbers")
+    if has_request_context() and "contract_numbers" in g:
+        return g.contract_numbers
+    value = parse_contract_numbers(db.session.get(CompanySetting, "contract_numbers"))
+    if has_request_context():
+        g.contract_numbers = value
+    return value
+
+
+def parse_contract_numbers(setting):
     try:
         saved = json.loads(setting.value) if setting and setting.value else {}
     except ValueError:
@@ -6826,6 +6834,7 @@ app.jinja_env.globals.update(contract_numbers=contract_numbers, quote_contract_l
 @login_required
 def save_contract_numbers():
     check_csrf()
+    g.pop("contract_numbers", None)
     set_company_setting("contract_numbers", json.dumps({key: " ".join(request.form.get(f"{key}_number", "").split())[:CONTRACT_NUMBER_MAX]
                                                         for key, _ in CONTRACT_KINDS}))
     flash("Saved the KPN and COSTARS numbers. Tick them on a commercial quote to put them on it.", "success")
@@ -13600,7 +13609,11 @@ def commercial_rates():
     """The Commercial & Industrial rate sheet (Settings -> Commercial rate sheet): {rates: {key: $/hr per tech}, travel: [[miles, fee]]}."""
     if has_request_context() and "commercial_rates" in g:
         return g.commercial_rates
-    setting = db.session.get(CompanySetting, "commercial_rates")
+    # 1.101.0: the KPN / COSTARS numbers sit beside the rate sheet on every page that shows it: one read for both
+    rows = {r.key: r for r in CompanySetting.query.filter(CompanySetting.key.in_(["commercial_rates", "contract_numbers"])).all()}
+    setting = rows.get("commercial_rates")
+    if has_request_context() and "contract_numbers" not in g:
+        g.contract_numbers = parse_contract_numbers(rows.get("contract_numbers"))
     try:
         saved = json.loads(setting.value) if setting and setting.value else {}
     except ValueError:
