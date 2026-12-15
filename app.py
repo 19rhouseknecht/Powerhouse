@@ -2226,22 +2226,56 @@ def json_aware_http_error(error):
     return error
 
 
+DISK_FULL_WORDS = ("database or disk is full", "no space left", "disk quota exceeded", "errno 28", "errno 122")
+
+
+def error_words(exc):
+    """What broke, in one line (the error's class and its words)."""
+    return ("%s: %s" % (exc.__class__.__name__, " ".join(str(exc).split())))[:500]
+
+
+def is_disk_full(exc):
+    """True when the server's disk (or the account's space on it) is full: nothing can be saved until room is made."""
+    words = error_words(exc).lower()
+    return getattr(exc, "errno", None) in (28, 122) or any(w in words for w in DISK_FULL_WORDS)
+
+
 @app.errorhandler(500)
 def json_aware_server_error(error):
+    """1.98.2: the words are worked out before anything touches the database or the disk, so an admin always reads what broke,
+    even when the error file can't be written (a full disk) or the database can't be read (who is an admin is asked first)."""
     original = getattr(error, "original_exception", None) or error
+    words = error_words(original)
+    full = is_disk_full(original)
+    try:
+        is_admin = bool(current_user.is_authenticated and current_user.role and current_user.role.is_admin)
+    except Exception:  # noqa: BLE001
+        is_admin = False
     try:
         db.session.rollback()
     except Exception:  # noqa: BLE001
         pass
     entry = record_server_error(original)
+    if full:
+        words = "The server's disk is full, so nothing can be saved (%s)." % words
     if wants_json():
-        return jsonify({"error": "The site hit an error (%s). Try again; if it keeps happening, report it from Bug Reports." % original.__class__.__name__}), 500
-    try:
-        is_admin = bool(current_user.is_authenticated and current_user.role and current_user.role.is_admin)
-    except Exception:  # noqa: BLE001
-        is_admin = False
-    said = ("<p><b>What went wrong:</b> %s</p><p>It is listed under Settings → Bug Reports → Server errors.</p>"
-            % escape(entry["error"])) if is_admin and entry else "<p>It has been recorded for the office.</p>"
+        return jsonify({"error": ("%s " % words if full else "The site hit an error (%s). " % original.__class__.__name__)
+                        + "Try again; if it keeps happening, report it from Bug Reports."}), 500
+    if full:
+        said = ("<p><b>The server's disk is full.</b> Nothing new can be saved until room is made on PythonAnywhere "
+                "(its Files page shows how much is used).</p>")
+        if is_admin:
+            said += "<p><b>What went wrong:</b> %s</p>" % escape(error_words(original))
+    elif is_admin and entry:
+        said = ("<p><b>What went wrong:</b> %s</p><p>It is listed under Settings → Bug Reports → Server errors.</p>"
+                % escape(entry["error"]))
+    elif is_admin:
+        said = ("<p><b>What went wrong:</b> %s</p><p>It could not be written to Bug Reports → Server errors this time.</p>"
+                % escape(words))
+    elif entry:
+        said = "<p>It has been recorded for the office.</p>"
+    else:
+        said = "<p>Tell the office what you were doing; it could not be written down this time.</p>"
     return ("<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>"
             "<title>Something went wrong — Power House</title><body style='font-family:system-ui,sans-serif;max-width:640px;"
             "margin:12vh auto;padding:0 20px;line-height:1.5;color:#1d1b2e;background:#fff'><h1>Something went wrong</h1>"
@@ -2268,7 +2302,7 @@ def record_server_error(exc):
             who = ""
         entry = {"at": datetime.utcnow().isoformat(timespec="seconds"), "method": request.method if has_request_context() else "",
                  "path": request.full_path.rstrip("?")[:300] if has_request_context() else "", "user": who,
-                 "error": ("%s: %s" % (exc.__class__.__name__, " ".join(str(exc).split())))[:500],
+                 "error": error_words(exc),
                  "trace": "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[-12000:]}
         path = server_errors_path()
         os.makedirs(os.path.dirname(path), exist_ok=True)
