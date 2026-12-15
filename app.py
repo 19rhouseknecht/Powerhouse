@@ -1030,6 +1030,7 @@ class OnsiteInspection(db.Model):
     client_wants = db.Column(db.Text, nullable=False, default="")      # 1. what does the client want done
     client_why = db.Column(db.Text, nullable=False, default="")        # 2. why do they want it done
     challenges = db.Column(db.Text, nullable=False, default="")        # 4. what about what they want may be a challenge
+    generator_json = db.Column(db.Text, nullable=False, default="")    # 1.101.0: the generator questions (onsite_generator)
     ai_tip = db.Column(db.Text, nullable=False, default="")
     home_age = db.Column(db.String(20), nullable=False, default="unknown")
     top_sellers_json = db.Column(db.Text, nullable=False, default="[]")
@@ -1045,6 +1046,19 @@ class OnsiteInspection(db.Model):
             return value if isinstance(value, dict) else {}
         except (TypeError, json.JSONDecodeError):
             return {}
+
+    @property
+    def generator(self):
+        """1.101.0: the generator questions' answers ({} when nobody answered)."""
+        try:
+            value = json.loads(self.generator_json or "{}")
+            return value if isinstance(value, dict) else {}
+        except (TypeError, json.JSONDecodeError):
+            return {}
+
+    @property
+    def is_generator(self):
+        return self.generator.get("job") == "yes"
 
     @property
     def checked_count(self):
@@ -1444,6 +1458,8 @@ class Quote(db.Model):
     exclusions_json = db.Column(db.Text, nullable=False, default="")         # 1.66.0: what the proposal does not include, one line each
     proposal_saved_at = db.Column(db.DateTime, nullable=True)                 # 1.66.0: a person saved the proposal: a rebuild keeps its wording
     generator_only = db.Column(db.Boolean, nullable=False, default=False)     # 1.100.0: "this quote is just a generator"
+    show_kpn = db.Column(db.Boolean, nullable=False, default=False)           # 1.101.0: put the KPN number (Settings) on this commercial quote
+    show_costars = db.Column(db.Boolean, nullable=False, default=False)       # 1.101.0: put the COSTARS number (Settings) on it
     setup_confirmed_at = db.Column(db.DateTime, nullable=True)                # 1.85.0: a person confirmed Residential/Commercial and the number of options
     from_quote_id = db.Column(db.Integer, nullable=True)                      # 1.89.0: the version this one was started from (a copy; that one never changes)
     reviewed_at = db.Column(db.DateTime, nullable=True)                       # 1.91.0: a person marked the saved quote reviewed (it is then in Caden's memory)
@@ -1558,6 +1574,21 @@ class QuoteMessage(db.Model):
 # 1.80.0 (the user, Dec 11, 2026: "i want the ability on a quote that i have saved to be able to give "store in memory" button so that our ai can see
 # what was described, what was produced, how the final client facing wording looks, etc to help fix future quotes generated"):
 # a saved quote kept for Caden as an example. Stored only by a person's press; read by Caden's build (no extra AI call): the few most like the job.
+class QuoteTemplate(db.Model):
+    """1.101.0 (the user, Dec 15, 2026: "Sometimes a jobs quote is a perfect template quote for other jobs ... name it for example 14kw partial home
+    generator quote. And there should then be a page on the sidebar called quote templates"): a named quote to start other jobs' quotes from.
+    It points at the quote (copied as it is when used); taking it off the list only sets `active` False."""
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False, default="")
+    quote_id = db.Column(db.Integer, db.ForeignKey("quote.id"), nullable=False, index=True)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_by_user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    used_count = db.Column(db.Integer, nullable=False, default=0)
+    quote = db.relationship("Quote")
+    created_by = db.relationship("User")
+
+
 class QuoteMemory(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     quote_id = db.Column(db.Integer, db.ForeignKey("quote.id"), nullable=False, index=True)
@@ -2641,7 +2672,7 @@ def enforce_role_permissions():
     if not current_user.is_authenticated or request.endpoint in {"static", "logout", "dashboard"}:
         return
     admin_endpoints = {"settings", "billing_google_keys", "billing_google_callback", "billing_google_disconnect", "billing_test_email",
-                       "billing_stripe_keys", "billing_stripe_remove", "billing_details", "save_commercial_rates", "update_routing_settings", "update_quote_model", "update_quote_tax", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import", "jobber_auto_save", "jobber_send_client", "jobber_keep_here", "quickbooks_page", "quickbooks_keys", "quickbooks_callback", "quickbooks_disconnect", "quickbooks_read",
+                       "billing_stripe_keys", "billing_stripe_remove", "billing_details", "save_commercial_rates", "save_contract_numbers", "update_routing_settings", "update_quote_model", "update_quote_tax", "settings_bug_reports", "create_bug_report", "update_bug_report", "tools_library", "create_tool", "edit_tool", "delete_tool", "generate_local_cooper_token", "revoke_local_cooper_token", "roles", "update_role", "create_agent", "edit_agent", "add_agent_knowledge", "edit_agent_knowledge", "delete_agent_knowledge", "upload_agent_file", "delete_agent_file", "add_user", "update_user", "reset_password", "delete_user", "releases_page", "releases_status", "releases_connect", "releases_disconnect", "releases_check", "releases_deploy", "releases_restore", "releases_auto", "jobber_page", "jobber_keys", "jobber_connect", "jobber_callback", "jobber_disconnect", "jobber_pull", "jobber_status", "jobber_import", "jobber_people_save", "jobber_schedule_import", "jobber_update", "jobber_expenses_import", "jobber_auto_save", "jobber_send_client", "jobber_keep_here", "quickbooks_page", "quickbooks_keys", "quickbooks_callback", "quickbooks_disconnect", "quickbooks_read",
                        "job_analytics", "cooper_account", "test_cooper_account", "check_cooper_prices", "cancel_cooper_price_sync", "cooper_sync_preview",
                        "apply_cooper_prices", "start_cooper_catalog", "unconfirmed_switch", "update_job_materials_from_cooper",
                        "labor_calculator", "upload_labor_reference", "apply_labor_proposals", "ask_mike", "update_labor_rate", "download_cooper_listener"}
@@ -2650,7 +2681,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "kohler_upload":"view_pricing", "kohler_review":"view_pricing", "kohler_apply":"view_pricing", "paste_list":"view_pricing", "paste_review":"view_pricing", "paste_apply":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting", "resize_line_generator":"view_quoting", "make_generator_size":"view_services",
-        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "mark_quote_reviewed":"view_quoting", "unmark_quote_reviewed":"view_quoting", "set_presentation_day":"view_quoting", "recent_quotes":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "residential_plans_save":"view_jobs", "new_quote_version":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "write_tier_differences":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_generator":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "mark_quote_reviewed":"view_quoting", "unmark_quote_reviewed":"view_quoting", "set_presentation_day":"view_quoting", "recent_quotes":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "residential_plans_save":"view_jobs", "new_quote_version":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "write_tier_differences":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_generator":"view_quoting", "set_quote_contracts":"view_quoting", "copy_quote_from":"view_quoting", "copy_quote_lookup":"view_quoting", "quote_templates":"view_quoting", "rename_quote_template":"view_quoting", "quote_template_active":"view_quoting", "make_quote_template":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -4533,11 +4564,14 @@ def draft_quote_for(job):
     """This person's draft quote on the job, made (with Caden's greeting) when there is none."""
     quote = Quote.query.filter_by(job_id=job.id, status="draft", created_by_user_id=current_user.id).order_by(Quote.created_at.desc()).first()
     if quote is None:
+        visit = OnsiteInspection.query.filter_by(job_id=job.id).order_by(OnsiteInspection.updated_at.desc()).first()
         quote = Quote(job=job, created_by=current_user, revision=next_revision(job), title=f"{job.title} — Service Options")
         if job.kind in JOB_KINDS:                          # 1.90.0: the job says which; the setup popup opens on it
             quote.kind = job.kind
             if job.kind == "commercial":
                 quote.option_count = 1
+        if visit and visit.is_generator:                   # 1.101.0: the site visit said it is a generator job
+            quote.generator_only = True
         quote.messages.append(QuoteMessage(role="assistant", content="Tell me what the client wants done. I’ll make reasonable assumptions and build the selected options. I’ll only ask one short question when the answer would materially change the safety or scope."))
         db.session.add(quote)
         if job.status == "new_request":
@@ -6604,6 +6638,213 @@ def new_quote_version(quote_id):
     return redirect(url_for("quote_assistant", job_id=source.job_id))
 
 
+# ---------------- Start from another job's quote; quote templates (1.101.0) ----------------
+# The user (Dec 15, 2026): "On a new quote I should be able to duplicate a quote from another job if need be. All materials and options just get
+# brought into the new jobs quote. Sometimes a jobs quote is a perfect template quote for other jobs. Sometimes maybe if a job is chosen for
+# duplication of a quote a pop can say would you like to make this quote a template, which allows you to name it for example 14kw partial home
+# generator quote. And there should then be a page on the sidebar called quote templates."
+COPY_QUOTE_FIELDS = ("kind", "option_count", "generator_only", "rate_key", "introduction", "scope_of_work", "exclusions_json", "show_kpn", "show_costars")
+COPY_LOOKUP_MAX = 12
+TEMPLATE_NAME_MAX = 120
+
+
+def can_copy_into(quote):
+    """Only an empty draft takes another quote (nothing built is ever replaced)."""
+    return quote.status == "draft" and not quote.options and not caden_busy(quote)
+
+
+def copy_quote_into(target, source):
+    """Bring the source quote's options, their lines and parts, and its settings into an empty draft on another job. The source is only
+    read. Prices come as the source had them; labor and travel follow this quote (its rate, its job's address)."""
+    for field in COPY_QUOTE_FIELDS:
+        setattr(target, field, getattr(source, field))
+    target.setup_confirmed_at = target.setup_confirmed_at or datetime.utcnow()
+    for option in sorted(source.options, key=lambda o: o.position):
+        copy = _copy_row(option, quote_id=None)
+        for line in option.lines:
+            new_line = _copy_row(line, option_id=None)
+            for part in line.parts:
+                new_line.parts.append(_copy_row(part, line_id=None))
+            copy.lines.append(new_line)
+        target.options.append(copy)
+    target.option_count = len(target.options) or target.option_count
+    reprice_quote_labor(target)
+    return target
+
+
+def quote_label(quote):
+    job = quote.job
+    who = job.client.full_name if job and job.client else ""
+    return f"Job #{job.job_number} · {job.title}" + (f" · {who}" if who else "") if job else quote.title
+
+
+def active_templates():
+    return QuoteTemplate.query.filter_by(active=True).order_by(db.func.lower(QuoteTemplate.name)).all()
+
+
+def quote_template_of(quote):
+    return QuoteTemplate.query.filter_by(quote_id=quote.id, active=True).first()
+
+
+app.jinja_env.globals.update(active_templates=active_templates, quote_template_of=quote_template_of, can_copy_into=can_copy_into, quote_label=quote_label)
+
+
+def make_template(quote, name):
+    """A template from a quote (one per quote: naming it again renames it, and brings it back if it was taken off the list)."""
+    name = " ".join((name or "").split())[:TEMPLATE_NAME_MAX] or quote.title[:TEMPLATE_NAME_MAX]
+    row = QuoteTemplate.query.filter_by(quote_id=quote.id).first()
+    if row is None:
+        row = QuoteTemplate(quote_id=quote.id, created_by_user_id=current_user.id)
+        db.session.add(row)
+    row.name, row.active = name, True
+    return row
+
+
+@app.route("/quotes/<int:quote_id>/copy-from/lookup")
+@login_required
+def copy_quote_lookup(quote_id):
+    """Other jobs' quotes with options matching what was typed (a job number, its title, the client, the quote's title), newest first."""
+    target = db.get_or_404(Quote, quote_id)
+    words = [w for w in request.args.get("q", "").lower().split() if w][:6]
+    query = (Quote.query.join(Job, Quote.job_id == Job.id).outerjoin(Client, Job.client_id == Client.id)
+             .filter(Quote.id != target.id, Quote.job_id != target.job_id, Quote.options.any(), Job.archived_at.is_(None)))
+    for word in words:
+        like = f"%{word}%"
+        query = query.filter(db.or_(db.func.lower(Job.title).like(like), db.func.lower(Quote.title).like(like),
+                                    db.func.lower(Client.first_name).like(like), db.func.lower(Client.last_name).like(like),
+                                    db.func.lower(Client.company_name).like(like), db.cast(Job.job_number, db.String).like(like)))
+    rows = query.order_by(Quote.reviewed_at.is_(None), Quote.created_at.desc()).limit(COPY_LOOKUP_MAX).all()
+    counts = dict(db.session.query(QuoteOption.quote_id, db.func.count(QuoteOption.id))
+                  .filter(QuoteOption.quote_id.in_([q.id for q in rows] or [0])).group_by(QuoteOption.quote_id).all())
+    return jsonify({"quotes": [{"id": q.id, "label": quote_label(q), "title": q.title, "version": q.revision, "kind": q.kind,
+                                "options": counts.get(q.id, 0), "status": "Saved" if q.status != "draft" else "Draft",
+                                "reviewed": bool(q.reviewed_at), "generator": bool(q.generator_only)} for q in rows]})
+
+
+@app.route("/quotes/<int:quote_id>/copy-from", methods=["POST"])
+@login_required
+def copy_quote_from(quote_id):
+    """Fill this empty draft from another job's quote or a template; picking another job's quote may also make it a template."""
+    check_csrf()
+    target = db.get_or_404(Quote, quote_id)
+    back = redirect(url_for("quote_assistant", job_id=target.job_id))
+    template = db.session.get(QuoteTemplate, request.form.get("template_id", type=int) or 0)
+    source = template.quote if template else db.session.get(Quote, request.form.get("source_id", type=int) or 0)
+    if source is None or source.id == target.id or not source.options:
+        flash("Pick a quote with options to copy.", "error")
+        return back
+    if not can_copy_into(target):
+        flash("This draft already has options. Start over first, or start a new version, to copy another quote into it.", "error")
+        return back
+    made = None
+    if not template and request.form.get("make_template") == "1":
+        made = make_template(source, request.form.get("template_name", ""))
+    copy_quote_into(target, source)
+    if template:
+        template.used_count = (template.used_count or 0) + 1
+    where = f'the template "{template.name}"' if template else f"{quote_label(source)}, version {source.revision}"
+    target.messages.append(QuoteMessage(role="assistant", content=f"Started from {where}: its {len(source.options)} option"
+                                        f"{'' if len(source.options) == 1 else 's'}, their line items and materials. Check the wording names "
+                                        f"this client and this job. That quote stays exactly as it is."))
+    db.session.commit()
+    flash(f"Copied {where} into this quote." + (f' Saved it as the template "{made.name}".' if made else ""), "success")
+    return back
+
+
+@app.route("/quotes/templates")
+@login_required
+def quote_templates():
+    rows = QuoteTemplate.query.order_by(QuoteTemplate.active.desc(), db.func.lower(QuoteTemplate.name)).all()
+    return render_template("quote_templates.html", templates=[r for r in rows if r.active], retired=[r for r in rows if not r.active])
+
+
+@app.route("/quotes/<int:quote_id>/template", methods=["POST"])
+@login_required
+def make_quote_template(quote_id):
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    if not quote.options:
+        flash("A quote needs options before it can be a template.", "error")
+        return redirect(url_for("quote_presentation", quote_id=quote.id))
+    row = make_template(quote, request.form.get("template_name", ""))
+    db.session.commit()
+    flash(f'Saved as the template "{row.name}". Pick it under Start from another quote on any job.', "success")
+    return redirect(url_for("quote_presentation", quote_id=quote.id))
+
+
+@app.route("/quotes/templates/<int:template_id>/rename", methods=["POST"])
+@login_required
+def rename_quote_template(template_id):
+    check_csrf()
+    row = db.get_or_404(QuoteTemplate, template_id)
+    name = " ".join(request.form.get("name", "").split())[:TEMPLATE_NAME_MAX]
+    if name:
+        row.name = name
+        db.session.commit()
+        flash(f'Renamed it "{name}".', "success")
+    return redirect(url_for("quote_templates"))
+
+
+@app.route("/quotes/templates/<int:template_id>/active", methods=["POST"])
+@login_required
+def quote_template_active(template_id):
+    """Take a template off the list (kept, never deleted) or bring it back."""
+    check_csrf()
+    row = db.get_or_404(QuoteTemplate, template_id)
+    row.active = request.form.get("active") == "1"
+    db.session.commit()
+    flash(f'"{row.name}" is back on the list.' if row.active else f'Took "{row.name}" off the list. It is kept under Taken off.', "success")
+    return redirect(url_for("quote_templates"))
+
+
+# ---------------- KPN and COSTARS numbers on a commercial quote (1.101.0) ----------------
+# The user (Dec 15, 2026): "for commercial quotes, there needs to be check boxes to say if KPN number or COSTARS number in which it would include
+# them in the proposal / quote. Those number are stored in the settings page."
+CONTRACT_KINDS = [("kpn", "KPN number"), ("costars", "COSTARS number")]
+CONTRACT_NUMBER_MAX = 60
+
+
+def contract_numbers():
+    setting = db.session.get(CompanySetting, "contract_numbers")
+    try:
+        saved = json.loads(setting.value) if setting and setting.value else {}
+    except ValueError:
+        saved = {}
+    return {key: str((saved if isinstance(saved, dict) else {}).get(key) or "").strip() for key, _ in CONTRACT_KINDS}
+
+
+def quote_contract_lines(quote):
+    """The numbers this quote shows ("KPN number: …"), only those ticked on it and saved in Settings."""
+    numbers = contract_numbers()
+    return [f"{label}: {numbers[key]}" for key, label in CONTRACT_KINDS if getattr(quote, f"show_{key}", False) and numbers[key]]
+
+
+app.jinja_env.globals.update(contract_numbers=contract_numbers, quote_contract_lines=quote_contract_lines, CONTRACT_KINDS=CONTRACT_KINDS)
+
+
+@app.route("/settings/contract-numbers", methods=["POST"])
+@login_required
+def save_contract_numbers():
+    check_csrf()
+    set_company_setting("contract_numbers", json.dumps({key: " ".join(request.form.get(f"{key}_number", "").split())[:CONTRACT_NUMBER_MAX]
+                                                        for key, _ in CONTRACT_KINDS}))
+    flash("Saved the KPN and COSTARS numbers. Tick them on a commercial quote to put them on it.", "success")
+    return redirect(url_for("settings") + "#contract-numbers")
+
+
+@app.route("/quotes/<int:quote_id>/contracts", methods=["POST"])
+@login_required
+def set_quote_contracts(quote_id):
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    for key, _ in CONTRACT_KINDS:
+        setattr(quote, f"show_{key}", request.form.get(f"show_{key}") == "1")
+    db.session.commit()
+    shown = quote_contract_lines(quote)
+    flash(("This quote shows " + " and ".join(shown) + ".") if shown else "This quote shows no KPN or COSTARS number.", "success")
+    return redirect(url_for("quote_assistant", job_id=quote.job_id) + "#proposal")
+
+
 MEMORY_PICK = 3            # stored quotes Caden sees on a build, the ones most like the job
 MEMORY_CHARS = 3500        # of each
 MEMORY_LOOK = 400          # newest stored quotes compared
@@ -8507,8 +8748,58 @@ def onsite_checklist():
 # 1.98.0 (the user, Dec 14, 2026: "On site checklist needs to be a step by step process, what does the client want done. Why do they
 # want it done, Move to checklist for additional things / help build options, what did you observe about what the client wanted that
 # will maybe be a challenge"): the walkthrough is these steps in order, one on screen at a time, all saved by the same form.
-ONSITE_STEPS = [("want", "What they want done"), ("why", "Why they want it"), ("more", "The checklist"), ("challenge", "Challenges")]
+# 1.101.0 (the user, Dec 15, 2026: "add it to the new onsite checklist, first question is this a generator job, if no then continue on same track,
+# if yes then whole home or partial home, how far from the house will the generator be, does it need propane tank, how far for the propane tank
+# from the generator", "Generator flow of questions and then add additional work at the end"): a generator job's steps are generator ->
+# the generator -> the checklist -> challenges; any other job's generator -> what they want -> why -> the checklist -> challenges.
+ONSITE_STEPS = [("generator", "Generator job?"), ("gen", "The generator"), ("want", "What they want done"), ("why", "Why they want it"),
+                ("more", "The checklist"), ("challenge", "Challenges")]
 ONSITE_STEP_KEYS = {key for key, _ in ONSITE_STEPS}
+GENERATOR_COVERAGE = [("whole", "Whole home"), ("partial", "Partial home")]
+GENERATOR_FUEL = [("need", "Yes, a new propane tank"), ("has", "No, they already have a propane tank"), ("gas", "No, natural gas")]
+app.jinja_env.globals.update(GENERATOR_COVERAGE=GENERATOR_COVERAGE, GENERATOR_FUEL=GENERATOR_FUEL)
+
+
+def clean_feet(value):
+    """A distance in feet as typed: a whole number 0 to 2000, else None."""
+    try:
+        feet = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return int(round(feet)) if 0 <= feet <= 2000 else None
+
+
+def generator_answers_from_form(form):
+    """The generator questions as posted (only read when the form carries gen_sent)."""
+    job = form.get("gen_job", "")
+    answers = {"job": job if job in ("yes", "no") else ""}
+    if answers["job"] == "yes":
+        coverage, propane = form.get("gen_coverage", ""), form.get("gen_propane", "")
+        answers.update({"coverage": coverage if coverage in dict(GENERATOR_COVERAGE) else "",
+                        "distance_ft": clean_feet(form.get("gen_distance_ft")), "propane": propane if propane in dict(GENERATOR_FUEL) else "",
+                        "tank_distance_ft": None if propane == "gas" else clean_feet(form.get("gen_tank_distance_ft")),
+                        "why": form.get("gen_why", "").strip()[:2000]})
+    return answers
+
+
+def generator_visit_text(answers):
+    """The site visit's generator answers in one plain sentence (for Caden and the job), '' when it is not a generator job."""
+    if not answers or answers.get("job") != "yes":
+        return ""
+    parts = ["Generator job"]
+    if answers.get("coverage"):
+        parts.append(dict(GENERATOR_COVERAGE)[answers["coverage"]].lower())
+    if answers.get("distance_ft") is not None:
+        parts.append(f"the generator {answers['distance_ft']} ft from the house")
+    fuel = answers.get("propane")
+    if fuel == "need":
+        parts.append("needs a new propane tank" + (f", {answers['tank_distance_ft']} ft from the generator" if answers.get("tank_distance_ft") is not None else ""))
+    elif fuel == "has":
+        parts.append("has a propane tank" + (f" {answers['tank_distance_ft']} ft from the generator" if answers.get("tank_distance_ft") is not None else ""))
+    elif fuel == "gas":
+        parts.append("natural gas, no propane tank")
+    text = ": ".join([parts[0], ", ".join(parts[1:])]) if len(parts) > 1 else parts[0]
+    return text + "." + (f" Why: {answers['why']}" if answers.get("why") else "")
 
 
 @app.route("/sales/onsite-checklist/<int:job_id>")
@@ -8539,6 +8830,8 @@ def save_onsite_checklist(job_id):
     for field in ("client_wants", "client_why", "challenges"):          # 1.98.0: the walkthrough's steps
         if field in request.form:
             setattr(inspection, field, request.form.get(field, "").strip())
+    if "gen_sent" in request.form:                                        # 1.101.0: the generator questions
+        inspection.generator_json = json.dumps(generator_answers_from_form(request.form))
     home_age = request.form.get("home_age", "unknown")
     inspection.home_age = home_age if home_age in {"older", "newer", "unknown"} else "unknown"
     selected_top_sellers = [item for item in request.form.getlist("top_seller") if item in TOP_SELLER_OPPORTUNITIES]
@@ -13120,6 +13413,7 @@ def observation_facts(quote):
             "technician_observations": inspection.observations if inspection else "", "client_priorities": inspection.client_priorities if inspection else "",
             "client_wants": inspection.client_wants if inspection else "", "client_why": inspection.client_why if inspection else "",
             "challenges": inspection.challenges if inspection else "",
+            "generator": generator_visit_text(inspection.generator) if inspection else "",
             "checked_on_site": checked[:40], "site": scope.get("site", ""), "assumptions": scope.get("assumptions", [])[:8],
             "options": [{"tier": o.tier, "title": o.title, "description": o.description, "bullets": o.bullets[:8]} for o in sorted(quote.options, key=lambda o: o.position)]}
 
@@ -13212,7 +13506,8 @@ def proposal_facts(quote):
         "bid_summary": review.get("summary", ""), "watch_out": [{"kind": w.get("kind"), "title": w.get("title"), "detail": w.get("detail")}
                                                                  for w in review.get("watch_out", []) if isinstance(w, dict)][:20],
         "lines": [f"{'%g' % line.multiplier} × {line.service_name}" for o in quote.options for line in o.lines][:60],
-        "current_proposal": quote.introduction or "", "current_scope": quote.scope_of_work or "", "current_exclusions": quote.exclusions})
+        "current_proposal": quote.introduction or "", "current_scope": quote.scope_of_work or "", "current_exclusions": quote.exclusions,
+        "purchasing_contracts": quote_contract_lines(quote)})
     return facts
 
 
@@ -13805,7 +14100,8 @@ def build_ai_quote_response(job, quote):
     site = {"client_wants": inspection.client_wants, "why_they_want_it": inspection.client_why,
             "home_age": inspection.home_age, "checked": inspection.findings, "observed": inspection.observations,
             "client_priorities": inspection.client_priorities, "challenges_to_plan_for": inspection.challenges,
-            "top_sellers": inspection.top_sellers} if inspection else "No site visit saved."
+            "top_sellers": inspection.top_sellers,
+            **({"generator": generator_visit_text(inspection.generator)} if inspection.is_generator else {})} if inspection else "No site visit saved."
     lighting_note = ("LIGHTING: the app lays out this room's lights itself (the fixture, how many, and the wire and connectors). Do not list the "
                      "light fixtures, wire or cable connectors; list the switches or dimmers and anything else the lights need. Never ask about the "
                      "number of lights or which light to use.\n") if getattr(quote, "lighting_room", None) else ""
@@ -13884,8 +14180,8 @@ def _visit_words(job):
     visit = OnsiteInspection.query.filter_by(job_id=job.id).order_by(OnsiteInspection.updated_at.desc()).first() if getattr(job, "id", None) else None
     if not visit:
         return []
-    return [("The client wants", (visit.client_wants or "")[:600]), ("Why", (visit.client_why or "")[:400]),
-            ("May be a challenge", (visit.challenges or "")[:600])]
+    return [("Generator", generator_visit_text(visit.generator)[:600]), ("The client wants", (visit.client_wants or "")[:600]),
+            ("Why", (visit.client_why or "")[:400]), ("May be a challenge", (visit.challenges or "")[:600])]
 
 
 def generate_inspection_tip(job):
@@ -17166,7 +17462,8 @@ def caleb_run_tool(name, args, user):
                                     for option in quote.options]} for quote in job.quotes[:4]],
             "site_visits": [{"date": visit.updated_at.strftime("%Y-%m-%d"), "client_wants": (visit.client_wants or "")[:800],
                              "client_why": (visit.client_why or "")[:600], "observations": visit.observations[:1500],
-                             "client_priorities": visit.client_priorities[:800], "challenges": (visit.challenges or "")[:800]} for visit in job.inspections[:3]],
+                             "client_priorities": visit.client_priorities[:800], "challenges": (visit.challenges or "")[:800],
+                             "generator": generator_visit_text(visit.generator)} for visit in job.inspections[:3]],
             "generator_sizings": [sizing.summary for sizing in job.generator_sizings[:3]],
             "page": url_for("job_detail", job_id=job.id),
         })
@@ -17944,6 +18241,9 @@ with app.app_context():
     add_column_if_missing("quote", "scope_of_work", "TEXT NOT NULL DEFAULT ''")
     add_column_if_missing("quote", "setup_confirmed_at", "DATETIME")
     add_column_if_missing("quote", "generator_only", "BOOLEAN NOT NULL DEFAULT 0")             # 1.100.0
+    add_column_if_missing("quote", "show_kpn", "BOOLEAN NOT NULL DEFAULT 0")                   # 1.101.0
+    add_column_if_missing("quote", "show_costars", "BOOLEAN NOT NULL DEFAULT 0")               # 1.101.0
+    add_column_if_missing("onsite_inspection", "generator_json", "TEXT NOT NULL DEFAULT ''")   # 1.101.0
     add_column_if_missing("quote", "from_quote_id", "INTEGER")                                # 1.89.0
     add_column_if_missing("job", "kind", "VARCHAR(20) NOT NULL DEFAULT ''")                    # 1.90.0
     add_column_if_missing("quote", "reviewed_at", "DATETIME")                                 # 1.91.0

@@ -611,3 +611,21 @@ the generator Services (`generator_services`, `is_generator_work`: a generator S
 `REVIEWED_BONUS` shared words; on a generator quote the stored generator quotes (flag, or generator words in their title or request) come first,
 reviewed first, no word minimum, `GENERATOR_MEMORY_PICK`; `memory_prompt` labels a reviewed one "REVIEWED BY THE OFFICE (a guide to follow
 closely)". No AI call added. `tests/test_generator_only.py`.
+
+## The site visit's generator questions; start from another job's quote; quote templates; KPN and COSTARS (1.101.0, the user, Dec 15, 2026: "first question is this a generator job, if no then continue on same track, if yes then whole home or partial home, how far from the house will the generator be, does it need propane tank, how far for the propane tank from the generator", "On a new quote I should be able to duplicate a quote from another job ... a pop can say would you like to make this quote a template ... a page on the sidebar called quote templates", "for commercial quotes, there needs to be check boxes to say if KPN number or COSTARS number ... Those number are stored in the settings page")
+**The site visit** starts with "Is this a generator job?" (`ONSITE_STEPS` `generator`): Yes goes generator → the generator (`gen`: whole/partial
+`GENERATOR_COVERAGE`, feet from the house, propane `GENERATOR_FUEL` need · has · gas, feet from the tank to the generator, why) → the checklist →
+challenges; No goes generator → want → why → the checklist → challenges (the page's script hides the other steps and numbers the rest). The
+answers are `OnsiteInspection.generator_json` (`generator`, `is_generator`; saved only when the form carries `gen_sent`,
+`generator_answers_from_form`, `clean_feet`), said by `generator_visit_text` to Caden's build, the job assistant, Observations and the site tip.
+A new draft on a job whose visit says generator starts as Just a generator (`draft_quote_for`). **Start from another quote**
+(`_copy_quote.html`, in the setup popup and on an empty draft, `can_copy_into`): a template (`active_templates`) or another job's quote found as it
+is typed (`copy_quote_lookup`, `COPY_LOOKUP_MAX`, no search on page load); picking one asks in a popup whether to make it a template (a name) →
+`copy_quote_from` → `copy_quote_into`: its options, lines and parts and `COPY_QUOTE_FIELDS` into the empty draft (never over options), setup
+confirmed, prices as they were, labor and travel at this quote's rate; the source is only read. **Quote templates** (`QuoteTemplate`: a name and
+the quote it points at, copied as that quote is when used, `used_count`; `make_template`, one per quote): Sidebar → Quote templates
+(`quote_templates`: rename, Take off the list = `active` False, Bring it back; never deleted), and a saved quote's **❏ Save as a template**
+(`make_quote_template`). **KPN and COSTARS**: Settings → Commercial (`#contract-numbers`, `save_contract_numbers`, Setting `contract_numbers`,
+`contract_numbers()`); a commercial quote's Proposal panel ticks either (`set_quote_contracts`, `Quote.show_kpn` / `show_costars`), and
+`quote_contract_lines` puts them on the presentation, the client's page and what Caden writes the proposal from. No AI call added.
+`tests/test_generator_visit_templates.py`.

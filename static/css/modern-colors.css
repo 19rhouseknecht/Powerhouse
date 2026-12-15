@@ -607,3 +607,4 @@
 :where(html[data-theme="modern"]) .saved-line-row.is-new > input:not([type=hidden]) { background: rgba(108, 78, 255, .08); }
 :where(html[data-theme="modern"]) .onsite-steps a b { background: #f0eef6; }
 :where(html[data-theme="modern"]) .onsite-steps a.is-here b { color: #f7f6fa; }
+:where(html[data-theme="modern"]) .copy-quote-ask::backdrop { background: rgba(30, 22, 70, 0.193); }
