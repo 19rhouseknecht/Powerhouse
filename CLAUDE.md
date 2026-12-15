@@ -596,3 +596,8 @@ is kept while its line items are the same). **Tools**: every tool's cost counts,
 Rental's), set in the Tools library or on a Service's tool row (`tool_cost[]`, read only with `tool_cost_sent`, `tool_cost_typed`: blank changes
 nothing), kept on the tool (`ToolCatalog.rental_cost`, the column's old name) for every Service using it; `Service.rental_total` is in
 `material_total`, so the Service's price and its quote lines follow. `tests/test_highlights_tool_cost.py`.
+**The office's wording when a line is added (the user: "when i add a material in a quote that has client facing words it is not adding them
+... services also need to do the same thing")**: the option editor (`edit_quote_option`: Add another manual line, Add it to every option),
+swapping a Service line's option (`swap_line_option`), the bid review, Find Cooper prices and the pricing repair now call
+`apply_client_wording`, which flushes first (a line just pointed at an item or Service has no id until then). Any new place that puts a
+Service or a Pricing Sheet item on a draft's line calls it (or `put_options_in_price_order`). `tests/test_client_wording.py`.

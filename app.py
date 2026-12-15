@@ -4168,6 +4168,7 @@ def swap_line_option(line_id):
     if target.id == line.service_id:
         return redirect(back)
     _swap_line_to(line, target)
+    apply_client_wording(quote)                       # 1.99.0: the option's own words come in with it
     db.session.commit()
     flash(f"{line.option.tier} now has {target.name} ({option_label(target)}): ${line.total:,.2f} for this line.", "success")
     return redirect(back)
@@ -5560,6 +5561,7 @@ def edit_quote_option(option_id):
     last = max(quote.messages, key=lambda m: m.id or 0, default=None)
     if last is None or last.content != said:        # 1.79.0: saving by itself after every change notes the edit once, not every time
         quote.messages.append(QuoteMessage(role="user", content=said))
+    apply_client_wording(quote)                       # 1.99.0: a material or Service added here brings its client-facing words
     db.session.commit()
     return autosave_reply(None, url_for("quote_assistant", job_id=quote.job_id) + f"#option-{option.id}", f"Saved the {option.tier} option.")
 
@@ -5676,6 +5678,7 @@ def repair_quote_missing(quote_id):
         flash("Choose how to repair this missing line.", "error")
         return redirect(url_for("quote_assistant", job_id=quote.job_id, repair=missing_key))
     quote.messages.append(QuoteMessage(role="assistant", content=mapping_message))
+    apply_client_wording(quote)
     db.session.commit()
     return redirect(url_for("quote_assistant", job_id=quote.job_id))
 
@@ -13626,6 +13629,7 @@ def use_bid_review(quote_id):
     db.session.flush()
     priced, left = cooper_price_lines(quote)
     quote.messages.append(QuoteMessage(role="user", content=f"Added {added} line items from the bid documents to the option. Keep them when reworking."))
+    apply_client_wording(quote)
     db.session.commit()
     flash(f"Added {added} line item{'' if added == 1 else 's'}. Priced {priced} from Cooper / the Pricing Sheet; {left} still need a price.", "success")
     return redirect(url_for("quote_assistant", job_id=quote.job_id) + ("#needs-price" if left else "#commercial"))
@@ -13638,6 +13642,7 @@ def find_cooper_prices(quote_id):
     quote = db.get_or_404(Quote, quote_id)
     if quote.status == "draft":
         priced, left = cooper_price_lines(quote)
+        apply_client_wording(quote)
         db.session.commit()
         flash(f"Priced {priced} line{'' if priced == 1 else 's'} from Cooper / the Pricing Sheet; {left} still need a price (pick them under Needs a price).", "success")
     return redirect(url_for("quote_assistant", job_id=quote.job_id) + ("#needs-price" if quote.status == "draft" else ""))
@@ -14119,7 +14124,10 @@ def wording_sources(option):
 
 def apply_client_wording(quote):
     """Put the office's wording into each option of a draft: a line Caden wrote that says the same thing is replaced by it (others like it are
-    taken out), else it is added at the end. Each Service / item is done once per option. Returns how many lines went in."""
+    taken out), else it is added at the end. Each Service / item is done once per option. Returns how many lines went in.
+    1.99.0 (the user, Dec 15, 2026: "when i add a material in a quote that has client facing words it is not adding them"): a line just
+    pointed at an item or Service has no price_item_id / service_id until the session is flushed, so it was skipped until a later save."""
+    db.session.flush()
     added = 0
     for option in quote.options:
         sources = wording_sources(option)
