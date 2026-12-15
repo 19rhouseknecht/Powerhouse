@@ -577,3 +577,9 @@ time (Back / Next / the step tabs, `?step=`; one form, all saved together, savin
 (`OnsiteInspection.client_wants`), why (`client_why`, plus `client_priorities`), the checklist (home age, top sellers, the hotlist: things to
 build options from), what may be a challenge (`challenges`, plus `observations` and photos). A post without those boxes keeps them. Caden's
 build, the Observations, the job assistant, quote memory and the site tip (`_visit_words`) read them. `tests/test_tier_diffs_onsite.py`.
+
+## The error page says what broke (1.98.2, the user, Dec 15, 2026: "Something went wrong ... It has been recorded for the office", "i get it every 30 seconds any page")
+`json_aware_server_error` works out the words (`error_words`) and whether the person is an admin BEFORE it touches the database or the
+disk, so an admin always reads what broke, even when `record_server_error` can't write the file ("could not be written" then; anyone
+else is no longer told it was recorded when it wasn't). A full disk (`is_disk_full`: SQLite's "database or disk is full", errno 28/122)
+is said plainly to everyone, JSON too. `tests/test_error_page.py`.
