@@ -12,3 +12,11 @@
     <button class="btn btn-primary">Save the rate sheet</button>
   </form>
 </section>
+{% set numbers = contract_numbers() %}
+<section class="panel section-panel contract-numbers" id="contract-numbers">
+  <div class="section-title"><div><span class="eyebrow">Commercial &amp; industrial</span><h2>KPN and COSTARS numbers</h2>
+    <p class="muted">Saved here once. A commercial quote puts either one on its proposal when its box is ticked (the Proposal panel in Generate quote).</p></div></div>
+  <form method="POST" action="{{ url_for('save_contract_numbers') }}" class="contract-number-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% for key, label in CONTRACT_KINDS %}<label>{{ label }}<input name="{{ key }}_number" maxlength="60" value="{{ numbers[key] }}" placeholder="{{ label }}"></label>{% endfor %}
+    <button class="btn btn-primary">Save the numbers</button></form>
+</section>

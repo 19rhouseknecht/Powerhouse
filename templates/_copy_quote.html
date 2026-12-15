@@ -1,0 +1,52 @@
+{# 1.101.0: start an empty draft from a quote template or another job's quote (copy_quote_from); picking another job's quote asks whether to make it a template #}
+{% set tpls = active_templates() %}
+<section class="copy-quote" data-copy-quote data-lookup="{{ url_for('copy_quote_lookup', quote_id=quote.id) }}">
+  <h3>Or start from another quote</h3>
+  <p class="muted">Bring in a template or another job's quote: its options, line items and materials. That quote is never changed.</p>
+  {% if tpls %}<form method="POST" action="{{ url_for('copy_quote_from', quote_id=quote.id) }}" class="copy-quote-template"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Quote templates<select name="template_id" required data-copy-template><option value="">Pick a template…</option>{% for t in tpls %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}</select></label>
+    <button class="btn btn-secondary btn-small" data-busy="Copying the template…">Use this template</button></form>{% endif %}
+  <label class="copy-quote-search">Another job's quote<input type="search" data-copy-search placeholder="Type a job number, client or job title" autocomplete="off"></label>
+  <p class="muted copy-quote-said" data-copy-said aria-live="polite"></p>
+  <ul class="copy-quote-results" data-copy-results></ul>
+  <dialog class="copy-quote-ask" data-copy-ask aria-labelledby="copy-quote-ask-title"><form method="POST" action="{{ url_for('copy_quote_from', quote_id=quote.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="source_id" data-copy-source>
+    <span class="eyebrow">Copying</span><h3 id="copy-quote-ask-title">Would you like to make this quote a template?</h3>
+    <p class="muted" data-copy-what></p>
+    <label>Template name<input name="template_name" maxlength="120" data-copy-name placeholder="e.g. 14 kW partial home generator quote"></label>
+    <div class="copy-quote-ask-actions"><button class="btn btn-primary" name="make_template" value="1" data-copy-yes>Yes, make it a template and copy it</button><button class="btn btn-secondary" name="make_template" value="0" data-copy-no>No, just copy it</button><button type="button" class="btn btn-ghost" data-copy-cancel>Cancel</button></div>
+  </form></dialog>
+</section>
+<script>
+(function () {
+  var box = document.querySelector('[data-copy-quote]'); if (!box || box.dataset.ready) return; box.dataset.ready = '1';
+  var input = box.querySelector('[data-copy-search]'), list = box.querySelector('[data-copy-results]'), said = box.querySelector('[data-copy-said]');
+  var ask = box.querySelector('[data-copy-ask]'), timer = null, asking = null;
+  function esc(t) { var d = document.createElement('div'); d.textContent = t == null ? '' : String(t); return d.innerHTML; }
+  function draw(rows) {
+    list.innerHTML = '';
+    said.textContent = rows.length ? '' : 'No other job has a quote matching that.';
+    rows.forEach(function (q) {
+      var li = document.createElement('li');
+      li.innerHTML = '<div><strong>' + esc(q.title) + '</strong><small>' + esc(q.label) + ' · version ' + q.version + ' · ' + q.options + ' option' + (q.options === 1 ? '' : 's') + ' · ' + esc(q.status) + (q.reviewed ? ' · Reviewed' : '') + (q.generator ? ' · Generator' : '') + '</small></div><button type="button" class="btn btn-secondary btn-small" data-copy-pick>Copy this quote</button>';
+      li.querySelector('[data-copy-pick]').addEventListener('click', function () {
+        box.querySelector('[data-copy-source]').value = q.id;
+        box.querySelector('[data-copy-what]').textContent = q.title + ' (' + q.label + ') will be copied into this quote. A template can be picked on any job from Quote templates.';
+        box.querySelector('[data-copy-name]').value = q.title;
+        if (ask.showModal) ask.showModal(); else ask.setAttribute('open', '');
+      });
+      list.appendChild(li);
+    });
+  }
+  function look() {
+    var text = input.value.trim(); if (asking) return;
+    if (!text) { list.innerHTML = ''; said.textContent = ''; return; }
+    asking = text; said.textContent = 'Looking…';
+    fetch(box.dataset.lookup + '?q=' + encodeURIComponent(text), {headers: {'Accept': 'application/json'}}).then(function (r) { return r.json(); })
+      .then(function (d) { var was = asking; asking = null; if (was === input.value.trim()) draw(d.quotes || []); else look(); })
+      .catch(function () { asking = null; said.textContent = 'The search did not answer. Type again.'; });
+  }
+  input.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(look, 200); });
+  input.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
+  box.querySelector('[data-copy-cancel]').addEventListener('click', function () { if (ask.close) ask.close(); else ask.removeAttribute('open'); });
+})();
+</script>

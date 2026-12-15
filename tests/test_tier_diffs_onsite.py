@@ -165,9 +165,9 @@ check(page.index("What does the client want done?") < page.index("Why do they wa
       "in the user's order: want, why, the checklist, challenges")
 check(all('name="%s"' % f in page for f in ["client_wants", "client_why", "challenges", "observations", "client_priorities", "finding", "photos"]),
       "every box is in the one form")
-check('name="step" value="want"' in page, "it starts on step 1")
+check('name="step" value="generator"' in page, "it starts on step 1: is this a generator job (1.101.0)")
 check('name="step" value="more"' in owner.get("/sales/onsite-checklist/%d?step=more" % job_id).get_data(as_text=True), "?step= opens a step")
-check('name="step" value="want"' in owner.get("/sales/onsite-checklist/%d?step=nope" % job_id).get_data(as_text=True), "an unknown step opens step 1")
+check('name="step" value="generator"' in owner.get("/sales/onsite-checklist/%d?step=nope" % job_id).get_data(as_text=True), "an unknown step opens step 1")
 
 visit = dict(CSRF, client_wants="A 50 amp outlet in the garage for a car charger", client_why="New electric car next month",
              challenges="Panel is full; garage is 80 ft from the panel through a finished basement", observations="200 A panel, 1998",
@@ -218,8 +218,10 @@ else:
             page.click('button[type="submit"]'); page.wait_for_load_state()
             page.goto(base + "/sales/onsite-checklist/%d" % job_id)
             visible = lambda: [s.get_attribute("data-step") for s in page.locator("[data-step]").all() if s.is_visible()]
-            check(visible() == ["want"], "one step on screen at a time, starting with what they want")
+            check(visible() == ["generator"], "one step on screen at a time, starting with is this a generator job")
             check(not page.locator("[data-step-back]").is_visible(), "no Back on step 1")
+            page.click("[data-step-next]")
+            check(visible() == ["want"], "not a generator job: what they want comes next")
             page.click("[data-step-next]")
             check(visible() == ["why"] and page.locator('[data-step-field]').input_value() == "why", "Next goes to why they want it")
             page.click("[data-step-next]"); page.click("[data-step-next]")
