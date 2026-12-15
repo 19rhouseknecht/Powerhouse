@@ -583,3 +583,16 @@ build, the Observations, the job assistant, quote memory and the site tip (`_vis
 disk, so an admin always reads what broke, even when `record_server_error` can't write the file ("could not be written" then; anyone
 else is no longer told it was recorded when it wasn't). A full disk (`is_disk_full`: SQLite's "database or disk is full", errno 28/122)
 is said plainly to everyone, JSON too. `tests/test_error_page.py`.
+
+## Highlights picked by the office; "Same as Gold, except …"; every tool has a cost (1.99.0, the user, Dec 15, 2026: "when manually editing a quote select which things i want highlighted. and the options should read as if it were gold silver bronze. gold would say nothing, silver would say same as gold except XXXX, and bronze would say same as silver except XX. tools for services need to have a cost")
+**Highlights**: each line item in the manual editor has a **Highlight** tick (`.hl-tick`, `[data-hl]` + the hidden `option_bullets_hl_<id>[]` "1"/"0", in
+step with `option_bullets_<id>[]`; read only when the form carries `highlight_sent`). `save_highlights` keeps the picks as
+`QuoteOption.highlight_json` (line item keys) only when they differ from what differs from the tier above; else NULL, so the option keeps
+following its line items. `bullet_marks` (what the editor and the presentation highlight) = the picks, else `diff_marks` (what really differs:
+what the sentence and `tier_diff_by_rules` read, never the picks). **The sentence** reads down the page: the top option says nothing (no box
+unless one was typed before), each other option "Same as <above>, except …" (`TIER_DIFF_RULES`, `tier_diff_by_rules`; `TIER_DIFF_FORM`
+"same-as" in `tier_diff_signature`, so Caden's 1.98 "Compared with …" sentences are reworded at the next save; one the office typed under 1.98
+is kept while its line items are the same). **Tools**: every tool's cost counts, whatever its type (`ServiceTool.current_cost`; before only a
+Rental's), set in the Tools library or on a Service's tool row (`tool_cost[]`, read only with `tool_cost_sent`, `tool_cost_typed`: blank changes
+nothing), kept on the tool (`ToolCatalog.rental_cost`, the column's old name) for every Service using it; `Service.rental_total` is in
+`material_total`, so the Service's price and its quote lines follow. `tests/test_highlights_tool_cost.py`.

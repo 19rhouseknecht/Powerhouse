@@ -468,8 +468,10 @@ class ServiceTool(db.Model):
 
     @property
     def current_cost(self):
+        """1.99.0 (the user: "tools for services need to have a cost"): every tool's cost counts, whatever its type (before, only
+        a Rental's did). The cost is the tool's own (the Tools library), the same on every Service that uses it."""
         cost = self.catalog_tool.rental_cost if self.catalog_tool else self.rental_cost
-        return max(cost or 0, 0) if self.current_type.casefold() == "rental" else 0
+        return max(cost or 0, 0)
 
 
 class CompanySetting(db.Model):
@@ -1623,6 +1625,7 @@ class QuoteOption(db.Model):
     manual_total_base = db.Column(db.Float, nullable=True)          # 1.63.1: what the lines added up to when that price was typed
     lighting_json = db.Column(db.Text, nullable=False, default="")          # this option's lighting layout (room, fixture, positions)
     tier_diff_json = db.Column(db.Text, nullable=True)      # 1.98.0: {"text", "for", "by"}: one sentence, how this option differs from the tier above (1.98.1)
+    highlight_json = db.Column(db.Text, nullable=True)       # 1.99.0: the line items the office picked to highlight (keys); None = what differs
     # 1.77.0 (the user, Dec 11, 2026: "keep all services even the ones i manually add at the top of the option"): Service lines first
     lines = db.relationship("QuoteOptionService", backref="option", cascade="all, delete-orphan",
                             order_by=lambda: [QuoteOptionService.service_id.is_(None), QuoteOptionService.position])
@@ -1685,8 +1688,28 @@ class QuoteOption(db.Model):
         return ordered[at + 1] if at + 1 < len(ordered) else None
 
     @property
+    def highlight_keys(self):
+        """1.99.0: the line items the office ticked to highlight (by bullet_key), or None when nobody picked (then what differs is)."""
+        if self.highlight_json is None:
+            return None
+        try:
+            value = json.loads(self.highlight_json)
+        except ValueError:
+            return None
+        return {str(v) for v in value} if isinstance(value, list) else None
+
+    @property
     def bullet_marks(self):
-        """[(line item, differs)]: differs = the tier above doesn't have that line item (highlighted in the editor and the presentation).
+        """[(line item, highlighted)]: 1.99.0 (the user, Dec 15, 2026: "when manually editing a quote select which things i want
+        highlighted"): the office's own picks when it made any, else what differs from the tier above (diff_marks)."""
+        keys = self.highlight_keys
+        if keys is not None:
+            return [(b, bool(bullet_key(b)) and bullet_key(b) in keys) for b in self.bullets]
+        return self.diff_marks
+
+    @property
+    def diff_marks(self):
+        """[(line item, differs)]: differs = the tier above doesn't have that line item (what the sentence names).
         1.98.1 (the user, Dec 14, 2026, asked which way: "Compare the tier above"): compared with the tier ABOVE, no longer the one below."""
         above = self.above
         if above is None:
@@ -6836,6 +6859,7 @@ def edit_saved_quote(quote_id):
         if "quote_exclusions" in request.form:          # 1.66.0
             save_exclusions(quote, request.form.get("quote_exclusions", ""))
         presented, followed = same_line_edits(quote, request.form)
+        highlights = {}
         try:
             names = set()
             for option in quote.options:
@@ -6854,10 +6878,22 @@ def edit_saved_quote(quote_id):
                 option.title = option_title
                 option.description = request.form.get(f"option_description_{option.id}", "").strip()
                 bullet_values = presented[option.id]
-                bullets = [line for line in (professionalize_scope_bullet(value) for value in bullet_values) if line]
+                ticks = request.form.getlist(f"option_bullets_hl_{option.id}[]")
+                bullets, picked = [], []
+                for index, value in enumerate(bullet_values):
+                    line = professionalize_scope_bullet(value)
+                    if line:
+                        bullets.append(line)
+                        if index < len(ticks) and ticks[index] == "1":
+                            picked.append(bullet_key(line))
                 option.bullets_json = json.dumps(bullets)
+                if request.form.get("highlight_sent") and len(ticks) == len(bullet_values):
+                    highlights[option.id] = picked
                 set_typed_price(option, final_price)
                 option.manually_edited = True
+            for option in quote.options:            # 1.99.0: after every option's line items are in (the tier above's too)
+                if option.id in highlights:
+                    save_highlights(option, highlights[option.id])
             for option in quote.options:            # 1.98.0: a sentence typed or changed here is the office's
                 typed = request.form.get(f"option_diff_{option.id}")
                 if typed is not None and _same_text(typed) != _same_text(request.form.get(f"option_diff_was_{option.id}", "")):
@@ -7158,7 +7194,7 @@ def beautify_quote_lines(quote_id):
 # The user, Dec 14, 2026: "Within manual editing of a quote Add descriptions one sentence within the option highlighting the differences
 # from the tier above it. Highlight the differences in the list. AI should do this after manual changes are saved." 1.98.0 compared each
 # option with the tier below; asked which way, the user chose "Compare the tier above" (1.98.1). So each option says, in one sentence, how
-# it differs from the next tier UP ("Compared with Gold, this option leaves out ..."), and its line items the tier above doesn't have are
+# it differs from the next tier UP (1.99.0: "Same as Gold, except it leaves out ..."), and its line items the tier above doesn't have are
 # highlighted (what the tier above has instead can't be highlighted in this option's list: the sentence names it). Caden writes the
 # sentences after the manual editor is saved: the saved page asks for them (one AI call, never on the save itself); a sentence the
 # office typed is kept until the line items change.
@@ -7169,7 +7205,8 @@ TIER_DIFF_SCHEMA = {"type": "object", "additionalProperties": False, "required":
 TIER_DIFF_RULES = """For each option of a homeowner's electrical proposal, write ONE sentence (at most 30 words) the homeowner reads under the
 option's name, saying how this option differs from the option one tier UP (named in "above"): what it leaves out ("left_out") and what it
 does more simply or differently ("different").
-- Start "Compared with <above>," and say it plainly and kindly: this option still does its job well; never run it down or call it unsafe.
+- Write it the way the options read down the page (Gold says nothing; Silver "Same as Gold, except …"; Bronze "Same as Silver, except …"):
+  start exactly "Same as <above>, except" and name only what is different, plainly and kindly; never run the option down or call it unsafe.
 - Only things in the lists; never invent work, never a price, no acronyms or trade names, no pressure, one sentence, ending with a period.
 Return one sentence for every id you were given."""
 TIER_DIFF_TIMEOUT = 45
@@ -7185,10 +7222,13 @@ def _client_bullets(option):
     return [b for b in option.bullets if "craftsmanship warrant" not in str(b).lower()]
 
 
-def tier_diff_signature(option):
-    """What a sentence was written for: this option's line items and the tier above's (its name too)."""
+TIER_DIFF_FORM = "same-as"          # 1.99.0: "Same as Gold, except …" (1.98.1 was "above": "Compared with Gold, …")
+
+
+def tier_diff_signature(option, form=TIER_DIFF_FORM):
+    """What a sentence was written for: this option's line items and the tier above's (its name too), and how it was worded."""
     above = option.above
-    raw = json.dumps(["above", [bullet_key(b) for b in _client_bullets(option)],
+    raw = json.dumps([form, [bullet_key(b) for b in _client_bullets(option)],
                       [above.tier, [bullet_key(b) for b in _client_bullets(above)]] if above else None])
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
 
@@ -7197,7 +7237,11 @@ def tier_diff_due(option):
     """True when the option's sentence is missing or was written for other line items (an option with a tier above only)."""
     if option.above is None:
         return False
-    return option.tier_diff.get("for") != tier_diff_signature(option)
+    made = option.tier_diff
+    if made.get("for") == tier_diff_signature(option):
+        return False
+    # a sentence the office typed under 1.98.x is kept while the line items are the same (only Caden's are reworded)
+    return not (made.get("by") == "office" and made.get("for") == tier_diff_signature(option, "above"))
 
 
 def tier_diffs_due(quote):
@@ -7211,18 +7255,18 @@ def _listed(items, most=3):
 
 
 def tier_diff_by_rules(option):
-    """Without the AI: "Compared with Gold, this option leaves out a and b, and has c instead." from the two lists."""
+    """Without the AI: "Same as Gold, except it leaves out a and b, and has c instead." from the two lists."""
     above = option.above
     if above is None:
         return ""
     out = option.left_out
-    different = [b for b, d in option.bullet_marks if d and "craftsmanship warrant" not in str(b).lower()]
+    different = [b for b, d in option.diff_marks if d and "craftsmanship warrant" not in str(b).lower()]
     if out and different:
-        text = f"Compared with {above.tier}, this option leaves out {_listed(out)}, and has {_listed(different, 2)} instead."
+        text = f"Same as {above.tier}, except it leaves out {_listed(out)}, and has {_listed(different, 2)} instead."
     elif out:
-        text = f"Compared with {above.tier}, this option leaves out {_listed(out)}."
+        text = f"Same as {above.tier}, except it leaves out {_listed(out)}."
     elif different:
-        text = f"Compared with {above.tier}, this option has {_listed(different)} instead."
+        text = f"Same as {above.tier}, except it has {_listed(different)} instead."
     else:
         return ""
     return text[:TIER_DIFF_CHARS]
@@ -7250,6 +7294,14 @@ def write_tier_diffs(asked):
     return out
 
 
+def save_highlights(option, picked):
+    """The office's ticks: kept only when they differ from what differs from the tier above, so an option nobody changed keeps
+    following its line items."""
+    picked = [k for k in dict.fromkeys(picked) if k]
+    automatic = [bullet_key(b) for b, d in option.diff_marks if d and bullet_key(b)]
+    option.highlight_json = None if set(picked) == set(automatic) else json.dumps(picked)
+
+
 def save_tier_diff(option, text, by):
     option.tier_diff_json = json.dumps({"text": str(text or "").strip()[:TIER_DIFF_CHARS], "for": tier_diff_signature(option), "by": by})
 
@@ -7266,7 +7318,7 @@ def write_tier_differences(quote_id):
     due = tier_diffs_due(quote) if quote.status == "confirmed" else []
     asked = [{"id": o.id, "tier": o.tier, "bullets": _client_bullets(o)[:20], "above": o.above.tier,
               "above_bullets": _client_bullets(o.above)[:20], "left_out": o.left_out[:20],
-              "different": [b for b, d in o.bullet_marks if d][:20]} for o in due]
+              "different": [b for b, d in o.diff_marks if d][:20]} for o in due]
     signatures = {o.id: tier_diff_signature(o) for o in due}
     db.session.commit()                       # never hold the database while the AI thinks
     found = write_tier_diffs(asked)
@@ -10583,6 +10635,17 @@ def update_routing_settings():
 TOOL_TYPES = ["Hand Tool", "Power Tool", "Test Equipment", "Access Equipment", "Safety Equipment", "Vehicle / Trailer", "Rental", "Other"]
 
 
+def tool_cost_typed(value):
+    """A tool's cost as typed on a Service's tool row: blank (or not a number) changes nothing, never below 0."""
+    value = str(value or "").replace("$", "").replace(",", "").strip()
+    if not value:
+        return None
+    try:
+        return round(max(float(value), 0), 2)
+    except ValueError:
+        return None
+
+
 @app.route("/settings/tools")
 @login_required
 def tools_library():
@@ -10600,11 +10663,11 @@ def populate_tool_from_form(tool):
     try:
         rental_cost = max(float(request.form.get("rental_cost", "0") or 0), 0)
     except ValueError:
-        return "Rental cost must be a number."
+        return "The cost must be a number."
     tool.name = name
     tool.lookup_key = normalize_item_name(name)
     tool.tool_type = tool_type if tool_type in TOOL_TYPES else "Other"
-    tool.rental_cost = rental_cost if tool.tool_type == "Rental" else 0
+    tool.rental_cost = rental_cost                            # 1.99.0: every type has a cost
     tool.notes = request.form.get("notes", "").strip()
     tool.active = True
     return None
@@ -15621,6 +15684,7 @@ def populate_service_from_form(service):
     tool_ids = request.form.getlist("tool_id[]")
     tool_notes = request.form.getlist("tool_notes[]")
     critical_tools = set(request.form.getlist("tool_critical[]"))
+    tool_costs = request.form.getlist("tool_cost[]") if request.form.get("tool_cost_sent") else []
     for position, tool_name in enumerate(tool_names):
         tool_name = tool_name.strip()
         if tool_name:
@@ -15637,6 +15701,9 @@ def populate_service_from_form(service):
                 catalog_tool = ToolCatalog(name=tool_name, lookup_key=normalize_item_name(tool_name), tool_type="Other", rental_cost=0)
                 db.session.add(catalog_tool)
                 db.session.flush()
+            cost = tool_cost_typed(tool_costs[position] if position < len(tool_costs) else "")
+            if cost is not None:                              # 1.99.0: a cost typed here is the tool's, kept for every Service
+                catalog_tool.rental_cost = cost
             service.tools.append(ServiceTool(tool_id=catalog_tool.id, name=catalog_tool.name, tool_type=catalog_tool.tool_type, rental_cost=catalog_tool.rental_cost, notes=tool_notes[position].strip() if position < len(tool_notes) else "", is_critical=str(position) in critical_tools, position=position))
     return None
 
@@ -17775,6 +17842,7 @@ with app.app_context():
     add_column_if_missing("onsite_inspection", "client_why", "TEXT NOT NULL DEFAULT ''")      # 1.98.0
     add_column_if_missing("onsite_inspection", "challenges", "TEXT NOT NULL DEFAULT ''")      # 1.98.0
     add_column_if_missing("quote_option", "tier_diff_json", "TEXT")                           # 1.98.0
+    add_column_if_missing("quote_option", "highlight_json", "TEXT")                           # 1.99.0
     add_column_if_missing("quote", "option_count", "INTEGER NOT NULL DEFAULT 6")
     add_column_if_missing("quote", "ai_snapshot_json", "TEXT NOT NULL DEFAULT ''")
     add_column_if_missing("quote", "travel_minutes_snapshot", "FLOAT NOT NULL DEFAULT 0")
