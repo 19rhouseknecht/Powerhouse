@@ -91,9 +91,9 @@ document.addEventListener("DOMContentLoaded", () => {
       const label = document.createElement("small"); label.textContent = "Type";
       const type = document.createElement("strong"); type.textContent = tool ? tool.tool_type : "New tool";
       preview.append(label, type);
-      if (tool && tool.tool_type.toLowerCase() === "rental") { const cost = document.createElement("span"); cost.textContent = `$${Number(tool.rental_cost || 0).toFixed(2)} rental`; preview.append(cost); }
     };
-    const choose = tool => { input.value = tool.name; hidden.value = tool.id; renderPreview(tool); menu.classList.remove("open"); };
+    const costBox = row.querySelector("[data-tool-cost]");
+    const choose = tool => { input.value = tool.name; hidden.value = tool.id; renderPreview(tool); if (costBox) costBox.value = Number(tool.rental_cost || 0).toFixed(2); menu.classList.remove("open"); };
     const show = clearSelection => {
       if (clearSelection) { hidden.value = ""; renderPreview(null); }
       const query = input.value.trim().toLowerCase();
@@ -103,7 +103,7 @@ document.addEventListener("DOMContentLoaded", () => {
       matches.forEach(tool => {
         const option = document.createElement("button"); option.type = "button"; option.className = "price-suggestion";
         const title = document.createElement("strong"); title.textContent = tool.name;
-        const meta = document.createElement("span"); meta.textContent = `${tool.tool_type}${tool.tool_type.toLowerCase() === "rental" ? ` · $${Number(tool.rental_cost || 0).toFixed(2)}` : ""}`;
+        const meta = document.createElement("span"); meta.textContent = `${tool.tool_type} · $${Number(tool.rental_cost || 0).toFixed(2)}`;
         option.append(title, meta); option.addEventListener("mousedown", event => { event.preventDefault(); choose(tool); }); menu.append(option);
       });
       menu.classList.toggle("open", matches.length > 0); closeSuggestions(menu);

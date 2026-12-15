@@ -74,6 +74,37 @@ with app.app_context():
 page = owner.get("/quoting/pricing/%d/profile" % iid).get_data(as_text=True)
 check('name="client_line"' in page and "New 200 amp main breaker" in page, "and shown there")
 
+# ---- 1.99.0 (the user, Dec 15, 2026: "when i add a material in a quote that has client facing words it is not adding them in the client
+# line item view? why. services also need to do the same thing") ----
+with app.app_context():
+    plug = m.PriceItem(name="GFCI receptacle 20A", lookup_key="gfci-20a", unit="ea", price=30, client_line="Install a new ground-fault protected outlet")
+    std = m.Service(name="Heat pump circuit", category="HVAC", example_quantity="1", estimated_labor_hours=3, option_name="Standard", option_sort=10,
+                    client_lines_json=json.dumps(["Run a dedicated circuit for the heat pump"]))
+    db.session.add_all([plug, std]); db.session.flush()
+    std.option_group_id = std.id
+    prem = m.Service(name="Heat pump circuit", category="HVAC", example_quantity="1", estimated_labor_hours=4, option_name="Premium", option_sort=20,
+                     option_group_id=std.id, client_lines_json=json.dumps(["Run a dedicated circuit with a weatherproof disconnect"]))
+    db.session.add(prem)
+    p2 = m.Quote(job_id=job_id, created_by_user_id=me_id, kind="residential", status="draft", option_count=1, travel_origin_snapshot="",
+                 travel_destination_snapshot="", setup_confirmed_at=m.datetime.utcnow())
+    db.session.add(p2); db.session.flush()
+    o3 = m.QuoteOption(tier="Gold", title="Gold", position=0, bullets_json=json.dumps(["Permit and inspection"])); p2.options.append(o3)
+    o3.lines.append(m.QuoteOptionService(service=std, service_name=std.name, example_quantity="1", multiplier=1, unit_price=std.example_total,
+                                         material_unit_price=std.material_total, labor_hours_per_unit=std.labor_hours, labor_rate_snapshot=100, position=0))
+    db.session.commit()
+    o3_id, plug_id, prem_id, std_line = o3.id, plug.id, prem.id, o3.lines[0].id
+r = owner.post("/quote-options/%d/edit" % o3_id, data=dict(CSRF, title="Gold", description="", bullets="Permit and inspection", new_line_name="GFCI receptacle 20A",
+                                                         new_line_item=str(plug_id), new_line_quantity="1", new_line_material="0", new_line_labor_hours="0"),
+                headers={"X-Autosave": "1"})
+with app.app_context():
+    check(r.status_code == 200 and "Install a new ground-fault protected outlet" in db.session.get(m.QuoteOption, o3_id).bullets,
+          "a Pricing Sheet item added on the option brings its client-facing words at once: %s" % db.session.get(m.QuoteOption, o3_id).bullets)
+owner.post("/quotes/lines/%d/option" % std_line, data=dict(CSRF, service_id=str(prem_id)))
+with app.app_context():
+    bullets = db.session.get(m.QuoteOption, o3_id).bullets
+    check("Run a dedicated circuit with a weatherproof disconnect" in bullets, "swapping a Service line to another option brings that option's words: %s" % bullets)
+
+
 try:
     from playwright.sync_api import sync_playwright
 except ImportError:

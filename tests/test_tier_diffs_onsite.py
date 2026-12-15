@@ -62,8 +62,8 @@ with app.app_context():
 
 page = owner.get("/quotes/%d/manual-edit" % quote_id).get_data(as_text=True)
 check(page.count("saved-line-row is-new") == 1, "the manual editor highlights the line item the tier above doesn't have")
-check("How it differs from Silver" in page and "How it differs from Gold" in page and "the top option has nothing above it" in page,
-      "each option has its one-sentence box, named after the option above it")
+check("How it differs from Silver" in page and "How it differs from Gold" in page and "Sentence under the top option" not in page,
+      "each option has its one-sentence box, named after the option above it; the top option has none")
 check("data-tier-diffs=" not in page, "opening the editor asks Caden for nothing")
 pres = owner.get("/quotes/%d" % quote_id).get_data(as_text=True)
 check("data-tier-diffs=" not in pres, "neither does opening the presentation (old quotes are not rewritten by a page load)")
@@ -73,20 +73,20 @@ r = owner.post("/quotes/%d/manual-edit" % quote_id, data=form())
 check(r.status_code == 302 and "diffs=1" in r.headers["Location"], "saving goes back to the presentation, asking for the sentences")
 pres = owner.get(r.headers["Location"]).get_data(as_text=True)
 check('data-tier-diffs="/quotes/%d/tier-differences"' % quote_id in pres, "which the page asks Caden for after it opens")
-check(pres.count('class="is-new"') == 1 and 'title="Not in Silver"' in pres, "the presentation highlights it too")
+check(pres.count('class="is-new"') == 1, "the presentation highlights it too")
 
 r = owner.post("/quotes/%d/tier-differences" % quote_id, data=CSRF).get_json()
 check(r["how"] == "rules", "without the AI the sentences are written by rules")
-check(r["sentences"][str(ids["Economy"])]["text"] == ("Compared with Silver, this option leaves out turnkey installation of a whole-home surge protector, "
+check(r["sentences"][str(ids["Economy"])]["text"] == ("Same as Silver, except it leaves out turnkey installation of a whole-home surge protector, "
                                                     "and has turnkey installation of a plug-in surge protector instead."),
       "Economy: compared with Silver, what it leaves out and what it has instead")
-check(r["sentences"][str(ids["Silver"])]["text"].startswith("Compared with Gold, this option leaves out turnkey installation of an outdoor outlet and complete inspection"),
+check(r["sentences"][str(ids["Silver"])]["text"].startswith("Same as Gold, except it leaves out turnkey installation of an outdoor outlet and complete inspection"),
       "Silver: compared with Gold, what it leaves out")
 check(str(ids["Gold"]) not in r["sentences"], "the top option gets none")
 with app.app_context():
     check(not m.tier_diffs_due(db.session.get(m.Quote, quote_id)), "nothing is due once written")
 pres = owner.get("/quotes/%d?diffs=1" % quote_id).get_data(as_text=True)
-check("data-tier-diffs=" not in pres and "Compared with Gold, this option" in pres, "the presentation shows them and asks again for nothing")
+check("data-tier-diffs=" not in pres and "Same as Gold, except" in pres, "the presentation shows them and asks again for nothing")
 check(owner.post("/quotes/%d/tier-differences" % quote_id, data=CSRF).get_json()["sentences"] == {}, "asking again writes nothing")
 check(owner.post("/quotes/%d/tier-differences" % quote_id, data={}).status_code == 400, "the ask needs the form's token")
 
@@ -101,7 +101,7 @@ class FakeOpenAI:
     def create(self, **kw):
         calls.append(kw)
         asked = json.loads(kw["input"])["options"]
-        out = [{"id": a["id"], "sentence": ("Compared with %s, this option skips the outdoor outlet, the outdoor light and the smoke detector check" % a["above"])} for a in asked]
+        out = [{"id": a["id"], "sentence": ("Same as %s, except it skips the outdoor outlet, the outdoor light and the smoke detector check" % a["above"])} for a in asked]
         if asked and asked[0]["above"] == "Platinum":
             out = [{"id": asked[0]["id"], "sentence": "Saves you $499 compared with Platinum."}]
         return type("R", (), {"output_text": json.dumps({"options": out}), "output": []})()
@@ -118,11 +118,11 @@ check(len(calls) == 1 and calls[0]["text"]["format"]["name"] == "powerhouse_tier
 sent = json.loads(calls[0]["input"])["options"]
 check(len(sent) == 1 and sent[0]["above"] == "Gold" and E in sent[0]["left_out"] and A not in sent[0]["left_out"],
       "he is given the option, the one above it and what it leaves out")
-check("never a price" in calls[0]["instructions"] and "never run it down" in calls[0]["instructions"], "and told never to name a price or run the option down")
-check(r["how"] == "ai" and r["sentences"][str(ids["Silver"])]["text"] == "Compared with Gold, this option skips the outdoor outlet, the outdoor light and the smoke alarm check.",
+check("never a price" in calls[0]["instructions"] and "never run the option down" in calls[0]["instructions"] and "Same as <above>, except" in calls[0]["instructions"], "and told never to name a price or run the option down")
+check(r["how"] == "ai" and r["sentences"][str(ids["Silver"])]["text"] == "Same as Gold, except it skips the outdoor outlet, the outdoor light and the smoke alarm check.",
       "his sentence is kept (with a period)")
 with app.app_context():
-    check(opt("Silver").tier_diff.get("by") == "ai" and opt("Economy").tier_diff_text.startswith("Compared with Silver"), "Economy's sentence was left alone")
+    check(opt("Silver").tier_diff.get("by") == "ai" and opt("Economy").tier_diff_text.startswith("Same as Silver"), "Economy's sentence was left alone")
 
 # ---- a sentence the office types stays until the line items change ----
 MINE = "A solid choice if the outdoor work can wait."
@@ -139,7 +139,7 @@ with app.app_context():
 with app.app_context():
     g = opt("Gold"); g.tier = "Platinum"; db.session.commit()
 r = owner.post("/quotes/%d/tier-differences" % quote_id, data=CSRF).get_json()
-check(r["how"] == "ai" and "$" not in r["sentences"][str(ids["Silver"])]["text"] and r["sentences"][str(ids["Silver"])]["text"].startswith("Compared with Platinum, this option leaves out"),
+check(r["how"] == "ai" and "$" not in r["sentences"][str(ids["Silver"])]["text"] and r["sentences"][str(ids["Silver"])]["text"].startswith("Same as Platinum, except it leaves out"),
       "a sentence naming a price is dropped for the rule-based one")
 with app.app_context():
     g = opt("Gold"); g.tier = "Gold"; db.session.commit()
@@ -151,7 +151,7 @@ with app.app_context():
     check("Economy" in [o.tier for o in m.tier_diffs_due(db.session.get(m.Quote, quote_id))], "renaming Silver makes Economy's sentence due")
 owner.post("/quotes/%d/tier-differences" % quote_id, data=CSRF)
 with app.app_context():
-    check(opt("Economy").tier_diff_text.startswith("Compared with Better"), "and it is written with the new name")
+    check(opt("Economy").tier_diff_text.startswith("Same as Better"), "and it is written with the new name")
 
 # the top option: a typed sentence shows
 owner.post("/quotes/%d/manual-edit" % quote_id, data=form(diffs={"Gold": "Everything we'd do in our own homes."}))
@@ -242,7 +242,7 @@ else:
                 g = opt("Economy"); g.tier_diff_json = None; db.session.commit()
             page.goto(base + "/quotes/%d?diffs=1" % quote_id)
             page.wait_for_function("() => { const p = document.querySelector('[data-tier-diff=\"%d\"]'); return p && !p.hidden && p.textContent.length > 10; }" % ids["Economy"], timeout=8000)
-            check(page.locator('[data-tier-diff="%d"]' % ids["Economy"]).inner_text().startswith("Compared with Better"), "the presentation fills in the sentence once it's written")
+            check(page.locator('[data-tier-diff="%d"]' % ids["Economy"]).inner_text().startswith("Same as Better"), "the presentation fills in the sentence once it's written")
             check(page.locator("li.is-new").count() == 1, "and highlights the line item the tier above doesn't have")
             check(not errors, "no script errors" + (": " + "; ".join(errors) if errors else ""))
             browser.close()

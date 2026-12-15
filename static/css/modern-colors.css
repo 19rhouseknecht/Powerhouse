@@ -604,6 +604,6 @@
 :where(html[data-theme="modern"]) .dash-sched-what em { background: #ebeaf3; color: #2f3c56; }
 :where(html[data-theme="modern"]) .dash-sched-row { border-bottom: 1px solid #edecf5; }
 :where(html[data-theme="modern"]) .onsite-first { border-color: #7238fa; }
-:where(html[data-theme="modern"]) .saved-line-row.is-new input:not([type=hidden]) { background: rgba(108, 78, 255, .08); }
+:where(html[data-theme="modern"]) .saved-line-row.is-new > input:not([type=hidden]) { background: rgba(108, 78, 255, .08); }
 :where(html[data-theme="modern"]) .onsite-steps a b { background: #f0eef6; }
 :where(html[data-theme="modern"]) .onsite-steps a.is-here b { color: #f7f6fa; }
