@@ -1443,6 +1443,7 @@ class Quote(db.Model):
     kind = db.Column(db.String(20), nullable=False, default="residential")   # residential · commercial (1 option, no fluff)
     exclusions_json = db.Column(db.Text, nullable=False, default="")         # 1.66.0: what the proposal does not include, one line each
     proposal_saved_at = db.Column(db.DateTime, nullable=True)                 # 1.66.0: a person saved the proposal: a rebuild keeps its wording
+    generator_only = db.Column(db.Boolean, nullable=False, default=False)     # 1.100.0: "this quote is just a generator"
     setup_confirmed_at = db.Column(db.DateTime, nullable=True)                # 1.85.0: a person confirmed Residential/Commercial and the number of options
     from_quote_id = db.Column(db.Integer, nullable=True)                      # 1.89.0: the version this one was started from (a copy; that one never changes)
     reviewed_at = db.Column(db.DateTime, nullable=True)                       # 1.91.0: a person marked the saved quote reviewed (it is then in Caden's memory)
@@ -2649,7 +2650,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "kohler_upload":"view_pricing", "kohler_review":"view_pricing", "kohler_apply":"view_pricing", "paste_list":"view_pricing", "paste_review":"view_pricing", "paste_apply":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting", "resize_line_generator":"view_quoting", "make_generator_size":"view_services",
-        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "mark_quote_reviewed":"view_quoting", "unmark_quote_reviewed":"view_quoting", "set_presentation_day":"view_quoting", "recent_quotes":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "residential_plans_save":"view_jobs", "new_quote_version":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "write_tier_differences":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "mark_quote_reviewed":"view_quoting", "unmark_quote_reviewed":"view_quoting", "set_presentation_day":"view_quoting", "recent_quotes":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "residential_plans_save":"view_jobs", "new_quote_version":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "write_tier_differences":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_generator":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -5050,6 +5051,50 @@ def set_quote_kind(quote_id):
     return redirect(url_for("quote_assistant", job_id=quote.job_id))
 
 
+# 1.100.0 (the user, Dec 15, 2026: "on the quote page you should be able to select a check box that this quote is just a generator. it
+# should then know to only really focus on building options on generator stuff. i guesss the important thing is to really use the marked
+# reviewed quotes as guides for options etc"): Quote.generator_only. Caden then sees only the generator Services (generator_services),
+# GENERATOR_ONLY_RULES, and the stored quotes that were generator quotes first, reviewed ones before the rest (quote_memories_for).
+GENERATOR_WORDS = ("generator", "genset", "standby", "transfer switch", "ats", "interlock", "inlet", "kw", "kohler", "generac", "briggs",
+                   "cummins", "load shed", "load management", "gas line", "gas pipe", "regulator", "generator pad", "exercis")
+GENERATOR_ONLY_RULES = """THIS QUOTE IS JUST A GENERATOR (the office ticked it). Every option is a generator option: the generator itself (its size
+steps up or its brand / model is better in the higher tiers), its transfer switch (manual interlock and inlet up to a whole-home automatic
+transfer switch), load management, the gas line and regulator, the pad, permits, start-up, and maintenance plans. Do NOT add other electrical
+work (lighting, outlets, panel upgrades, surge protection, EV chargers) unless the office's message or the site visit asks for it or the
+generator needs it to be installed. Build the tiers the way the reviewed generator quotes below were built."""
+
+
+def generator_text_words(*texts):
+    """True when any of the texts is about generator work (the words of GENERATOR_WORDS, whole words)."""
+    text = " ".join(str(t or "") for t in texts).lower()
+    return any(re.search(r"(?<![a-z])" + re.escape(w) + r"(?![a-z])" if len(w) <= 3 else re.escape(w), text) for w in GENERATOR_WORDS)
+
+
+def is_generator_work(service):
+    """A Service about a generator: sized generator parts, a size option, or generator words in its name, category or description."""
+    return is_generator_service(service) or generator_text_words(service.name, service.category, service.description)
+
+
+@app.route("/quotes/<int:quote_id>/generator", methods=["POST"])
+@login_required
+def set_quote_generator(quote_id):
+    """The quote page's "Just a generator" box. Changing it keeps the options; the conversation says it so a rework follows it."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    if quote.status != "draft":
+        return redirect(url_for("quote_presentation", quote_id=quote.id))
+    wanted = request.form.get("generator_only") == "1"
+    if quote.generator_only != wanted:
+        quote.generator_only = wanted
+        quote.messages.append(QuoteMessage(role="user", content=(
+            "This quote is just a generator: build only generator options from now on." if wanted else
+            "This quote is no longer just a generator: build options for the whole request.")))
+        db.session.commit()
+        flash("Just a generator: Caden builds only generator options and follows your reviewed generator quotes." if wanted else
+              "No longer just a generator: Caden quotes the whole request.", "success")
+    return redirect(url_for("quote_assistant", job_id=quote.job_id))
+
+
 def quote_needs_setup(quote):
     """1.85.0 (the user, Dec 11, 2026: "make the number of options selector and the residential commercial selector to popup on screen and make
     you confirm what it is before any quoting can be done. you cant click off the popup you have to confirm"): a draft with nothing built yet
@@ -5083,9 +5128,12 @@ def confirm_quote_setup(quote_id):
         quote.ai_snapshot_json = ""
         reprice_quote_labor(quote)
     quote.setup_confirmed_at = datetime.utcnow()
+    if "generator_sent" in request.form:                   # 1.100.0: the popup's Just a generator box
+        quote.generator_only = request.form.get("generator_only") == "1"
     if changed or quote.messages:
         quote.messages.append(QuoteMessage(role="user", content=f"This is a {kind} quote. Build exactly {option_count} option"
-                                           f"{'' if option_count == 1 else 's'}." + (" Plain scope wording, no fluff." if kind == "commercial" else "")))
+                                           f"{'' if option_count == 1 else 's'}." + (" Plain scope wording, no fluff." if kind == "commercial" else "")
+                                           + (" This quote is just a generator: build only generator options." if quote.generator_only else "")))
     if quote.job.kind not in JOB_KINDS:                    # 1.90.0: a job not marked yet takes what the quote is
         quote.job.kind = kind
     db.session.commit()
@@ -6559,6 +6607,8 @@ def new_quote_version(quote_id):
 MEMORY_PICK = 3            # stored quotes Caden sees on a build, the ones most like the job
 MEMORY_CHARS = 3500        # of each
 MEMORY_LOOK = 400          # newest stored quotes compared
+REVIEWED_BONUS = 2         # 1.100.0: a reviewed quote counts as this many more shared words
+GENERATOR_MEMORY_PICK = 4  # 1.100.0: generator quotes Caden sees on a generator-only build
 MEMORY_MIN_SHARED = 2      # words a stored quote shares with the job before it is shown
 MEMORY_SKIP = set("the and for with from this that are was were will can our your you his her their its not but all any has have had into onto "
                   "out per new old one two three four five six use used need needs needed want wants please also just like about over under "
@@ -6609,17 +6659,29 @@ def quote_memory_parts(quote):
 
 
 def quote_memories_for(job, quote, text=""):
-    """The stored quotes most like this job (same kind; sharing at least MEMORY_MIN_SHARED words), MEMORY_PICK at most. One query."""
+    """The stored quotes most like this job (same kind; sharing at least MEMORY_MIN_SHARED words), MEMORY_PICK at most. One query.
+    1.100.0 (the user: "really use the marked reviewed quotes as guides"): a quote the office marked reviewed counts as REVIEWED_BONUS more
+    shared words and goes first on a tie, and is labelled for Caden. On a generator-only quote the stored generator quotes (ticked Just a
+    generator, or about generator work) come first, whatever words they share, reviewed ones first, GENERATOR_MEMORY_PICK at most."""
     want = memory_words(getattr(job, "title", ""), getattr(job, "description", ""), text)
-    if not want:
+    generator = bool(getattr(quote, "generator_only", False))
+    if not want and not generator:
         return []
-    rows = (QuoteMemory.query.filter(QuoteMemory.active.is_(True), QuoteMemory.kind == (getattr(quote, "kind", "") or "residential"),
-                                     QuoteMemory.quote_id != getattr(quote, "id", 0))
+    rows = (db.session.query(QuoteMemory, Quote.reviewed_at, Quote.generator_only).join(Quote, Quote.id == QuoteMemory.quote_id)
+            .filter(QuoteMemory.active.is_(True), QuoteMemory.kind == (getattr(quote, "kind", "") or "residential"),
+                    QuoteMemory.quote_id != (getattr(quote, "id", 0) or 0))
             .order_by(QuoteMemory.updated_at.desc()).limit(MEMORY_LOOK).all())
-    scored = [(len(want & set(r.words.split())), r) for r in rows]
-    scored = [(n, r) for n, r in scored if n >= MEMORY_MIN_SHARED]
-    scored.sort(key=lambda p: (-p[0], -(p[1].updated_at.timestamp() if p[1].updated_at else 0)))
-    return [r for _, r in scored[:MEMORY_PICK]]
+    picked = []
+    for r, reviewed_at, gen in rows:
+        r.reviewed = reviewed_at is not None
+        r.generator = bool(gen) or generator_text_words(r.title, r.request)
+        shared = len(want & set((r.words or "").split()))
+        if generator and r.generator:
+            picked.append(((0, -int(r.reviewed), -shared), r))
+        elif shared >= MEMORY_MIN_SHARED:
+            picked.append(((1, -(shared + (REVIEWED_BONUS if r.reviewed else 0)), -int(r.reviewed)), r))
+    picked.sort(key=lambda p: (p[0], -(p[1].updated_at.timestamp() if p[1].updated_at else 0)))
+    return [r for _, r in picked[:GENERATOR_MEMORY_PICK if generator else MEMORY_PICK]]
 
 
 def memory_prompt(memories):
@@ -6627,7 +6689,8 @@ def memory_prompt(memories):
         return ""
     blocks = []
     for r in memories:
-        text = (f"STORED QUOTE — {r.title}\nWHAT WAS DESCRIBED:\n{r.request}\nWHAT WAS BUILT:\n{r.produced}\nWHAT THE CLIENT READ:\n{r.wording}"
+        label = "REVIEWED BY THE OFFICE (a guide to follow closely)" if getattr(r, "reviewed", False) else "STORED QUOTE"
+        text = (f"{label} — {r.title}\nWHAT WAS DESCRIBED:\n{r.request}\nWHAT WAS BUILT:\n{r.produced}\nWHAT THE CLIENT READ:\n{r.wording}"
                 + (f"\nTHE OFFICE'S NOTE: {r.note}" if r.note else ""))
         blocks.append(text[:MEMORY_CHARS])
     return ("QUOTES THE OFFICE STORED IN MEMORY (finished quotes for jobs like this one: follow how they were scoped, which Services they used, "
@@ -13712,6 +13775,14 @@ QUOTE_PLAN_SCHEMA_PARTS = {"type": "array", "items": {"type": "object", "additio
                                           "unit": {"type": "string", "enum": ["ea", "ft", "roll", "box", "lb", "job"]}}}}
 
 
+def generator_services(quote, services):
+    """1.100.0: on a generator-only quote Caden sees only the generator Services (all of them when none is a generator Service)."""
+    if not getattr(quote, "generator_only", False):
+        return services
+    picked = [s for s in services if is_generator_work(s)]
+    return picked or services
+
+
 def build_ai_quote_response(job, quote):
     """Caden's options, in ONE call (about 30 seconds): he is given the job, the site visit, any lighting layout or generator
     work, and the Services library (never the Pricing Sheet). Each option uses premade Services where one fits; anything else
@@ -13727,7 +13798,7 @@ def build_ai_quote_response(job, quote):
     services = [dict({"service_id": s.id, "name": s.name, "description": (s.description or "")[:240], "covers": s.example_quantity,
                       "parts": [i.current_name for i in s.items][:12]},
                      **({"option_group": s.option_group_id, "option": option_label(s), "option_sort": s.option_sort} if s.option_group_id else {}))
-                for s in services_for(quote).order_by(Service.name).all()]
+                for s in generator_services(quote, services_for(quote).order_by(Service.name).all())]
     tiers = quote_tiers(getattr(quote, "option_count", 6))
     agent = AiAgent.query.filter(db.func.lower(AiAgent.name) == "caden", AiAgent.active.is_(True)).first()
     inspection = OnsiteInspection.query.filter_by(job_id=job.id).order_by(OnsiteInspection.updated_at.desc()).first() if getattr(job, "id", None) else None
@@ -13746,6 +13817,7 @@ def build_ai_quote_response(job, quote):
                + (f"WHAT TO LOOK OUT FOR (already found): {json.dumps(watch)}\n" if watch else ""))
     said = " ".join(msg.content for msg in getattr(quote, "messages", []) if msg.role == "user" and not msg.content.startswith("Manual option edit"))
     memory = memory_prompt(quote_memories_for(job, quote, said))     # 1.80.0: the stored quotes most like this job (no AI call)
+    generator_rules = GENERATOR_ONLY_RULES + "\n" if getattr(quote, "generator_only", False) else ""
     instructions = f"""You are Caden, the quoting assistant for Power House Electrical Solutions.
 {build_agent_context(agent)[:12000]}
 
@@ -13767,7 +13839,7 @@ GENERATOR_WORK (saved on this job from Generators -> Sizing / Upgrading):
 {generator_context(job) or "Nothing saved for this job."}
 When the request involves a generator, build the generator scope from GENERATOR_WORK (the model, the transfer switch, the wire,
 ground, conduit and gas pipe sizes it lists, the pad, the rip-out of an old unit) and say you used it; otherwise ignore it.
-{golden}{bid}{memory}SERVICE_LIBRARY:
+{golden}{generator_rules}{bid}{memory}SERVICE_LIBRARY{" (only the generator Services: this quote is just a generator)" if generator_rules else ""}:
 {json.dumps(services)}"""
     option = {"type": "object", "additionalProperties": False, "required": ["tier", "title", "description", "bullets", "services", "parts"], "properties": {
         "tier": {"type": "string", "enum": tiers}, "title": {"type": "string"}, "description": {"type": "string"},
@@ -17871,6 +17943,7 @@ with app.app_context():
     add_column_if_missing("quote", "proposal_saved_at", "DATETIME")
     add_column_if_missing("quote", "scope_of_work", "TEXT NOT NULL DEFAULT ''")
     add_column_if_missing("quote", "setup_confirmed_at", "DATETIME")
+    add_column_if_missing("quote", "generator_only", "BOOLEAN NOT NULL DEFAULT 0")             # 1.100.0
     add_column_if_missing("quote", "from_quote_id", "INTEGER")                                # 1.89.0
     add_column_if_missing("job", "kind", "VARCHAR(20) NOT NULL DEFAULT ''")                    # 1.90.0
     add_column_if_missing("quote", "reviewed_at", "DATETIME")                                 # 1.91.0
