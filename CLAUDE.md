@@ -656,3 +656,8 @@ our cost (`material_unit_price`, never the mark-up), never labor; a line without
 `quote_materials_csv`. **＋ Add a material** (`add_quote_material`) goes through `add_manual_line` like Add another manual line (a picked
 Pricing Sheet item from `find_pricing_items?items=1` prices it; a typed cost on a commercial quote; else the one strong match; else Needs a
 price), notes it in the conversation and runs `apply_client_wording`. Residential quotes are unchanged. `tests/test_commercial_document.py`.
+
+## A chosen option's price is the client's (1.103.1, the user, Dec 16, 2026: "When selecting what a client chose for a job option wise it should not ever tell me the price before tax. The same price displayed on the quote after tax toward the client is the only price ever")
+On a job, an option is only ever priced as `QuoteOption.client_total` (the quote's tax folded in): the job page's "Which option did the
+customer choose?" list and its Selected option, the job's analytics revenue (`job_money`) and what the job assistant is told. Never show
+`option.total` (before tax) anywhere on the job side. `tests/test_client_price_only.py`.

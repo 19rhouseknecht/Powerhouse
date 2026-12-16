@@ -10650,7 +10650,7 @@ def job_money(job):
     if job.contract_amount:
         revenue, revenue_from = job.contract_amount, "the job's final amount"
     elif option is not None:
-        revenue, revenue_from = option.total, f"the accepted quote option ({option.tier})"
+        revenue, revenue_from = option.client_total, f"the accepted quote option ({option.tier}), the price the client sees"
     elif job.jobber_raw and (job.jobber.get("job") or {}).get("total"):
         revenue, revenue_from = float((job.jobber.get("job") or {}).get("total") or 0), "Jobber's job total"
     else:
@@ -17903,7 +17903,7 @@ def caleb_run_tool(name, args, user):
             "quotes": [{"status": quote.status, "revision": quote.revision, "title": quote.title,
                         "created": quote.created_at.strftime("%Y-%m-%d"),
                         "options": [{"tier": option.tier, "title": option.title, "description": option.description, "bullets": option.bullets,
-                                     "total": round(option.total, 2) if prices else "hidden for this role",
+                                     "total": option.client_total if prices else "hidden for this role",  # 1.103.1: only the client's price
                                      "chosen": bool(job.material_order and job.material_order.quote_option_id == option.id)}
                                     for option in quote.options]} for quote in job.quotes[:4]],
             "site_visits": [{"date": visit.updated_at.strftime("%Y-%m-%d"), "client_wants": (visit.client_wants or "")[:800],
