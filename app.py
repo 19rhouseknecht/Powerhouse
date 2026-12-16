@@ -2115,6 +2115,98 @@ class PlanCharge(db.Model):
         return max((datetime.utcnow() - self.due_at).days, 0) if self.status == "due" else 0
 
 
+PERMIT_STATUSES = [("", "Not started"), ("applied", "Applied for"), ("approved", "Permit approved"), ("scheduled", "Inspection scheduled"),
+                   ("passed", "Inspection passed"), ("failed", "Failed: needs a re-inspection")]
+PERMIT_STATUS_LABELS = dict(PERMIT_STATUSES)
+
+
+STATE_NAMES = {"pennsylvania": "pa", "newjersey": "nj", "newyork": "ny", "delaware": "de", "maryland": "md", "ohio": "oh", "westvirginia": "wv"}
+
+
+def permit_area_key(area, state="PA"):
+    """1.102.0: one key per municipality, so "Berwick", "berwick borough" and "Berwick Boro" are the same place. A township keeps its word
+    ("Briar Creek Township", "Briar Creek Twp" alike) because it is its own permit office."""
+    words = re.sub(r"[^a-z0-9 ]", " ", (area or "").casefold()).split()
+    words = ["township" if w in ("twp", "twsp", "township") else w for w in words]
+    if words[:2] == ["city", "of"]:
+        words = words[2:]
+    while words and words[-1] in ("borough", "boro", "city"):
+        words = words[:-1]
+    if not words:
+        return ""
+    st = re.sub(r"[^a-z]", "", (state or "PA").casefold())
+    st = STATE_NAMES.get(st, st[:2]) or "pa"
+    return " ".join(words) + "|" + st
+
+
+class PermitArea(db.Model):
+    """1.102.0 (the user, Dec 16, 2026: "Just sort of per area so if i fill out the information for a job in berwick, if i do another job in
+    berwick i can see how much that will cost"): what a municipality asks of us, kept once and shown on every job there."""
+    id = db.Column(db.Integer, primary_key=True)
+    key = db.Column(db.String(200), nullable=False, unique=True, index=True)   # permit_area_key
+    name = db.Column(db.String(120), nullable=False, default="")
+    state = db.Column(db.String(10), nullable=False, default="PA")
+    requirements = db.Column(db.Text, nullable=False, default="")           # what's required of us there
+    office = db.Column(db.String(300), nullable=False, default="")          # where to apply, who to call
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    updated_by_user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    updated_by = db.relationship("User")
+
+
+class Inspector(db.Model):
+    """1.102.0: an inspector (or inspection agency). Whether we've used them, and how often, is counted from the jobs that name them."""
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False, default="")
+    agency = db.Column(db.String(160), nullable=False, default="")
+    phone = db.Column(db.String(40), nullable=False, default="")
+    email = db.Column(db.String(160), nullable=False, default="")
+    area_key = db.Column(db.String(200), nullable=False, default="", index=True)   # where we first met them
+    notes = db.Column(db.String(500), nullable=False, default="")
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    @property
+    def label(self):
+        return " · ".join(part for part in (self.name, self.agency) if part) or "Inspector"
+
+
+class JobPermit(db.Model):
+    """1.102.0: a job's permit and inspection: needed or not, the municipality (`area`, which can differ from the mailing city), the
+    inspector, what each costs, where it stands. One row per job, never deleted."""
+    id = db.Column(db.Integer, primary_key=True)
+    job_id = db.Column(db.Integer, db.ForeignKey("job.id"), nullable=False, unique=True, index=True)
+    area = db.Column(db.String(120), nullable=False, default="")
+    state = db.Column(db.String(10), nullable=False, default="PA")
+    area_key = db.Column(db.String(200), nullable=False, default="", index=True)
+    needs_permit = db.Column(db.Boolean, nullable=False, default=False)
+    needs_inspection = db.Column(db.Boolean, nullable=False, default=False)
+    inspector_id = db.Column(db.Integer, db.ForeignKey("inspector.id"), nullable=True, index=True)
+    permit_cost = db.Column(db.Float, nullable=True)
+    inspection_cost = db.Column(db.Float, nullable=True)
+    permit_number = db.Column(db.String(80), nullable=False, default="")
+    status = db.Column(db.String(20), nullable=False, default="")
+    inspection_on = db.Column(db.Date, nullable=True)
+    notes = db.Column(db.Text, nullable=False, default="")
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    updated_by_user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    job = db.relationship("Job", backref=db.backref("permit", uselist=False))
+    inspector = db.relationship("Inspector")
+    updated_by = db.relationship("User")
+
+    @property
+    def status_label(self):
+        return PERMIT_STATUS_LABELS.get(self.status, self.status)
+
+    @property
+    def needed(self):
+        return self.needs_permit or self.needs_inspection
+
+    @property
+    def total_cost(self):
+        costs = [c for c in (self.permit_cost, self.inspection_cost) if c is not None]
+        return round(sum(costs), 2) if costs else None
+
+
 def add_months(day, months):
     """The same day `months` later (the 31st becomes the month's last day)."""
     month = day.month - 1 + months
@@ -2683,7 +2775,7 @@ def enforce_role_permissions():
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting", "resize_line_generator":"view_quoting", "make_generator_size":"view_services",
         "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "mark_quote_reviewed":"view_quoting", "unmark_quote_reviewed":"view_quoting", "set_presentation_day":"view_quoting", "recent_quotes":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "residential_plans_save":"view_jobs", "new_quote_version":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "write_tier_differences":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_generator":"view_quoting", "set_quote_contracts":"view_quoting", "copy_quote_from":"view_quoting", "copy_quote_lookup":"view_quoting", "quote_templates":"view_quoting", "rename_quote_template":"view_quoting", "quote_template_active":"view_quoting", "make_quote_template":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
-        "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
+        "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "save_job_permit":"view_jobs", "permits_page":"view_jobs", "save_permit_area":"view_jobs", "save_inspector":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
         "finance_dashboard":"view_finance", "expenses":"view_expenses", "create_expense":"view_expenses", "expense_receipt":"view_expenses",
         "onsite_checklist":"view_sales", "onsite_checklist_job":"view_sales", "save_onsite_checklist":"view_sales", "refresh_inspection_tip":"view_sales", "inspection_photo":"view_sales", "delete_inspection_photo":"view_sales", "sales_reviews":"view_sales",
@@ -9320,13 +9412,238 @@ def call_distance():
     return jsonify({"miles": round(miles, 1), "minutes": round(minutes), "from": get_dispatch_address()})
 
 
+def clean_cost(value):
+    """A cost as typed ("$1,250", "85"): a number 0 to 1,000,000, None when blank, "bad" when it isn't one."""
+    text_ = str(value or "").replace("$", "").replace(",", "").strip()
+    if not text_:
+        return None
+    try:
+        amount = round(float(text_), 2)
+    except ValueError:
+        return "bad"
+    return amount if 0 <= amount <= 1_000_000 else "bad"
+
+
+def cost_summary(values):
+    """What a few jobs paid: the last, the average and the range (None when nothing was typed)."""
+    known = [v for v in values if v is not None]
+    if not known:
+        return None
+    return {"last": known[0], "avg": round(sum(known) / len(known), 2), "low": min(known), "high": max(known), "n": len(known)}
+
+
+def inspector_usage():
+    """{inspector id: (jobs that named them, the last time)}: one query."""
+    rows = (db.session.query(JobPermit.inspector_id, db.func.count(JobPermit.id), db.func.max(JobPermit.updated_at))
+            .filter(JobPermit.inspector_id.isnot(None)).group_by(JobPermit.inspector_id).all())
+    return {iid: (n, last) for iid, n, last in rows}
+
+
+def area_jobs(keys, exclude_job_id=None, limit=None):
+    """The jobs saved in these areas, newest first, as light rows (never a whole Job)."""
+    if not keys:
+        return []
+    query = (db.session.query(JobPermit, Job.id, Job.title, Job.job_number, Inspector.name)
+             .join(Job, Job.id == JobPermit.job_id).outerjoin(Inspector, Inspector.id == JobPermit.inspector_id)
+             .filter(JobPermit.area_key.in_(list(keys))))
+    if exclude_job_id:
+        query = query.filter(JobPermit.job_id != exclude_job_id)
+    query = query.order_by(JobPermit.updated_at.desc())
+    if limit:
+        query = query.limit(limit)
+    return [{"permit": p, "job_id": jid, "title": title, "number": number, "inspector": iname} for p, jid, title, number, iname in query.all()]
+
+
+def permit_view(job):
+    """What the job page's Permits & inspections panel draws: this job's row, the municipality's saved info, the inspectors (the ones used
+    in this area first, with how often we've used them) and what other jobs there cost."""
+    permit = job.permit
+    area = (permit.area if permit and permit.area else job.city) or ""
+    state = (permit.state if permit else job.state) or "PA"
+    key = permit_area_key(area, state)
+    info = PermitArea.query.filter_by(key=key).first() if key else None
+    history = area_jobs([key], exclude_job_id=job.id, limit=12) if key else []
+    used = inspector_usage()
+    here = {row["permit"].inspector_id for row in history if row["permit"].inspector_id}
+    inspectors = Inspector.query.filter(db.or_(Inspector.active.is_(True), Inspector.id == ((permit.inspector_id if permit else None) or 0))).all()
+    inspectors.sort(key=lambda i: (not (i.id in here or (key and i.area_key == key)), -used.get(i.id, (0, None))[0], i.name.casefold()))
+    return {"permit": permit, "area": area, "state": state, "key": key, "info": info, "history": history,
+            "permit_costs": cost_summary([row["permit"].permit_cost for row in history if row["permit"].needs_permit]),
+            "inspection_costs": cost_summary([row["permit"].inspection_cost for row in history if row["permit"].needs_inspection]),
+            "inspectors": inspectors, "used": used, "here": here}
+
+
+@app.route("/jobs/<int:job_id>/permits", methods=["POST"])
+@login_required
+def save_job_permit(job_id):
+    """Save the job's permit and inspection; what the area requires is kept on the area for every job there."""
+    check_csrf()
+    job = db.get_or_404(Job, job_id)
+    back = url_for("job_detail", job_id=job.id) + "#permits"
+    form = request.form
+    permit_cost, inspection_cost = clean_cost(form.get("permit_cost")), clean_cost(form.get("inspection_cost"))
+    if "bad" in (permit_cost, inspection_cost):
+        flash("Type the costs as dollar amounts, like 150 or $1,250.", "error")
+        return redirect(back)
+    day = None
+    if form.get("inspection_on", "").strip():
+        try:
+            day = date.fromisoformat(form["inspection_on"].strip())
+        except ValueError:
+            flash("Check the inspection day.", "error")
+            return redirect(back)
+    status = form.get("status", "")
+    if status not in PERMIT_STATUS_LABELS:
+        status = ""
+    permit = job.permit
+    if permit is None:
+        permit = JobPermit(job=job)
+        db.session.add(permit)
+    permit.area = (form.get("area", "").strip() or job.city or "")[:120]
+    permit.state = (form.get("state", "").strip() or job.state or "PA")[:10]
+    permit.area_key = permit_area_key(permit.area, permit.state)
+    permit.needs_permit = form.get("needs_permit") == "1"
+    permit.needs_inspection = form.get("needs_inspection") == "1"
+    permit.permit_cost, permit.inspection_cost = permit_cost, inspection_cost
+    permit.permit_number = form.get("permit_number", "").strip()[:80]
+    permit.status, permit.inspection_on = status, day
+    permit.notes = form.get("notes", "").strip()[:5000]
+    permit.updated_by_user_id = current_user.id
+    said = ["Saved the permit and inspection."]
+    pick = form.get("inspector_id", "")
+    if pick == "new":
+        name = form.get("new_inspector_name", "").strip()[:120]
+        if name:
+            inspector = Inspector(name=name, agency=form.get("new_inspector_agency", "").strip()[:160],
+                                  phone=form.get("new_inspector_phone", "").strip()[:40], email=form.get("new_inspector_email", "").strip()[:160],
+                                  notes=form.get("new_inspector_notes", "").strip()[:500], area_key=permit.area_key)
+            db.session.add(inspector)
+            permit.inspector = inspector
+            said.append(f"Added {name} to the inspectors.")
+        else:
+            said.append("The new inspector wasn't added: type their name.")
+    elif pick.isdigit():
+        permit.inspector = db.session.get(Inspector, int(pick))
+    else:
+        permit.inspector = None
+    if form.get("area_sent") == "1" and permit.area_key:
+        if form.get("area_was", "") == permit.area_key:
+            requirements = form.get("area_requirements", "").strip()[:5000]
+            office = form.get("area_office", "").strip()[:300]
+            info = PermitArea.query.filter_by(key=permit.area_key).first()
+            if info is None and (requirements or office):
+                info = PermitArea(key=permit.area_key)
+                db.session.add(info)
+            if info is not None:
+                if (info.requirements, info.office) != (requirements, office):
+                    info.updated_by_user_id = current_user.id
+                info.name, info.state, info.requirements, info.office = permit.area, permit.state, requirements, office
+                if requirements or office:
+                    said.append(f"What {permit.area} requires is kept for the next job there.")
+        else:
+            said.append(f"The area is now {permit.area}: check what it requires below (the boxes showed the last area's).")
+    db.session.commit()
+    flash(" ".join(said), "success")
+    return redirect(back)
+
+
+def permits_board():
+    """The Permits page: every area we've written down or worked in (its requirements, inspectors, what jobs there cost), the jobs still
+    waiting on a permit or an inspection, and every inspector."""
+    rows = area_jobs([k for (k,) in db.session.query(JobPermit.area_key).filter(JobPermit.area_key != "").distinct().all()])
+    infos = {info.key: info for info in PermitArea.query.all()}
+    used = inspector_usage()
+    inspectors = Inspector.query.order_by(Inspector.active.desc(), Inspector.name).all()
+    areas = {}
+    for key, info in infos.items():
+        areas[key] = {"key": key, "name": info.name, "state": info.state, "info": info, "jobs": []}
+    for row in rows:
+        p = row["permit"]
+        area = areas.setdefault(p.area_key, {"key": p.area_key, "name": p.area, "state": p.state, "info": None, "jobs": []})
+        area["jobs"].append(row)
+    for area in areas.values():
+        jobs = area["jobs"]
+        area["permit_costs"] = cost_summary([r["permit"].permit_cost for r in jobs if r["permit"].needs_permit])
+        area["inspection_costs"] = cost_summary([r["permit"].inspection_cost for r in jobs if r["permit"].needs_inspection])
+        ids = {r["permit"].inspector_id for r in jobs if r["permit"].inspector_id}
+        area["inspectors"] = [i for i in inspectors if i.id in ids or i.area_key == area["key"]]
+    waiting = (db.session.query(JobPermit, Job.id, Job.title, Job.job_number)
+               .join(Job, Job.id == JobPermit.job_id)
+               .filter(db.or_(JobPermit.needs_permit.is_(True), JobPermit.needs_inspection.is_(True)), JobPermit.status != "passed",
+                       Job.archived_at.is_(None), Job.status.notin_(("completed", "declined")))
+               .order_by(JobPermit.inspection_on.is_(None), JobPermit.inspection_on, JobPermit.updated_at.desc()).all())
+    return {"areas": sorted(areas.values(), key=lambda a: a["name"].casefold()), "inspectors": inspectors, "used": used,
+            "waiting": [{"permit": p, "job_id": jid, "title": title, "number": number} for p, jid, title, number in waiting]}
+
+
+@app.route("/permits")
+@login_required
+def permits_page():
+    return render_template("permits.html", board=permits_board())
+
+
+@app.route("/permits/area", methods=["POST"])
+@login_required
+def save_permit_area():
+    """What a municipality requires and where to apply, edited on the Permits page."""
+    check_csrf()
+    key = request.form.get("key", "")
+    info = PermitArea.query.filter_by(key=key).first()
+    if info is None:
+        name = request.form.get("name", "").strip()[:120]
+        state = request.form.get("state", "").strip()[:10] or "PA"
+        key = permit_area_key(name, state)
+        if not key:
+            flash("Type the town or township.", "error")
+            return redirect(url_for("permits_page"))
+        info = PermitArea.query.filter_by(key=key).first() or PermitArea(key=key, name=name, state=state)
+        db.session.add(info)
+    info.requirements = request.form.get("requirements", "").strip()[:5000]
+    info.office = request.form.get("office", "").strip()[:300]
+    info.updated_by_user_id = current_user.id
+    db.session.commit()
+    flash(f"Saved what {info.name} requires.", "success")
+    return redirect(url_for("permits_page") + "#area-" + info.key.replace(" ", "-").replace("|", "-"))
+
+
+@app.route("/permits/inspectors", methods=["POST"])
+@app.route("/permits/inspectors/<int:inspector_id>", methods=["POST"])
+@login_required
+def save_inspector(inspector_id=None):
+    """Add an inspector, or change one (taking one off the list only sets active False)."""
+    check_csrf()
+    form = request.form
+    if inspector_id:
+        inspector = db.get_or_404(Inspector, inspector_id)
+    else:
+        inspector = Inspector(area_key=permit_area_key(form.get("area", ""), form.get("state", "") or "PA"))
+    name = form.get("name", "").strip()[:120]
+    if not name:
+        flash("Type the inspector's name.", "error")
+        return redirect(url_for("permits_page") + "#inspectors")
+    inspector.name = name
+    inspector.agency = form.get("agency", "").strip()[:160]
+    inspector.phone = form.get("phone", "").strip()[:40]
+    inspector.email = form.get("email", "").strip()[:160]
+    inspector.notes = form.get("notes", "").strip()[:500]
+    if inspector_id:
+        inspector.active = form.get("active", "1") == "1"
+    db.session.add(inspector)
+    db.session.commit()
+    flash(f"Saved {inspector.name}." if inspector.active else f"Took {inspector.name} off the list (kept on their jobs).", "success")
+    return redirect(url_for("permits_page") + "#inspectors")
+
+
+app.jinja_env.globals.update(PERMIT_STATUSES=PERMIT_STATUSES)
+
+
 @app.route("/jobs/<int:job_id>")
 @login_required
 def job_detail(job_id):
     job = db.get_or_404(Job, job_id)
     return render_template("job_detail.html", job=job, archive_reasons=JOB_ARCHIVE_REASONS,
                            terms_choices=list(billing.TERMS.items()), materials_state=job_materials(job), plan_levels=plan_levels(job.kind), today=pa_today(),
-                           plan_charge_text=plan_charge_text)
+                           plan_charge_text=plan_charge_text, permits=permit_view(job))
 
 
 def preferred_supplier_snapshot(price_item):

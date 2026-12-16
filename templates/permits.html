@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Permits &amp; inspections — Power House Electrical Solutions{% endblock %}
+{% block content %}
+<div class="page-heading"><div><span class="eyebrow">Clients &amp; Jobs</span><h1>Permits &amp; inspections</h1>
+  <p class="muted">Every town and township we've written down or worked in: what it requires, who inspects there and what jobs there cost. Fill it in on a job's Permits &amp; inspections section.</p></div></div>
+
+<section class="panel section-panel" id="waiting"><span class="eyebrow">Open jobs</span><h2>Still waiting on a permit or inspection</h2>
+  {% if board.waiting %}<div class="item-table-wrap"><table class="item-table"><thead><tr><th>Job</th><th>Where</th><th>Needs</th><th>Where it is</th><th>Inspection day</th></tr></thead><tbody>
+  {% for row in board.waiting %}{% set p = row.permit %}<tr><td><a href="{{ url_for('job_detail', job_id=row.job_id) }}#permits">#{{ row.number or row.job_id }} {{ row.title }}</a></td><td>{{ p.area }}</td>
+    <td>{{ ['a permit' if p.needs_permit else '', 'an inspection' if p.needs_inspection else '']|select|join(' and ') }}</td><td>{{ p.status_label }}</td><td>{{ p.inspection_on.strftime('%a %b %-d') if p.inspection_on else '' }}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="muted">No open job is waiting on a permit or an inspection.</p>{% endif %}
+</section>
+
+<section class="panel section-panel" id="areas"><span class="eyebrow">By town or township</span><h2>Areas</h2>
+  {% for area in board.areas %}<details class="permit-area-card" id="area-{{ area.key|replace(' ', '-')|replace('|', '-') }}">
+    <summary><strong>{{ area.name }}, {{ area.state }}</strong><span class="muted">{{ area.jobs|length }} job{{ '' if area.jobs|length == 1 else 's' }}{% if area.permit_costs %} · permit last ${{ '{:,.2f}'.format(area.permit_costs.last) }}{% endif %}{% if area.inspection_costs %} · inspection last ${{ '{:,.2f}'.format(area.inspection_costs.last) }}{% endif %}</span></summary>
+    {% if area.permit_costs or area.inspection_costs %}<dl class="permit-costs">{% for label, c in (('Permit', area.permit_costs), ('Inspection', area.inspection_costs)) if c %}<div><dt>{{ label }}</dt><dd>${{ '{:,.2f}'.format(c.last) }} last time<small>average ${{ '{:,.2f}'.format(c.avg) }} over {{ c.n }} job{{ '' if c.n == 1 else 's' }}</small></dd></div>{% endfor %}</dl>{% endif %}
+    {% if area.inspectors %}<p><strong>Inspectors here:</strong> {% for i in area.inspectors %}{{ i.label }}{% if i.phone %} ({{ i.phone }}){% endif %}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+    {% if area.jobs %}<ul class="permit-area-jobs">{% for row in area.jobs[:20] %}<li><a href="{{ url_for('job_detail', job_id=row.job_id) }}#permits">#{{ row.number or row.job_id }} {{ row.title }}</a> · {{ row.permit.status_label }}{% if row.permit.total_cost is not none %} · ${{ '{:,.2f}'.format(row.permit.total_cost) }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+    <form method="POST" action="{{ url_for('save_permit_area') }}" class="permit-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="key" value="{{ area.key }}"><input type="hidden" name="name" value="{{ area.name }}"><input type="hidden" name="state" value="{{ area.state }}">
+      <label class="wide">What {{ area.name }} requires of us<textarea name="requirements" rows="4" maxlength="5000">{{ area.info.requirements if area.info else '' }}</textarea></label>
+      <label class="wide">Where to apply / who to call<input name="office" maxlength="300" value="{{ area.info.office if area.info else '' }}"></label>
+      <button class="btn btn-small btn-primary">Save {{ area.name }}</button></form>
+  </details>{% else %}<p class="muted">No areas yet. Fill in Permits &amp; inspections on a job, or add a town below.</p>{% endfor %}
+  <details class="permit-add"><summary>＋ Add a town or township</summary>
+    <form method="POST" action="{{ url_for('save_permit_area') }}" class="permit-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Town or township<input name="name" maxlength="120" required></label><label>State<input name="state" value="PA" maxlength="10"></label>
+      <label class="wide">What it requires of us<textarea name="requirements" rows="3" maxlength="5000"></textarea></label>
+      <label class="wide">Where to apply / who to call<input name="office" maxlength="300"></label>
+      <button class="btn btn-small btn-primary">Add it</button></form></details>
+</section>
+
+<section class="panel section-panel" id="inspectors"><span class="eyebrow">Who inspects</span><h2>Inspectors</h2>
+  {% for i in board.inspectors %}{% set u = board.used.get(i.id) %}<details class="permit-inspector{{ ' is-off' if not i.active }}">
+    <summary><strong>{{ i.label }}</strong><span class="muted">{% if u %}used on {{ u[0] }} job{{ '' if u[0] == 1 else 's' }}, last {{ u[1].strftime('%b %-d, %Y') }}{% else %}not used yet{% endif %}{% if i.phone %} · {{ i.phone }}{% endif %}{% if not i.active %} · off the list{% endif %}</span></summary>
+    {% if i.notes %}<p class="record-notes">{{ i.notes }}</p>{% endif %}
+    <form method="POST" action="{{ url_for('save_inspector', inspector_id=i.id) }}" class="permit-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Name<input name="name" value="{{ i.name }}" maxlength="120" required></label><label>Agency or office<input name="agency" value="{{ i.agency }}" maxlength="160"></label>
+      <label>Phone<input name="phone" value="{{ i.phone }}" maxlength="40"></label><label>Email<input name="email" value="{{ i.email }}" maxlength="160"></label>
+      <label class="wide">About them<input name="notes" value="{{ i.notes }}" maxlength="500"></label>
+      <label>On the list<select name="active"><option value="1" {{ 'selected' if i.active }}>Yes</option><option value="0" {{ 'selected' if not i.active }}>No, take them off (kept on their jobs)</option></select></label>
+      <button class="btn btn-small btn-primary">Save</button></form>
+  </details>{% else %}<p class="muted">No inspectors yet.</p>{% endfor %}
+  <details class="permit-add"><summary>＋ Add an inspector</summary>
+    <form method="POST" action="{{ url_for('save_inspector') }}" class="permit-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Name<input name="name" maxlength="120" required></label><label>Agency or office<input name="agency" maxlength="160"></label>
+      <label>Phone<input name="phone" maxlength="40"></label><label>Email<input name="email" maxlength="160"></label>
+      <label>Town or township they cover<input name="area" maxlength="120"></label><label>State<input name="state" value="PA" maxlength="10"></label>
+      <label class="wide">About them<input name="notes" maxlength="500"></label>
+      <button class="btn btn-small btn-primary">Add them</button></form></details>
+</section>
+{% endblock %}
