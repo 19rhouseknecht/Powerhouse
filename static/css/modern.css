@@ -174,3 +174,11 @@ html[data-theme="modern"] .line-markup-said { color:#1d4ed8; }
 html[data-theme="modern"] .info-quote-line,
 html[data-theme="modern"] .manual-line-editor section.info-quote-line { border-color:#93c5fd; background:#eff6ff; }
 html[data-theme="modern"] .info-quote-line small { color:#475569; }
+
+/* 1.103.0: the commercial document stays paper (white, dark ink) in Modern too */
+html[data-theme="modern"] .quote-doc-page { background: #ffffff; color: #1c1917; border-color: #e4e1ee; box-shadow: 0 10px 30px rgba(30, 22, 70, .12); }
+html[data-theme="modern"] .quote-doc-page h1, html[data-theme="modern"] .quote-doc-page h2, html[data-theme="modern"] .qd-foot strong { color: #1c1917; }
+html[data-theme="modern"] .quote-doc-page h2, html[data-theme="modern"] .qd-foot { border-color: #e4e1ee; }
+html[data-theme="modern"] .qd-head { border-bottom-color: #1c1917; }
+html[data-theme="modern"] .qd-head small, html[data-theme="modern"] .qd-version, html[data-theme="modern"] .qd-to small, html[data-theme="modern"] .qd-to span, html[data-theme="modern"] .qd-foot { color: #57534e; }
+html[data-theme="modern"] .qd-empty { color: #a8a29e; }

@@ -2773,7 +2773,7 @@ def enforce_role_permissions():
     permission_by_endpoint = {
         "pricing_sheet":"view_pricing", "labor_calculator":"view_pricing", "upload_labor_reference":"view_pricing", "apply_labor_proposals":"view_pricing", "ask_mike":"view_pricing", "check_cooper_prices":"view_pricing", "cancel_cooper_price_sync":"view_pricing", "cooper_sync_status":"view_pricing", "cooper_sync_preview":"view_pricing", "apply_cooper_prices":"view_pricing", "update_labor_rate":"view_pricing", "create_price_item":"view_pricing", "kohler_upload":"view_pricing", "kohler_review":"view_pricing", "kohler_apply":"view_pricing", "paste_list":"view_pricing", "paste_review":"view_pricing", "paste_apply":"view_pricing", "edit_price_item":"view_pricing", "delete_price_item":"view_pricing", "cleanup_duplicate_price_items":"view_pricing", "upload_price_item_image":"view_pricing", "remove_selected_price_items":"view_pricing", "start_cooper_catalog":"view_pricing", "unconfirmed_switch":"view_pricing", "move_selected_price_items":"view_pricing", "price_item_profile":"view_pricing",
         "services":"view_services", "create_service":"view_services", "service_detail":"view_services", "save_drawing_spots":"view_services", "start_service_render":"view_services", "service_render_status":"view_services", "service_order_checklist":"view_services", "edit_service":"view_services", "delete_service":"view_services", "duplicate_service":"view_services", "new_service_option":"view_services", "leave_service_options":"view_services", "swap_line_option":"view_quoting", "resize_line_generator":"view_quoting", "make_generator_size":"view_services",
-        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "mark_quote_reviewed":"view_quoting", "unmark_quote_reviewed":"view_quoting", "set_presentation_day":"view_quoting", "recent_quotes":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "residential_plans_save":"view_jobs", "new_quote_version":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "write_tier_differences":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_generator":"view_quoting", "set_quote_contracts":"view_quoting", "copy_quote_from":"view_quoting", "copy_quote_lookup":"view_quoting", "quote_templates":"view_quoting", "rename_quote_template":"view_quoting", "quote_template_active":"view_quoting", "make_quote_template":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
+        "generate_quote":"view_quoting", "store_quote_memory":"view_quoting", "mark_quote_reviewed":"view_quoting", "unmark_quote_reviewed":"view_quoting", "set_presentation_day":"view_quoting", "recent_quotes":"view_quoting", "forget_quote_memory":"view_quoting", "quote_assistant":"view_quoting", "caden_status":"view_quoting", "caden_stop":"view_quoting", "quote_presentation":"view_quoting", "reopen_quote":"view_quoting", "residential_plans_save":"view_jobs", "new_quote_version":"view_quoting", "use_lines_price":"view_quoting", "write_quote_proposal":"view_quoting", "save_quote_proposal":"view_quoting", "quote_materials_csv":"view_quoting", "add_quote_material":"view_quoting", "edit_saved_quote":"view_quoting", "beautify_quote_lines":"view_quoting", "write_tier_differences":"view_quoting", "draft_quote_observations":"view_quoting", "create_quick_quote":"view_quoting", "assign_quick_quote":"view_quoting", "set_quote_option_count":"view_quoting", "set_quote_kind":"view_quoting", "confirm_quote_setup":"view_quoting", "set_quote_generator":"view_quoting", "set_quote_contracts":"view_quoting", "copy_quote_from":"view_quoting", "copy_quote_lookup":"view_quoting", "quote_templates":"view_quoting", "rename_quote_template":"view_quoting", "quote_template_active":"view_quoting", "make_quote_template":"view_quoting", "set_quote_rate":"view_quoting", "upload_bid_documents":"view_quoting", "bid_document_file":"view_quoting", "remove_bid_document":"view_quoting", "read_bid_documents":"view_quoting", "use_bid_review":"view_quoting", "find_cooper_prices":"view_quoting", "upload_manual_quote_outcome":"view_quoting", "manual_quote_file":"view_quoting", "repair_quote_missing":"view_quoting", "ai_repair_quote_pricing":"view_quoting", "edit_quote_option":"view_quoting", "remove_draft_option":"view_quoting", "rework_quote":"view_quoting", "use_quote_prices":"view_quoting", "start_quote_over":"view_quoting", "use_sheet_item":"view_quoting", "suggest_quote_labor":"view_quoting", "save_item_labor":"view_quoting", "quote_price_order":"view_quoting", "save_line_parts":"view_quoting", "remove_part_everywhere":"view_quoting", "save_line_quantity":"view_quoting", "add_service_to_option":"view_quoting", "type_missing_item":"view_quoting", "confirm_unconfirmed_item":"view_pricing",
         "clients":"view_clients", "create_client":"view_clients", "client_detail":"view_clients", "edit_client":"view_clients", "delete_client":"view_clients",
         "jobs":"view_jobs", "pipeline_page":"view_jobs", "pipeline_jobs":"view_jobs", "pipeline_move":"view_jobs", "quote_return_day":"view_time", "job_schedule_options":"view_jobs", "create_job":"view_jobs", "client_lookup":"view_jobs", "take_call":"view_jobs", "schedule_jobs":"view_schedule", "schedule_assign":"view_schedule", "remove_schedule_visit":"view_schedule", "call_distance":"view_jobs", "job_detail":"view_jobs", "edit_job":"view_jobs", "archive_job":"view_jobs", "unarchive_job":"view_jobs", "save_job_terms":"view_jobs", "send_job_invoice":"view_jobs", "send_approval_link":"view_jobs", "payments":"view_jobs", "payments_settings":"view_jobs", "payment_reminder":"view_jobs", "payment_log":"view_jobs", "payment_letter":"view_jobs", "review_request":"view_jobs", "collected_on_site":"view_time", "save_plan":"view_jobs", "save_job_permit":"view_jobs", "permits_page":"view_jobs", "save_permit_area":"view_jobs", "save_inspector":"view_jobs", "stop_plan":"view_jobs", "plan_charge_make":"view_jobs", "plan_charge_send":"view_jobs", "plan_charge_paid":"view_jobs", "save_material_deliveries":"view_jobs", "materials_waiting":"view_jobs", "record_invoice_paid":"view_jobs", "delete_job":"view_jobs", "select_job_quote_option":"view_jobs", "job_material_order":"view_jobs", "update_job_material_order":"view_jobs", "add_job_material_order_item":"view_jobs", "add_job_material_order_to_cart":"view_jobs", "remove_job_material_order_item":"view_jobs", "suggest_job_materials":"view_jobs", "update_job_materials_from_cooper":"view_jobs", "add_job_note":"view_jobs", "remove_job_note":"view_jobs", "job_note_photo":"view_jobs", "set_job_material_order_quantity":"view_jobs", "schedule":"view_schedule",
         "time_tracking":"view_time", "clock_in":"view_time", "clock_out":"view_time", "start_job_visit":"view_time", "stop_job_visit":"view_time", "timesheet":"view_time", "tasks":"view_tasks", "create_task":"view_tasks", "update_task_status":"view_tasks", "ask_brendon":"view_tasks", "trainings":"view_training", "create_training":"view_training", "edit_training":"view_training", "training_detail":"view_training",
@@ -13909,8 +13909,124 @@ def save_quote_proposal(quote_id):
     save_exclusions(quote, request.form.get("exclusions", ""))
     quote.proposal_saved_at = datetime.utcnow()
     db.session.commit()
-    flash("Saved the proposal, its scope of work and its exclusions.", "success")
-    return redirect(url_for("quote_assistant", job_id=quote.job_id) + "#proposal")
+    # 1.103.0: the document beside the boxes saves them by itself (X-Autosave); a plain post still flashes and comes back
+    return autosave_reply(None, url_for("quote_assistant", job_id=quote.job_id) + "#proposal", "Saved the proposal, its scope of work and its exclusions.")
+
+
+def quote_materials(quote):
+    """1.103.0 (the user, Dec 16, 2026: "maybe seprately lists materials down below so that we can build a list"): every material on the
+    quote, one list per option (top option first): a Service line's parts × its quantity, a Pricing Sheet or typed line as itself. The same
+    Pricing Sheet item (else the same name and unit) is listed once with the quantities added. Our cost (never marked up), never labor."""
+    out = []
+    for option in sorted(quote.options, key=lambda o: o.position or 0, reverse=True):
+        rows = {}
+        for line in option.lines:
+            times = max(line.multiplier or 0, 0)
+            if line.service_id and line.service:
+                found = [(p["item_id"], p["name"], (p["qty"] or 0) * times, p["unit"] or "ea", p["price"] or 0, p.get("part") or "",
+                          line.service_name, False) for p in line.part_rows]
+            else:
+                item = line.price_item if line.price_item_id else None
+                price = None if line.is_missing else (line.material_unit_price if line.material_unit_price is not None else line.unit_price or 0)
+                found = [(line.price_item_id, line.service_name, times, (item.unit if item else "") or "ea", price,
+                          (item.cooper_part_number if item else "") or "", line.source_url or line.source_note or line.source_label, line.is_missing)]
+            for item_id, name, qty, unit, price, part, where, missing in found:
+                if qty <= 0 or not (name or "").strip():
+                    continue
+                key = ("item", item_id) if item_id else ("name", canonical_item_name(name), unit.casefold())
+                row = rows.get(key)
+                if row is None:
+                    rows[key] = {"name": name, "qty": qty, "unit": unit, "price": price, "part": part, "where": [where] if where else [],
+                                 "missing": missing or price is None, "item_id": item_id}
+                else:
+                    row["qty"] += qty
+                    row["missing"] = row["missing"] or missing or price is None
+                    if where and where not in row["where"]:
+                        row["where"].append(where)
+        listed = sorted(rows.values(), key=lambda r: r["name"].casefold())
+        for row in listed:
+            row["qty"] = round(row["qty"], 4)
+            row["cost"] = None if row["missing"] else round(row["qty"] * (row["price"] or 0), 2)
+        out.append({"option": option, "rows": listed, "total": round(sum(r["cost"] for r in listed if r["cost"] is not None), 2),
+                    "missing": sum(1 for r in listed if r["missing"])})
+    return out
+
+
+app.jinja_env.globals["quote_materials"] = quote_materials
+app.jinja_env.globals["pa_today"] = lambda: pa_today()
+
+
+@app.route("/quotes/<int:quote_id>/materials.csv")
+@login_required
+def quote_materials_csv(quote_id):
+    """The quote's materials list as a spreadsheet (no labor, our cost)."""
+    import csv
+    import io
+    quote = db.get_or_404(Quote, quote_id)
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["Option", "Material", "Part number", "Quantity", "Unit", "Unit cost", "Cost", "Where from"])
+    for group in quote_materials(quote):
+        for row in group["rows"]:
+            writer.writerow([group["option"].tier, row["name"], row["part"], "%g" % row["qty"], row["unit"],
+                             "" if row["missing"] else "%.2f" % (row["price"] or 0), "" if row["cost"] is None else "%.2f" % row["cost"],
+                             "; ".join(row["where"])])
+    name = re.sub(r"[^A-Za-z0-9]+", "-", f"{quote.job.title} materials").strip("-")[:80] or "materials"
+    return app.response_class(buffer.getvalue(), mimetype="text/csv",
+                              headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
+
+
+@app.route("/quotes/<int:quote_id>/materials/add", methods=["POST"])
+@login_required
+def add_quote_material(quote_id):
+    """Add a material to the list from under the document: a picked Pricing Sheet item prices it from the sheet, else the cost typed
+    (a commercial quote), else the one strong Pricing Sheet match, else it waits under Needs a price. Same as Add another manual line."""
+    check_csrf()
+    quote = db.get_or_404(Quote, quote_id)
+    back = url_for("quote_assistant", job_id=quote.job_id) + "#materials-list"
+    if quote.status != "draft":
+        flash("Only a draft can be changed.", "error")
+        return redirect(back)
+    if quote_needs_setup(quote):
+        flash(SETUP_FIRST, "error")
+        return redirect(back)
+    name = request.form.get("name", "").strip()[:240]
+    try:
+        quantity = float(request.form.get("quantity", "1") or 1)
+        cost = float((request.form.get("cost", "") or "0").replace("$", "").replace(",", ""))
+        labor = float(request.form.get("labor", "") or 0)
+    except ValueError:
+        quantity = cost = labor = -1
+    if not name or quantity <= 0 or cost < 0 or labor < 0:
+        flash("Type the material's name, a quantity above 0, and a cost and labor that aren't negative.", "error")
+        return redirect(back)
+    picked = request.form.get("item_id", "")
+    picked = db.session.get(PriceItem, int(picked)) if picked.isdigit() else None
+    if picked is not None and not picked.active:
+        picked = None
+    matched = None
+    commercial = quote.kind == "commercial"
+    if picked is None and not (commercial and (cost > 0 or labor > 0)):
+        match = sheet_matches(name, limit=2)
+        if match and match[0][0] >= SHEET_AUTO_SCORE and not (len(match) > 1 and match[1][0] >= SHEET_AUTO_SCORE):
+            matched = match[0][1]
+    options = sorted(quote.options, key=lambda o: o.position or 0, reverse=True)
+    if not options:
+        options = [add_blank_option(quote)]
+    chosen = request.form.get("option_id", "")
+    if request.form.get("every_option") == "1":
+        targets = options
+    else:
+        targets = [next((o for o in options if str(o.id) == chosen), options[0])]
+    for option in targets:
+        add_manual_line(option, quote, name, quantity, cost, labor, 0, picked, matched, request.form.get("source", ""))
+    quote.messages.append(QuoteMessage(role="user", content=f"Manual edit: added {name} (× {quantity:g}) to {', '.join(o.tier for o in targets)}. Keep it if the quote is reworked."))
+    apply_client_wording(quote)
+    db.session.commit()
+    flash(f"Added {name} to {', '.join(o.tier for o in targets)}.", "success")
+    return redirect(back)
+
+
 
 
 # ---------------- Commercial quotes (1.58.0): the rate sheet, bid documents, where each price came from ----------------

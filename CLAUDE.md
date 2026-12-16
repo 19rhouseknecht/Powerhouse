@@ -642,3 +642,17 @@ last time (and the average, `cost_summary`) and the other jobs there (`area_jobs
 is a row (made from a job's "＋ A new inspector…" or the Permits page; `save_inspector`; off the list = `active` False, kept on their jobs);
 "used before" is counted from the jobs naming them (`inspector_usage`, one query), never typed. Nothing is sent to anyone and nothing goes
 on a quote by itself. `tests/test_permits.py`.
+
+## A commercial quote beside its document; the materials list (1.103.0, the user, Dec 16, 2026: "commercial quote editing should be more like a document preview that takes the scope etc etc all information and creates a document on the right. and maybe seprately lists materials down below so that we can build a list")
+On a commercial quote's Generate quote page the Proposal panel is two columns (`.proposal-doc-layout`; one column under 1100 px): the
+boxes, and `_quote_document.html` (`[data-quote-doc]`, sticky): the client's document drawn from the saved quote (prepared for the
+company, attn the contact, the job's address; title; proposal; `quote_contract_lines`; scope (`scope_blocks`); each option's title,
+price and line items as `data-live="doc-option-<id>"`, so the autosave's refresh keeps the price current; exclusions). Typing draws the
+boxes into it at once (the script at the end of `_quote_commercial.html`, the same point rule as `scope_blocks`); leaving a box saves the
+proposal (`save_quote_proposal` answers `X-Autosave` through `autosave_reply`) and the saved document replaces the drawn one. It stays
+paper in both looks (modern.css). **Materials list** (`_quote_materials.html`, `#materials-list`, under it): `quote_materials(quote)`, one
+list per option, a Service line's `part_rows` × its quantity, a Pricing Sheet or typed line as itself, the same item (else name + unit) once;
+our cost (`material_unit_price`, never the mark-up), never labor; a line without a price says so. Copy the list (tab-separated) and
+`quote_materials_csv`. **＋ Add a material** (`add_quote_material`) goes through `add_manual_line` like Add another manual line (a picked
+Pricing Sheet item from `find_pricing_items?items=1` prices it; a typed cost on a commercial quote; else the one strong match; else Needs a
+price), notes it in the conversation and runs `apply_client_wording`. Residential quotes are unchanged. `tests/test_commercial_document.py`.

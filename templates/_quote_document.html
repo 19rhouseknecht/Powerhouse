@@ -1,0 +1,19 @@
+{# 1.103.0: the commercial quote as the client's document, beside the boxes that write it. Drawn from the saved quote; the boxes change it live as they are typed. #}
+<aside class="quote-doc" data-quote-doc aria-label="The document">
+  <div class="quote-doc-bar"><strong>The document</strong><span class="muted" data-doc-state>As the client reads it</span>{% if quote.options %}<a class="btn btn-ghost btn-small" href="{{ url_for('quote_presentation', quote_id=quote.id) }}" target="_blank" rel="noopener">Open it full size</a>{% endif %}</div>
+  <article class="quote-doc-page">
+    <header class="qd-head"><img src="{{ url_for('static', filename='img/logo-wordmark.png') }}" alt="Power House Electrical Solutions"><small>{{ pa_today().strftime('%B %-d, %Y') }}</small></header>
+    <div class="qd-to"><span>Prepared for</span><strong>{{ job.client.company_name or job.client.full_name }}</strong>{% if job.client.company_name %}<small>Attn: {{ (job.client.first_name ~ ' ' ~ job.client.last_name)|trim }}</small>{% endif %}<small>{{ job.job_address or job.client.primary_address }}</small></div>
+    <h1 class="qd-title">{{ quote.title|plain_terms }}</h1><small class="qd-version">Quote version {{ quote.revision }}</small>
+    <div class="qd-proposal" data-doc-proposal>{% for para in quote.introduction.split('\n') if para.strip() %}<p>{{ para|plain_terms }}</p>{% else %}<p class="qd-empty">The proposal letter goes here.</p>{% endfor %}</div>
+    {% for line in quote_contract_lines(quote) %}<p class="qd-contract">{{ line }}</p>{% endfor %}
+    <section class="qd-scope" data-doc-scope-wrap {{ 'hidden' if not quote.scope_of_work }}><h2>Scope of work</h2><div data-doc-scope>{% for kind, body in quote.scope_of_work|scope_blocks %}{% if kind == 'ul' %}<ul>{% for point in body %}<li>{{ point }}</li>{% endfor %}</ul>{% else %}<p>{{ body }}</p>{% endif %}{% endfor %}</div></section>
+    <section class="qd-price"><h2>Price</h2>
+      {% for option in quote.options|reverse %}<div class="qd-option" data-live="doc-option-{{ option.id }}"><div class="qd-option-head"><strong>{{ option.title or option.tier }}</strong><b>{% if option.has_missing_price %}Pricing pending{% else %}${{ '{:,.2f}'.format(option.client_total) }}{% endif %}</b></div>
+        {% if option.description %}<p>{{ option.description }}</p>{% endif %}
+        <ul>{% for bullet, new in option.bullet_marks if 'craftsmanship warrant' not in bullet|lower %}<li>{{ bullet|presentation_scope }}</li>{% endfor %}{% for text in option.info_lines %}<li>{{ text }}</li>{% endfor %}<li>{{ WARRANTY_LINE }}</li></ul></div>
+      {% else %}<p class="qd-empty">The price shows here once the quote has its line items.</p>{% endfor %}</section>
+    <section class="qd-exclusions" data-doc-excl-wrap {{ 'hidden' if not quote.exclusions }}><h2>Exclusions</h2><p>This proposal does not include:</p><ul data-doc-excl>{% for line in quote.exclusions %}<li>{{ line }}</li>{% endfor %}</ul></section>
+    <footer class="qd-foot"><strong>Power House Electrical Solutions</strong><span>Thank you for the opportunity to partner with you.</span></footer>
+  </article>
+</aside>
