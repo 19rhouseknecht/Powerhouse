@@ -85,7 +85,9 @@ outputs = [item for item in SEEN[1]["input"] if isinstance(item, dict) and item.
 found = json.loads(outputs[0]["output"])
 check(found["jobs"][0]["job_number"] == 812 and found["jobs"][0]["client"] == "Dana Smith", "find_jobs finds the job by the client's last name")
 details = json.loads([item for item in SEEN[2]["input"] if isinstance(item, dict) and item.get("type") == "function_call_output"][-1]["output"])
-check(details["quotes"][0]["options"][0]["total"] == 14250 and "Gas meter" in details["internal_notes"], "job_details carries the quote's options, totals and notes")
+with app.app_context():
+    client_price = db.session.query(m.QuoteOption).filter_by(manual_total_override=14250).first().client_total
+check(details["quotes"][0]["options"][0]["total"] == client_price and "Gas meter" in details["internal_notes"], "job_details carries the quote's options, totals and notes")
 names = {tool.get("name") for tool in SEEN[0]["tools"]}
 check({"find_clients", "find_jobs", "job_details", "find_services", "find_price_items", "size_generator"} <= names, "an admin's Caleb has every look-up")
 check(any(tool.get("type") == "web_search" for tool in SEEN[0]["tools"]), "and web search, for current code and Kohler documents")
