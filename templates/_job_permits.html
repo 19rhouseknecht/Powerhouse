@@ -1,0 +1,70 @@
+{# 1.102.0: the job's permit and inspection, and what we know about its municipality from other jobs there. #}
+{% set pv = permits %}{% set p = pv.permit %}
+<section class="panel section-panel permit-panel" id="permits">
+  <div class="section-title"><div><span class="eyebrow">{{ (pv.area ~ ', ' ~ pv.state) if pv.area else 'Where it is' }}</span><h2>Permits &amp; inspections</h2></div>
+    {% if p and p.needed %}<span class="status-pill permit-pill permit-{{ p.status or 'new' }}">{{ p.status_label }}</span>{% endif %}</div>
+  {% if p %}<div class="permit-now">
+    <span class="permit-flag {{ 'is-on' if p.needs_permit }}">{{ '✓ Needs a permit' if p.needs_permit else 'No permit' }}</span>
+    <span class="permit-flag {{ 'is-on' if p.needs_inspection }}">{{ '✓ Needs an inspection' if p.needs_inspection else 'No inspection' }}</span>
+    {% if p.inspector %}<span>Inspector: <strong>{{ p.inspector.label }}</strong>{% if p.inspector.phone %} · <a href="tel:{{ p.inspector.phone }}">{{ p.inspector.phone }}</a>{% endif %}</span>{% endif %}
+    {% if p.permit_number %}<span>Permit # {{ p.permit_number }}</span>{% endif %}
+    {% if p.inspection_on %}<span>Inspection {{ p.inspection_on.strftime('%a %b %-d, %Y') }}</span>{% endif %}
+    {% if p.total_cost is not none %}<span>Cost ${{ '{:,.2f}'.format(p.total_cost) }}</span>{% endif %}
+  </div>{% endif %}
+
+  {% if pv.key %}<div class="permit-area" data-permit-area>
+    <h3>What we know about {{ pv.area }}</h3>
+    {% if pv.info and pv.info.requirements %}<p class="record-notes">{{ pv.info.requirements }}</p>{% endif %}
+    {% if pv.info and pv.info.office %}<p class="permit-office"><strong>Where to apply:</strong> {{ pv.info.office }}</p>{% endif %}
+    {% if pv.permit_costs or pv.inspection_costs %}<dl class="permit-costs">
+      {% for label, c in (('Permit', pv.permit_costs), ('Inspection', pv.inspection_costs)) if c %}<div><dt>{{ label }} here</dt><dd>${{ '{:,.2f}'.format(c.last) }} last time{% if c.n > 1 %}<small>average ${{ '{:,.2f}'.format(c.avg) }} over {{ c.n }} jobs{% if c.low != c.high %} (${{ '{:,.0f}'.format(c.low) }}–${{ '{:,.0f}'.format(c.high) }}){% endif %}</small>{% endif %}</dd></div>{% endfor %}
+    </dl>{% endif %}
+    {% if pv.history %}<div class="item-table-wrap"><table class="item-table permit-history"><thead><tr><th>Other jobs here</th><th>Permit</th><th>Inspection</th><th>Inspector</th><th>Where it got to</th></tr></thead><tbody>
+      {% for row in pv.history %}{% set hp = row.permit %}<tr><td><a href="{{ url_for('job_detail', job_id=row.job_id) }}#permits">#{{ row.number or row.job_id }} {{ row.title }}</a></td>
+        <td>{{ ('$' ~ '{:,.2f}'.format(hp.permit_cost)) if hp.needs_permit and hp.permit_cost is not none else ('needed' if hp.needs_permit else 'none') }}</td>
+        <td>{{ ('$' ~ '{:,.2f}'.format(hp.inspection_cost)) if hp.needs_inspection and hp.inspection_cost is not none else ('needed' if hp.needs_inspection else 'none') }}</td>
+        <td>{{ row.inspector or '' }}</td><td>{{ hp.status_label }}</td></tr>{% endfor %}
+    </tbody></table></div>{% elif not (pv.info and (pv.info.requirements or pv.info.office)) %}<p class="muted">Nothing saved for {{ pv.area }} yet. What you fill in below is kept, and the next job there shows it here.</p>{% endif %}
+  </div>{% else %}<p class="muted">The job has no city yet: type the town or township below.</p>{% endif %}
+
+  <details class="permit-edit" {{ 'open' if not p }}><summary>{{ 'Change the permit & inspection' if p else 'Fill in the permit & inspection' }}</summary>
+  <form method="POST" action="{{ url_for('save_job_permit', job_id=job.id) }}" class="permit-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="permit-checks">
+      <label class="check"><input type="checkbox" name="needs_permit" value="1" {{ 'checked' if p and p.needs_permit }}> Needs a permit</label>
+      <label class="check"><input type="checkbox" name="needs_inspection" value="1" {{ 'checked' if p and p.needs_inspection }}> Needs an inspection</label>
+    </div>
+    <label>Town or township (the permit office)<input name="area" value="{{ pv.area }}" maxlength="120" placeholder="Berwick"><small class="muted">A mailing city can sit in a different township: use the one that issues the permit.</small></label>
+    <label>State<input name="state" value="{{ pv.state }}" maxlength="10"></label>
+    <label>Where it is<select name="status">{% for key, label in PERMIT_STATUSES %}<option value="{{ key }}" {{ 'selected' if p and p.status == key }}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Permit number<input name="permit_number" value="{{ p.permit_number if p else '' }}" maxlength="80"></label>
+    <label>Permit cost<input name="permit_cost" inputmode="decimal" value="{{ '%.2f'|format(p.permit_cost) if p and p.permit_cost is not none else '' }}" placeholder="{{ ('last time $' ~ '%.2f'|format(pv.permit_costs.last)) if pv.permit_costs else '$' }}"></label>
+    <label>Inspection cost<input name="inspection_cost" inputmode="decimal" value="{{ '%.2f'|format(p.inspection_cost) if p and p.inspection_cost is not none else '' }}" placeholder="{{ ('last time $' ~ '%.2f'|format(pv.inspection_costs.last)) if pv.inspection_costs else '$' }}"></label>
+    <label>Inspection day<input type="date" name="inspection_on" value="{{ p.inspection_on.isoformat() if p and p.inspection_on else '' }}"></label>
+    <label class="wide">Inspector<select name="inspector_id" data-inspector-pick>
+      <option value="">Not known yet</option>
+      {% for i in pv.inspectors %}{% set u = pv.used.get(i.id) %}<option value="{{ i.id }}" {{ 'selected' if p and p.inspector_id == i.id }}>{{ i.label }}{% if u %} · used on {{ u[0] }} job{{ '' if u[0] == 1 else 's' }}{% else %} · not used yet{% endif %}{% if i.id in pv.here %} · here before{% endif %}</option>{% endfor %}
+      <option value="new">＋ A new inspector…</option></select></label>
+    <fieldset class="wide permit-new-inspector" data-new-inspector hidden><legend>New inspector</legend>
+      <label>Name<input name="new_inspector_name" maxlength="120"></label>
+      <label>Agency or office<input name="new_inspector_agency" maxlength="160" placeholder="e.g. a third-party inspection agency"></label>
+      <label>Phone<input name="new_inspector_phone" maxlength="40" inputmode="tel"></label>
+      <label>Email<input name="new_inspector_email" maxlength="160" type="email"></label>
+      <label class="wide">About them<input name="new_inspector_notes" maxlength="500" placeholder="What they look for, how to schedule them…"></label>
+    </fieldset>
+    {% if pv.key %}<input type="hidden" name="area_sent" value="1"><input type="hidden" name="area_was" value="{{ pv.key }}">
+    <label class="wide">What {{ pv.area }} requires of us <small class="muted">(kept for every job there)</small><textarea name="area_requirements" rows="4" maxlength="5000" placeholder="e.g. permit before any service change; a load calculation and a one-line drawing; rough-in and final inspection">{{ pv.info.requirements if pv.info else '' }}</textarea></label>
+    <label class="wide">Where to apply / who to call <small class="muted">(kept for every job there)</small><input name="area_office" maxlength="300" value="{{ pv.info.office if pv.info else '' }}" placeholder="Borough office, phone, website"></label>{% endif %}
+    <label class="wide">Notes for this job<textarea name="notes" rows="3" maxlength="5000">{{ p.notes if p else '' }}</textarea></label>
+    <button class="btn btn-primary">Save</button>
+  </form></details>
+  <p class="muted permit-more"><a class="btn btn-ghost btn-small" href="{{ url_for('permits_page') }}">Every area and inspector →</a></p>
+</section>
+<script>
+(function () {   /* the new inspector's boxes show only for "＋ A new inspector…" */
+  var pick = document.querySelector('[data-inspector-pick]'), box = document.querySelector('[data-new-inspector]');
+  if (!pick || !box) return;
+  function show() { box.hidden = pick.value !== 'new'; }
+  pick.addEventListener('change', show); show();
+})();
+</script>

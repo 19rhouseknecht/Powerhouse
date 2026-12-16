@@ -629,3 +629,16 @@ the quote it points at, copied as that quote is when used, `used_count`; `make_t
 `contract_numbers()`); a commercial quote's Proposal panel ticks either (`set_quote_contracts`, `Quote.show_kpn` / `show_costars`), and
 `quote_contract_lines` puts them on the presentation, the client's page and what Caden writes the proposal from. No AI call added.
 `tests/test_generator_visit_templates.py`.
+
+## Permits & inspections, kept by area (1.102.0, the user, Dec 16, 2026: "a spot on each job that if it requires a permit or inspection sort of cehck boxes. and a way to say maybe who that inspector will be , if weve used them before etc. whats required of us, how much it will cost. Just sort of per area so if i fill out the information for a job in berwick, if i do another job in berwick i can see how much that will cost")
+A job's **Permits & inspections** section (`_job_permits.html`, `#permits`, `save_job_permit`) keeps one `JobPermit` per job (never deleted):
+Needs a permit / Needs an inspection, the town or township that issues it (`area`, default the job's city: a mailing city can sit in another
+township), where it is (`PERMIT_STATUSES`), permit number, permit and inspection cost (`clean_cost`), inspection day, the inspector, notes.
+An area is `permit_area_key(area, state)` ("Berwick", "Berwick Borough", "Berwick Boro" alike; a Township/Twp is its own; `STATE_NAMES`).
+What an area requires of us and where to apply is ONE `PermitArea` per key, edited on any job there (saved only while `area_was` is the
+key the boxes showed, so a changed area never takes the old one's words) or on Sidebar → **Permits** (`permits_page`, `permits_board()`:
+jobs still waiting, every area with its costs, every inspector). The section shows the area's words, what the permit and inspection cost
+last time (and the average, `cost_summary`) and the other jobs there (`area_jobs`, light rows, at most 12, never a whole Job). An `Inspector`
+is a row (made from a job's "＋ A new inspector…" or the Permits page; `save_inspector`; off the list = `active` False, kept on their jobs);
+"used before" is counted from the jobs naming them (`inspector_usage`, one query), never typed. Nothing is sent to anyone and nothing goes
+on a quote by itself. `tests/test_permits.py`.
