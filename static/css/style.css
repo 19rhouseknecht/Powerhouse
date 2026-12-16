@@ -2802,3 +2802,50 @@ dialog.older-version h2 { color:#e0a03c; letter-spacing:.02em; }
 .permit-inspector.is-off { opacity: .65; }
 .permit-area-jobs { margin: 6px 0; padding-left: 18px; font-size: 13px; }
 .permit-more { margin: 8px 0 0; font-size: 13px; }
+
+/* 1.103.0: a commercial quote's proposal beside its document, and the materials list under it */
+.proposal-doc-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 20px; align-items: start; }
+.proposal-doc-edit .proposal-form textarea { min-height: 120px; }
+.quote-doc { position: sticky; top: 76px; max-height: calc(100vh - 96px); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.quote-doc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; }
+.quote-doc-bar .btn { margin-left: auto; }
+.quote-doc-page { overflow-y: auto; background: #ffffff; color: #1c1917; border: 1px solid #d6d3d1; border-radius: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.25); padding: 34px 38px; font-family: Georgia, "Times New Roman", serif; font-size: 13.5px; line-height: 1.55; }
+.quote-doc-page h1, .quote-doc-page h2 { font-family: inherit; color: #1c1917; }
+.qd-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; border-bottom: 2px solid #1c1917; padding-bottom: 12px; margin-bottom: 16px; }
+.qd-head img { max-width: 200px; height: auto; filter: invert(1); }
+.qd-head small, .qd-version, .qd-to small, .qd-to span { color: #57534e; }
+.qd-to { display: flex; flex-direction: column; margin-bottom: 14px; }
+.qd-to span { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.qd-title { font-size: 21px; margin: 4px 0 0; }
+.qd-version { display: block; margin-bottom: 12px; font-size: 12px; }
+.qd-proposal p, .qd-scope p, .qd-option p, .qd-exclusions p { margin: 0 0 9px; }
+.qd-contract { font-weight: 600; margin: 0 0 6px; }
+.quote-doc-page h2 { font-size: 15px; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 1px solid #d6d3d1; text-transform: uppercase; letter-spacing: .05em; }
+.quote-doc-page ul { margin: 0 0 9px; padding-left: 20px; }
+.qd-option { margin-bottom: 12px; }
+.qd-option-head { display: flex; justify-content: space-between; gap: 12px; font-size: 14.5px; margin-bottom: 4px; }
+.qd-empty { color: #a8a29e; font-style: italic; }
+.qd-foot { display: flex; flex-direction: column; margin-top: 22px; padding-top: 10px; border-top: 1px solid #d6d3d1; font-size: 12px; color: #57534e; }
+.qd-foot strong { color: #1c1917; }
+.quote-doc [hidden] { display: none; }
+.materials-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.materials-table td small { font-size: 12px; }
+.materials-table tr.is-missing td { color: var(--muted); }
+.materials-table tfoot th { text-align: left; }
+.materials-group h3 { margin: 12px 0 6px; font-size: 15px; }
+.materials-add { display: grid; grid-template-columns: minmax(220px, 2fr) repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; align-items: end; margin-top: 14px; padding: 12px; border: 1px dashed var(--border); border-radius: 10px; }
+.materials-add > strong, .materials-add .mat-said { grid-column: 1 / -1; }
+.materials-add label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+.materials-add label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 13px; }
+.materials-add .mat-name { position: relative; }
+.materials-add input:not([type=checkbox]), .materials-add select { min-height: 34px; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; }
+@media (max-width: 1100px) {
+  .proposal-doc-layout { grid-template-columns: minmax(0, 1fr); }
+  .quote-doc { position: static; max-height: none; }
+  .quote-doc-page { padding: 22px 18px; }
+}
+@media print { .quote-doc { display: none; } }
+.materials-list { min-width: 0; max-width: 100%; grid-template-columns: minmax(0, 1fr); }
+.materials-list .item-table-wrap { overflow-x: auto; max-width: 100%; }
+.materials-list .commercial-head { flex-wrap: wrap; }
+.materials-add > button { justify-self: start; grid-column: 1 / -1; }

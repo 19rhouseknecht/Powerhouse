@@ -1,0 +1,85 @@
+{# 1.103.0: the quote's materials as one list, under the document: what to order, built up here. Our cost, never labor; nothing is sent anywhere. #}
+{% set groups = quote_materials(quote) %}{% set draft = quote.status == 'draft' %}
+<section class="panel commercial-panel materials-list" id="materials-list">
+  <div class="commercial-head"><div><span class="eyebrow">Materials</span><h2>Materials list</h2>
+    <p class="muted">Every material on the quote in one list: a Service's parts are counted out, the same item on two lines is listed once. Our cost, before any mark-up; no labor.</p></div>
+    {% if groups and groups|map(attribute='rows')|select|list %}<div class="materials-acts"><button type="button" class="btn btn-secondary btn-small" data-materials-copy>Copy the list</button><a class="btn btn-secondary btn-small" href="{{ url_for('quote_materials_csv', quote_id=quote.id) }}">Download it (CSV)</a><small class="muted" data-materials-said aria-live="polite"></small></div>{% endif %}</div>
+  {% for group in groups %}<div class="materials-group">
+    {% if groups|length > 1 %}<h3>{{ group.option.tier }} · {{ group.option.title }}</h3>{% endif %}
+    {% if group.rows %}<div class="item-table-wrap"><table class="item-table materials-table" data-materials-table><thead><tr><th>Material</th><th>Qty</th><th>Unit</th><th>Unit cost</th><th>Cost</th><th>Where from</th></tr></thead><tbody>
+      {% for row in group.rows %}<tr class="{{ 'is-missing' if row.missing }}"><td>{{ row.name }}{% if row.part %} <small class="muted">#{{ row.part }}</small>{% endif %}</td><td>{{ '%g'|format(row.qty) }}</td><td>{{ row.unit }}</td>
+        <td>{{ 'needs a price' if row.missing else '$' ~ '{:,.2f}'.format(row.price or 0) }}</td><td>{{ '' if row.cost is none else '$' ~ '{:,.2f}'.format(row.cost) }}</td><td><small>{{ row.where|join('; ') }}</small></td></tr>{% endfor %}
+    </tbody><tfoot><tr><th colspan="4">{{ group.rows|length }} material{{ '' if group.rows|length == 1 else 's' }}{% if group.missing %} · {{ group.missing }} still need{{ 's' if group.missing == 1 else '' }} a price{% endif %}</th><th>${{ '{:,.2f}'.format(group.total) }}</th><th></th></tr></tfoot></table></div>
+    {% else %}<p class="muted">No materials on {{ group.option.tier }} yet.</p>{% endif %}
+  </div>{% else %}<p class="muted">No materials yet: add the first one below, read the bid documents, or ask Caden to build the quote.</p>{% endfor %}
+  {% if draft and not quote_needs_setup(quote) %}<form method="POST" action="{{ url_for('add_quote_material', quote_id=quote.id) }}" class="materials-add" data-materials-add data-find="{{ url_for('find_pricing_items', items=1) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="item_id" value="" data-mat-item>
+    <strong>＋ Add a material</strong>
+    <label class="mat-name">Material<input name="name" required maxlength="240" autocomplete="off" placeholder="Type to see Pricing Sheet materials, or any name" data-mat-name><div class="price-suggestions" data-mat-menu></div></label>
+    <label>Qty<input name="quantity" type="number" min="0.01" step="any" value="1" required></label>
+    <label>Unit cost<input name="cost" inputmode="decimal" value="" placeholder="$" data-mat-cost></label>
+    <label>Labor hr / unit<input name="labor" type="number" min="0" step="any" value="" data-mat-labor></label>
+    <label>Price from<input name="source" maxlength="400" placeholder="Link or note"></label>
+    {% if quote.options|length > 1 %}<label>On<select name="option_id">{% for o in quote.options|reverse %}<option value="{{ o.id }}">{{ o.tier }}</option>{% endfor %}</select></label>
+    <label class="check"><input type="checkbox" name="every_option" value="1"> Every option</label>{% endif %}
+    <small class="muted mat-said" data-mat-said>Pick a Pricing Sheet material and its price comes from the sheet; anything else is added as typed. It goes on the quote as a line.</small>
+    <button class="btn btn-primary btn-small">Add it</button>
+  </form>{% endif %}
+</section>
+<script>
+(function () {   /* Copy the list: as rows a spreadsheet takes (tabs between columns) */
+  var button = document.querySelector('[data-materials-copy]'), said = document.querySelector('[data-materials-said]');
+  if (!button) return;
+  button.addEventListener('click', function () {
+    var rows = [];
+    document.querySelectorAll('[data-materials-table]').forEach(function (table) {
+      table.querySelectorAll('tr').forEach(function (tr) {
+        rows.push(Array.prototype.map.call(tr.children, function (c) { return c.textContent.replace(/\s+/g, ' ').trim(); }).join('\t'));
+      });
+    });
+    var text = rows.join('\n');
+    var done = function () { said.textContent = 'Copied: paste it into a spreadsheet or an email.'; };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { said.textContent = 'Could not copy here: use Download.'; });
+    else said.textContent = 'Could not copy here: use Download.';
+  });
+})();
+(function () {   /* the material box suggests Pricing Sheet materials as it is typed: one search at a time, only for what is typed now */
+  var form = document.querySelector('[data-materials-add]');
+  if (!form) return;
+  var name = form.querySelector('[data-mat-name]'), menu = form.querySelector('[data-mat-menu]'), item = form.querySelector('[data-mat-item]');
+  var cost = form.querySelector('[data-mat-cost]'), labor = form.querySelector('[data-mat-labor]'), said = form.querySelector('[data-mat-said]');
+  var timer = null, asking = false, again = false, picked = '';
+  function close() { menu.innerHTML = ''; menu.classList.remove('open'); }
+  function ask() {
+    var q = name.value.trim();
+    if (q.length < 2) { close(); return; }
+    if (asking) { again = true; return; }
+    asking = true;
+    fetch(form.getAttribute('data-find') + '&q=' + encodeURIComponent(q), {headers: {'Accept': 'application/json'}})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (name.value.trim() !== q) return;
+        menu.innerHTML = '';
+        (d.results || []).slice(0, 8).forEach(function (r) {
+          var b = document.createElement('button'); b.type = 'button'; b.className = 'price-suggestion';
+          var strong = document.createElement('strong'); strong.textContent = r.name; b.appendChild(strong);
+          var small = document.createElement('small'); small.textContent = (r.no_price ? 'no price yet' : '$' + Number(r.price).toFixed(2) + ' / ' + (r.unit || 'ea')) + (r.part ? ' · #' + r.part : ''); b.appendChild(small);
+          b.addEventListener('click', function () {
+            name.value = picked = r.name; item.value = r.id; cost.value = r.no_price ? '' : Number(r.price).toFixed(2);
+            if (r.labor) labor.value = r.labor;
+            said.textContent = 'From the Pricing Sheet: ' + r.name + '.'; close();
+          });
+          menu.appendChild(b);
+        });
+        menu.classList.toggle('open', !!menu.children.length);
+      })
+      .catch(function () {})
+      .then(function () { asking = false; if (again) { again = false; ask(); } });
+  }
+  name.addEventListener('input', function () {
+    if (item.value && name.value !== picked) { item.value = ''; said.textContent = 'Added as typed (not a Pricing Sheet item).'; }
+    clearTimeout(timer); timer = setTimeout(ask, 200);
+  });
+  document.addEventListener('click', function (e) { if (!form.contains(e.target)) close(); });
+})();
+</script>

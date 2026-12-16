@@ -38,18 +38,21 @@
 </section>
 <section class="panel commercial-panel proposal-panel" id="proposal">
   <div class="commercial-head"><div><span class="eyebrow">Proposal</span><h2>The proposal, its scope of work, and what it excludes</h2>
-    <p class="muted">Caden writes the proposal letter, the scope of work and the exclusions from the job, the site visit, the bid documents and the scope (never a price). Change anything, then Save proposal. All three are printed on the quote.</p></div></div>
+    <p class="muted">Caden writes the proposal letter, the scope of work and the exclusions from the job, the site visit, the bid documents and the scope (never a price). The document on the right follows as you type, and it saves when you leave a box. All three are printed on the quote.</p></div></div>
   {% set numbers = contract_numbers() %}<form method="POST" action="{{ url_for('set_quote_contracts', quote_id=quote.id) }}" class="contract-boxes" data-contract-boxes><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><strong>Put on this quote:</strong>
     {% for key, label in CONTRACT_KINDS %}<label{% if not numbers[key] %} class="is-missing"{% endif %}><input type="checkbox" name="show_{{ key }}" value="1" {{ 'checked' if quote['show_' ~ key] }} {{ 'disabled' if not numbers[key] }} onchange="this.form.submit()" data-contract="{{ key }}"> {{ label }}{% if numbers[key] %} <small class="muted">{{ numbers[key] }}</small>{% else %} <small class="muted">not saved yet: <a href="{{ url_for('settings') }}#contract-numbers">add it in Settings</a></small>{% endif %}</label>{% endfor %}
     <noscript><button class="btn btn-small btn-secondary">Save</button></noscript></form>
-  <form method="POST" action="{{ url_for('save_quote_proposal', quote_id=quote.id) }}" class="proposal-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="proposal-doc-layout"><div class="proposal-doc-edit">
+  <form method="POST" action="{{ url_for('save_quote_proposal', quote_id=quote.id) }}" class="proposal-form" data-proposal-form><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>Proposal<textarea name="proposal" rows="10" data-proposal-text placeholder="Power House Electrical Solutions is pleased to submit this proposal…">{{ quote.introduction }}</textarea></label>
     <label>Scope of work <small class="muted">(a description of the work; start a line with "- " to make it a point)</small><textarea name="scope_of_work" rows="9" data-proposal-scope placeholder="Furnish and install LED high bays in the warehouse.&#10;- Remove 40 metal halide high bays&#10;- Install 40 LED high bays on existing circuits">{{ quote.scope_of_work }}</textarea></label>
     <label>Exclusions <small class="muted">(one per line: what this proposal does not include)</small><textarea name="exclusions" rows="7" data-proposal-exclusions placeholder="Patching and painting&#10;Work outside normal hours">{{ quote.exclusions|join('\n') }}</textarea></label>
     <div class="proposal-actions"><button type="button" class="btn btn-secondary" data-proposal-write data-url="{{ url_for('write_quote_proposal', quote_id=quote.id) }}">✨ Write it with Caden</button>
       <button class="btn btn-primary">Save proposal</button><small class="muted" data-proposal-said aria-live="polite">{% if quote.proposal_saved_at %}Saved {{ (quote.proposal_saved_at|local).strftime('%b %-d at %-I:%M %p') }}.{% endif %}</small></div>
-  </form>
+  </form></div>
+  {% include '_quote_document.html' %}</div>
 </section>
+{% include '_quote_materials.html' %}
 <script>
 (function () {   /* ✨ Write it with Caden: fills the boxes; nothing is saved until Save proposal */
   var button = document.querySelector('[data-proposal-write]');
@@ -63,10 +66,54 @@
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(function (d) {
         text.value = d.proposal || ''; scope.value = d.scope || ''; excl.value = (d.exclusions || []).join('\n');
+        [text, scope, excl].forEach(function (box) { box.dispatchEvent(new Event('input', {bubbles: true})); });
         said.textContent = (d.how === 'ai' ? 'Written.' : 'Written from the job (the AI was not available).') + ' Check it, then Save proposal.';
       })
       .catch(function () { said.textContent = 'Could not write it right now: try again.'; })
       .then(function () { button.disabled = false; });
+  });
+})();
+</script>
+<script>
+(function () {   /* 1.103.0: the document follows the boxes as they are typed, and the proposal saves by itself when a box is left */
+  var form = document.querySelector('[data-proposal-form]'), doc = document.querySelector('[data-quote-doc]');
+  if (!form || !doc) return;
+  var text = form.querySelector('[data-proposal-text]'), scope = form.querySelector('[data-proposal-scope]'), excl = form.querySelector('[data-proposal-exclusions]');
+  var state = doc.querySelector('[data-doc-state]'), said = form.querySelector('[data-proposal-said]'), dirty = false, saving = false, again = false;
+  function el(tag, words) { var e = document.createElement(tag); if (words !== undefined) e.textContent = words; return e; }
+  function lines(box) { return box.value.split('\n').map(function (l) { return l.trim(); }).filter(Boolean); }
+  function draw() {
+    var p = doc.querySelector('[data-doc-proposal]'); p.innerHTML = '';
+    var paras = lines(text);
+    if (!paras.length) { var e = el('p', 'The proposal letter goes here.'); e.className = 'qd-empty'; p.appendChild(e); }
+    paras.forEach(function (l) { p.appendChild(el('p', l)); });
+    var s = doc.querySelector('[data-doc-scope]'), list = null; s.innerHTML = '';
+    lines(scope).forEach(function (l) {          /* the same rule as scope_blocks: "-", "•" or "*" starts a point */
+      if ('-•*'.indexOf(l.charAt(0)) >= 0 && l.slice(1).trim()) { if (!list) { list = el('ul'); s.appendChild(list); } list.appendChild(el('li', l.slice(1).trim())); }
+      else { list = null; s.appendChild(el('p', l)); }
+    });
+    doc.querySelector('[data-doc-scope-wrap]').hidden = !s.children.length;
+    var x = doc.querySelector('[data-doc-excl]'); x.innerHTML = '';
+    lines(excl).forEach(function (l) { x.appendChild(el('li', l.replace(/^[-•*]\s*/, ''))); });
+    doc.querySelector('[data-doc-excl-wrap]').hidden = !x.children.length;
+  }
+  function save() {
+    if (saving) { again = true; return; }
+    saving = true; dirty = false; state.textContent = 'Saving…';
+    fetch(form.action, {method: 'POST', body: new FormData(form), headers: {'X-Autosave': '1', 'Accept': 'application/json'}})
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return fetch(location.href, {headers: {'Accept': 'text/html'}}); })
+      .then(function (r) { return r.text(); })
+      .then(function (html) {      /* the saved document, drawn by the site (contract numbers, plain words) */
+        var fresh = new DOMParser().parseFromString(html, 'text/html').querySelector('[data-quote-doc] .quote-doc-page');
+        if (fresh && !dirty) doc.querySelector('.quote-doc-page').innerHTML = fresh.innerHTML;
+        state.textContent = dirty ? 'Not saved yet' : 'Saved'; if (said) said.textContent = 'Saved.';
+      })
+      .catch(function () { state.textContent = 'Could not save: press Save proposal'; dirty = true; })
+      .then(function () { saving = false; if (again) { again = false; save(); } });
+  }
+  [text, scope, excl].forEach(function (box) {
+    box.addEventListener('input', function () { dirty = true; state.textContent = 'Not saved yet'; draw(); });
+    box.addEventListener('change', save);
   });
 })();
 </script>
