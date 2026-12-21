@@ -1338,7 +1338,8 @@ td.price-actions > form { margin-top: 0; margin-bottom: 0; }
 
 .material-tick { display:flex; align-items:center; justify-content:center; cursor:pointer; }
 .material-tick input, .material-tick-all input { width:16px; height:16px; accent-color:var(--accent); }
-.material-tick-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; margin:4px 0 6px; }
+.material-tick-bar { position:sticky; top:63px; z-index:8; display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; margin:4px -6px 6px; padding:8px 6px; border-radius:8px; background:var(--panel); box-shadow:0 8px 10px -9px rgba(0,0,0,.45); }
+@media (max-width: 760px) { .material-tick-bar { top:59px; } }
 .material-tick-all { display:flex; align-items:center; gap:6px; font-size:13px; color:#d6d3d1; cursor:pointer; }
 .material-tick-bar small { font-size:12px; }
 .cooper-update-panel .section-title { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; align-items:center; }

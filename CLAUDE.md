@@ -698,3 +698,10 @@ changed, and when it was, keeps the office's box plus any line put in since the 
 save takes it (put back if the save fails), so it is sent once; `keepAndReload` waits for the saves already queued. A Service or item no
 longer on the option is forgotten with its lines (`forget_gone_sources`, `wording_source_keys`), so adding it again brings its wording
 again; a wording line the office took out stays out only while its source is still on the option. `tests/test_client_wording_kept.py`.
+
+## Remove the ticked materials; the material order keeps its place (1.106.0, the user, Dec 21, 2026: "when ordering materials for a job on the order material screen, when i check off multiple items i should be able to delete them all not just update from cooper. also retain scroll position")
+The material order's tick bar (`[data-tick-bar]`, sticky under the top bar so it is in reach anywhere in the list) has **Remove the ticked**
+(`data-tick-remove`, a `formaction` on the same form → `remove_job_material_order_items`: every ticked `order_item_id` of this order off at once,
+positions renumbered, `material_list_changed`); the page asks first, naming them. The ticks and Remove the ticked are for everyone who may open the
+page (as Remove is); Update from Cooper stays admins' only. Every form posted from the page comes back at the same scroll (the page's own script,
+sessionStorage `material-order-scroll:<path>`, held against the redirect's `#anchor` jump until the person scrolls). `tests/test_job_materials.py`.

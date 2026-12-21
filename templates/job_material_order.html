@@ -21,15 +21,16 @@
 </section>{% endif %}
 <section class="panel material-list" id="materials">
   <div class="section-title"><div><span class="eyebrow">What will be ordered</span><h2>{{ order.items|length }} material{{ 's' if order.items|length != 1 }} · <span data-order-total>${{ '{:,.2f}'.format(order.material_total) }}</span></h2><p class="muted">Change a quantity and it saves. Remove takes an item off at once. Add more below.</p></div></div>
-  {% if order.items and is_admin() %}<form method="POST" action="{{ url_for('update_job_materials_from_cooper', job_id=job.id) }}" id="cooper-update-form" class="material-tick-bar" data-tick-bar>
+  {% if order.items %}<form method="POST" action="{{ url_for('update_job_materials_from_cooper', job_id=job.id) }}" id="cooper-update-form" class="material-tick-bar" data-tick-bar>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label class="material-tick-all"><input type="checkbox" data-tick-all> Select all</label>
-    <button class="btn btn-small btn-secondary" data-tick-go disabled {{ 'title="The office listener is busy"' if update_run and update_run.status in ('queued', 'running') }}>Update from Cooper</button>
-    <small class="muted">Tick materials to bring in their Cooper price and picture.</small>
+    {% if is_admin() %}<button class="btn btn-small btn-secondary" data-tick-go disabled {{ 'title="The office listener is busy"' if update_run and update_run.status in ('queued', 'running') }}>Update from Cooper</button>{% endif %}
+    <button class="btn btn-small btn-danger" formaction="{{ url_for('remove_job_material_order_items', job_id=job.id) }}" data-tick-remove disabled>Remove the ticked</button>
+    <small class="muted">Tick materials to {{ 'bring in their Cooper price and picture, or to ' if is_admin() }}remove them all at once.</small>
   </form>{% endif %}
   <input type="hidden" id="material-csrf" value="{{ csrf_token() }}">
   {% for item in order.items %}<article class="material-row {{ 'material-in-cart' if item.id in cart_line_ids else 'material-not-cart' }}" id="material-{{ item.id }}">
-    {% if is_admin() %}<label class="material-tick"><input type="checkbox" name="order_item_id" value="{{ item.id }}" form="cooper-update-form" data-tick aria-label="Tick {{ item.name }}"{% if not (item.price_item and item.price_item.cooper_part_number) %} data-no-part{% endif %}></label>{% else %}<span class="material-tick" aria-hidden="true"></span>{% endif %}
+    <label class="material-tick"><input type="checkbox" name="order_item_id" value="{{ item.id }}" form="cooper-update-form" data-tick aria-label="Tick {{ item.name }}"{% if not (item.price_item and item.price_item.cooper_part_number) %} data-no-part{% endif %}></label>
     <div class="material-thumb">{% if item.price_item and item.price_item.image_path %}<img src="{{ url_for('static', filename=item.price_item.image_path) }}" alt="" loading="lazy">{% else %}<span aria-hidden="true">▢</span>{% endif %}</div>
     <div class="material-what">
       <strong>{{ item.name }}</strong>{% if item.price_item and item.price_item.category == 'Unconfirmed' %} <span class="price-source src-unconfirmed">Unconfirmed</span>{% endif %}
@@ -72,15 +73,36 @@
   var bar = document.querySelector('[data-tick-bar]');
   if (!bar) return;
   var boxes = Array.prototype.slice.call(document.querySelectorAll('[data-tick]')), all = bar.querySelector('[data-tick-all]'), go = bar.querySelector('[data-tick-go]');
-  var busy = go.hasAttribute('title');
+  var remove = bar.querySelector('[data-tick-remove]'), busy = go && go.hasAttribute('title');
+  function ticked() { return boxes.filter(function (b) { return b.checked; }); }
   function count() {
-    var n = boxes.filter(function (b) { return b.checked; }).length;
-    go.disabled = busy || !n; go.textContent = n ? 'Update ' + n + ' from Cooper' : 'Update from Cooper';
+    var n = ticked().length;
+    if (go) { go.disabled = busy || !n; go.textContent = n ? 'Update ' + n + ' from Cooper' : 'Update from Cooper'; }
+    remove.disabled = !n; remove.textContent = n ? 'Remove the ' + n + ' ticked' : 'Remove the ticked';
     all.checked = n && n === boxes.length; all.indeterminate = n > 0 && n < boxes.length;
   }
   boxes.forEach(function (b) { b.addEventListener('change', count); });
   all.addEventListener('change', function () { boxes.forEach(function (b) { b.checked = all.checked; }); count(); });
+  remove.addEventListener('click', function (e) {
+    var names = ticked().map(function (b) { return b.closest('.material-row').querySelector('.material-what strong').textContent; });
+    if (!window.confirm('Remove ' + names.length + ' material' + (names.length === 1 ? '' : 's') + ' from the order?\n\n' + names.join('\n'))) e.preventDefault();
+  });
   count();
+})();
+(function () {           /* the page comes back where it was after anything on it is saved */
+  var key = 'material-order-scroll:' + location.pathname, kept = null;
+  try { kept = sessionStorage.getItem(key); sessionStorage.removeItem(key); } catch (e) {}
+  document.addEventListener('submit', function (e) {
+    if (e.defaultPrevented) return;
+    try { sessionStorage.setItem(key, String(window.scrollY)); } catch (err) {}
+  });
+  if (kept === null || isNaN(+kept)) return;
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+  function back() { window.scrollTo(0, +kept); }
+  var until = Date.now() + 1500;       /* the browser also jumps to the address's #anchor once the page is laid out: undo that */
+  function hold() { back(); if (Date.now() < until) requestAnimationFrame(hold); }
+  hold(); window.addEventListener('load', back);
+  ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach(function (k) { window.addEventListener(k, function () { until = 0; }, {once: true, passive: true}); });
 })();
 (function () {           /* while the office listener reads Cooper for the ticked materials */
   var panel = document.querySelector('[data-update-poll]');
