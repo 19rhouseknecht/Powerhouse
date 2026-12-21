@@ -5882,6 +5882,25 @@ def add_manual_line(option, quote, name, quantity, material, labor, markup, pick
     return line
 
 
+def posted_bullets(option, form):
+    """1.105.1 (the user, Dec 21, 2026: "when i add things in the autoquoter manually like a service or an item to an option with client facing
+    wording it isnt adding that to the client facing text"): the option's form also posts the bullets as the page drew them (`bullets_was`).
+    A save that left the bullets box alone keeps the option's bullets as they are now, so a save sent before the page caught up (another box
+    changed while the line was being added) never puts back the old text over the wording just added. A changed box is the office's, plus
+    any line put in since the page was drawn (the person never saw it, so never took it out). A post without `bullets_was` sets them as before."""
+    posted = [line.strip(" •-\t") for line in form.get("bullets", "").splitlines() if line.strip(" •-\t")]
+    if "bullets_was" not in form:
+        return posted
+    try:
+        was = [str(b).strip(" •-\t") for b in json.loads(form.get("bullets_was") or "[]") if str(b).strip(" •-\t")]
+    except (TypeError, ValueError):
+        return posted
+    now = option.bullets
+    if posted == was:
+        return now
+    return posted + [b for b in now if b not in was and b not in posted]
+
+
 @app.route("/quote-options/<int:option_id>/edit", methods=["POST"])
 @login_required
 def edit_quote_option(option_id):
@@ -5895,7 +5914,7 @@ def edit_quote_option(option_id):
         return autosave_reply("The option title is required.", url_for("quote_assistant", job_id=quote.job_id))
     option.title = title
     option.description = request.form.get("description", "").strip()
-    option.bullets_json = json.dumps([line.strip(" •-\t") for line in request.form.get("bullets", "").splitlines() if line.strip(" •-\t")])
+    option.bullets_json = json.dumps(posted_bullets(option, request.form))
     option.manually_edited = True
     line_ids = request.form.getlist("line_id[]")
     names = request.form.getlist("line_name[]")
@@ -15294,6 +15313,36 @@ def wording_sources(option):
     return found
 
 
+def wording_source_keys(option):
+    """Every Service and Pricing Sheet item on the option's lines (and its Services' parts), worded or not."""
+    keys = set()
+    for line in option.lines:
+        if line.service_id:
+            keys.add("s:%d" % line.service_id)
+            keys.update("i:%d" % p["item_id"] for p in line.part_rows if p.get("item_id"))
+        elif line.price_item_id:
+            keys.add("i:%d" % line.price_item_id)
+    return keys
+
+
+def forget_gone_sources(option, state):
+    """1.105.1: a Service or item no longer on the option is forgotten (with its lines), so adding it again brings its wording again.
+    A line the office took out stays out only while what it came from is still on the option."""
+    gone = [key for key in state["sources"] if key not in wording_source_keys(option)]
+    if not gone:
+        return False
+    texts = set()
+    services = [int(k[2:]) for k in gone if k.startswith("s:")]
+    items = [int(k[2:]) for k in gone if k.startswith("i:")]
+    for service in (Service.query.filter(Service.id.in_(services)).all() if services else []):
+        texts.update(canonical_item_name(t) for t in service.client_lines)
+    if items:
+        texts.update(canonical_item_name(t) for (t,) in db.session.query(PriceItem.client_line).filter(PriceItem.id.in_(items)).all() if t)
+    state["sources"] = [k for k in state["sources"] if k not in gone]
+    state["lines"] = [t for t in state["lines"] if canonical_item_name(t) not in texts]
+    return True
+
+
 def apply_client_wording(quote):
     """Put the office's wording into each option of a draft: a line Caden wrote that says the same thing is replaced by it (others like it are
     taken out), else it is added at the end. Each Service / item is done once per option. Returns how many lines went in.
@@ -15304,6 +15353,8 @@ def apply_client_wording(quote):
     for option in quote.options:
         sources = wording_sources(option)
         state = option.client_wording
+        if forget_gone_sources(option, state):
+            option.client_wording_json = json.dumps(state)
         new = [row for row in sources if row[0] not in state["sources"]]
         if not new:
             continue
