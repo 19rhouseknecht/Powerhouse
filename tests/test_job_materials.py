@@ -57,9 +57,24 @@ with app.app_context():
     o = db.session.get(m.Job, job_id).material_order; o.cart_status = "saved"; o.cart_name = "Smith-MAT-1042"; db.session.commit()
 client.post("/jobs/%d/materials/items/%d/remove" % (job_id, rows["20A breaker"]), data=CSRF)
 check("The list changed after it went to the Cooper cart" in client.get(url).get_data(as_text=True), "changing the list after it went to the cart says to send it again")
+with app.app_context():
+    o = db.session.get(m.Job, job_id).material_order
+    extra = [m.JobMaterialOrderItem(name="Spare %d" % n, quantity=1, unit="ea", unit_price=1, position=10 + n) for n in range(3)]
+    o.items.extend(extra); db.session.commit()
+    spare = [item.id for item in extra]
+check("Remove the ticked" in client.get(url).get_data(as_text=True), "the tick bar offers Remove the ticked")
+r = client.post("/jobs/%d/materials/items/remove" % job_id, data=dict(CSRF, order_item_id=[str(spare[0]), str(spare[2])]))
+with app.app_context():
+    names = [item.name for item in db.session.get(m.Job, job_id).material_order.items]
+check(r.status_code == 302 and "Spare 0" not in names and "Spare 2" not in names and "Spare 1" in names, "Remove the ticked takes every ticked material off at once, and only those")
+r = client.post("/jobs/%d/materials/items/remove" % job_id, data=CSRF, follow_redirects=True)
+check("Tick the materials to remove first" in r.get_data(as_text=True), "nothing ticked removes nothing")
+client.post("/jobs/%d/materials/items/%d/remove" % (job_id, spare[1]), data=CSRF)
 crew = sign_in(m, "crew", admin=False)
 with app.app_context():
     role = m.User.query.filter_by(username="crew").first().role; role.view_quoting = False; role.view_jobs = True; db.session.commit()
+check("Remove the ticked" in crew.get(url).get_data(as_text=True) and "data-tick-go disabled" not in crew.get(url).get_data(as_text=True),
+      "someone who isn't an admin can tick and remove, but not update from Cooper")
 check(crew.get("/quoting/pricing/find.json?q=breaker").json["results"] and all(r["kind"].startswith("Pricing Sheet") for r in crew.get("/quoting/pricing/find.json?q=breaker").json["results"]),
       "someone with Jobs but not Quoting can search the Pricing Sheet to add materials")
 
@@ -95,5 +110,34 @@ with sync_playwright() as pw:
     page.locator(".material-row", has_text="Single gang old work box").locator("button", has_text="Remove").click()
     page.wait_for_load_state()
     check(page.locator(".material-row", has_text="Single gang old work box").count() == 0, "Remove takes it off")
+    with app.app_context():
+        o = db.session.get(m.Job, job_id).material_order
+        o.items.extend([m.JobMaterialOrderItem(name="Filler %02d" % n, quantity=1, unit="ea", unit_price=1, position=20 + n) for n in range(30)]); db.session.commit()
+    page.set_viewport_size({"width": 1200, "height": 700})
+    page.goto(base + url)
+    page.locator(".material-row", has_text="Filler 20").scroll_into_view_if_needed()
+    page.locator(".material-row", has_text="Filler 21").locator("[data-tick]").check()
+    page.locator(".material-row", has_text="Filler 22").locator("[data-tick]").check()
+    check(page.locator("[data-tick-remove]").inner_text() == "Remove the 2 ticked", "the button counts the ticked materials")
+    page.once("dialog", lambda d: d.dismiss())
+    page.locator("[data-tick-remove]").click()
+    page.wait_for_timeout(300)
+    check(page.locator(".material-row", has_text="Filler 21").count() == 1, "cancelling the question removes nothing")
+    page.evaluate("window.scrollTo(0, 1500)")
+    page.wait_for_timeout(100)
+    check(page.locator("[data-tick-remove]").is_visible() and page.locator("[data-tick-remove]").bounding_box()["y"] >= 0, "the tick bar stays on screen while the list scrolls")
+    page.once("dialog", lambda d: d.accept())
+    page.locator("[data-tick-remove]").click()
+    page.wait_for_load_state(); page.wait_for_timeout(400)
+    check(page.locator(".material-row", has_text="Filler 21").count() == 0 and page.locator(".material-row", has_text="Filler 22").count() == 0, "Remove the ticked takes them off in the browser")
+    y = page.evaluate("window.scrollY")
+    check(abs(y - 1500) < 5, "and the page comes back where it was (at %s)" % y)
+    one = page.locator(".material-row", has_text="Filler 25").locator("button", has_text="Remove")
+    one.scroll_into_view_if_needed(); page.wait_for_timeout(100)
+    was = page.evaluate("window.scrollY")
+    one.evaluate("b => b.click()")
+    page.wait_for_load_state(); page.wait_for_timeout(400)
+    y = page.evaluate("window.scrollY")
+    check(was > 500 and abs(y - was) < 5, "a single Remove keeps the place too (%s, then %s)" % (was, y))
     browser.close()
 done()

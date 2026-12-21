@@ -379,6 +379,7 @@
 :where(html[data-theme="modern"]) .material-cart-yes { color: #0d7834; }
 :where(html[data-theme="modern"]) .material-cart-no { color: #dfa100; }
 :where(html[data-theme="modern"]) .material-ai label { color: #444059; }
+:where(html[data-theme="modern"]) .material-tick-bar { box-shadow: 0 8px 10px -9px rgba(30, 22, 70, 0.158); }
 :where(html[data-theme="modern"]) .material-tick-all { color: #444059; }
 :where(html[data-theme="modern"]) .cooper-update-panel.upd-failed h2 { color: #830101; }
 :where(html[data-theme="modern"]) .lighting-warn { background: rgba(108, 78, 255, .12); color: #9b7700; }
