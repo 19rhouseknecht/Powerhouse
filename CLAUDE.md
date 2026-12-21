@@ -674,3 +674,18 @@ by the indexed part keys each time it opens (`cooper_part_rows`: `PriceItem.part
 item added later shows up; each match is **Suggested** with Use this (`use_sheet_item`); a number not on the sheet offers Find #… (the
 card's search box, which has Search Cooper). Nothing is priced, added or confirmed by the lookup. Tests: `COOPER_PARTS_SYNC` runs it in the
 request; other QUOTE_SYNC tests never start it. `tests/test_cooper_part_suggest.py`.
+
+## A quote template is its own quote, edited on Quote templates (1.105.0, the user, Dec 21, 2026: "once a job is saved as a template, in the quote templates page i want to be able to edit the quote without going into that job. it is now a quote template associated with no job")
+A template points at its OWN copy of the quote (`template_quote_copy`: settings, options, lines and parts, never the conversation, bid documents,
+review or client): `Quote.is_template`, a draft with no maker (`created_by_user_id` None), revision 0, `from_quote_id` and
+`QuoteTemplate.source_quote_id` = the job's quote it came from (only read, never changed). `Quote.job_id` is NOT NULL, so the copy keeps the
+source's job only as an anchor: every job list leaves it out (`job_detail`'s Quotes and onsite_first `rejectattr('is_template')`, Caleb,
+`newest_version`, other drafts, `copy_quote_lookup`; `draft_quote_for` never finds it, having no maker); deleting that job moves the copies to
+another job first (`keep_template_quotes`; the only job can't be deleted then). `make_template` copies a new template; saving the same quote again
+only renames it (its edits are kept). Templates made before 1.105.0 got their copy once at start (`templates_own_quotes_once`, only the rows
+still on a job's quote). **Edit the template** (`quote_template_edit`, `/quotes/templates/<id>/edit`) is Generate quote's page
+(`render_quote_builder(job, quote, template=row)`) with nothing of a job: no client, travel, setup popup, kind/count toolbar, commercial
+panel, Caden, Confirm & save, repair, AI improvement loop or Start over; the option editors, Needs a price and the autosave work as on a draft.
+Their answers come back to it: `template_redirects_back` (after_request) turns a redirect to the anchor job's Generate quote into the template's
+page when the address's quote (`quote_of_request`: quote_id, option_id, line_id) is a template copy. A job started from the template gets it
+as edited; quotes already made from it don't change. `quote_template_of` matches the source too. `tests/test_quote_template_edit.py`.
