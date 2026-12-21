@@ -1446,6 +1446,7 @@ class Quote(db.Model):
     sheet_matches_json = db.Column(db.Text, nullable=False, default="")     # 1.58.4: likely Pricing Sheet matches found for its unpriced items, kept
     web_prices_json = db.Column(db.Text, nullable=False, default="")        # 1.60.0: prices found online for its unpriced items {key: find}
     cooper_parts_json = db.Column(db.Text, nullable=False, default="")      # 1.104.0: Cooper Electric part numbers looked up for its unpriced items
+    is_template = db.Column(db.Boolean, nullable=False, default=False)     # 1.105.0: a quote template's own copy, on no job's page (job_id only anchors it)
     labor_suggest_json = db.Column(db.Text, nullable=False, default="")     # Mike's suggested labor times: {price_item_id: {hours, reason}}
     scope_json = db.Column(db.Text, nullable=False, default="")             # how Caden worked the job out: {site, assumptions, tiers: [{tier, intent, components}]}
     review_json = db.Column(db.Text, nullable=False, default="")            # Caleb's peer review of the draft: {approved, summary, findings, rounds, fixed}
@@ -1586,6 +1587,7 @@ class QuoteTemplate(db.Model):
     created_by_user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     used_count = db.Column(db.Integer, nullable=False, default=0)
+    source_quote_id = db.Column(db.Integer, index=True)                    # 1.105.0: the job's quote it was made from (quote_id is now the template's own copy)
     quote = db.relationship("Quote")
     created_by = db.relationship("User")
 
@@ -4620,7 +4622,7 @@ def next_revision(job):
 
 def newest_version(quote):
     """1.89.0: the job's newest version with work in it when it is newer than this one, else None."""
-    newer = (Quote.query.filter(Quote.job_id == quote.job_id, Quote.id != quote.id, Quote.revision > quote.revision)
+    newer = (Quote.query.filter(Quote.job_id == quote.job_id, Quote.id != quote.id, Quote.revision > quote.revision, Quote.is_template.isnot(True))
              .order_by(Quote.revision.desc(), Quote.id.desc()).all())
     return next((q for q in newer if quote_has_work(q)), None)
 
@@ -4935,13 +4937,19 @@ def quote_assistant(job_id):
         start_caden(quote, answer_quote_message)
         return redirect(url_for("quote_assistant", job_id=job.id) + "#caden")
 
+    return render_quote_builder(job, quote)
+
+
+def render_quote_builder(job, quote, template=None):
+    """Generate quote's page for a draft; with `template` (1.105.0) the same option editors for a quote template's own copy, with
+    nothing of a job on it (no conversation with Caden, travel, setup, confirm, repair or start over)."""
     missing_groups = build_missing_quote_groups(quote, seconds=MATCHES_PAGE_SECONDS) if quote.options else []
     pricing_rows = pricing_needed_rows(quote, missing_groups) if quote.options else []
     shown = {c["id"] for row in pricing_rows for c in row["candidates"] if not c["image"]}
     shown |= {line.price_item_id for option in quote.options for line in option.lines if line.price_item_id and line.price_item and not line.price_item.image_path}
     picture_watch = ask_cooper_for_pictures(PriceItem.query.filter(PriceItem.id.in_(shown)).all()) if shown else ""
     thin_steps = options_apart(quote) if not caden_busy(quote) else []
-    return render_template("quote_assistant.html", job=job, quote=quote, api_ready=bool(os.environ.get("OPENAI_API_KEY")), missing_groups=missing_groups,
+    return render_template("quote_assistant.html", job=job, quote=quote, template=template, api_ready=bool(os.environ.get("OPENAI_API_KEY")), missing_groups=missing_groups,
                            web_prices=quote_web_prices(quote),
                            cooper_parts=cooper_part_rows(quote) if pricing_rows else {}, cooper_lookup=quote_cooper_parts(quote) if pricing_rows else {},
                            caden_working=caden_busy(quote), picture_watch=picture_watch, zero_labor=zero_labor_items(quote),
@@ -6916,7 +6924,7 @@ def reopen_quote(quote_id):
     if order and order.quote_option and order.quote_option.quote_id == quote.id:
         flash("This version is tied to the customer's selected option and material order. Change the selected option before reopening it.", "error")
         return redirect(url_for("quote_presentation", quote_id=quote.id))
-    other_drafts = Quote.query.filter(Quote.job_id == quote.job_id, Quote.status == "draft", Quote.id != quote.id).all()
+    other_drafts = Quote.query.filter(Quote.job_id == quote.job_id, Quote.status == "draft", Quote.id != quote.id, Quote.is_template.isnot(True)).all()
     active_drafts = [draft for draft in other_drafts if draft.options or any(message.role == "user" for message in draft.messages)]
     if active_drafts:
         flash("This job already has a draft with work in it. Confirm that draft before reopening an older version.", "error")
@@ -6940,7 +6948,7 @@ def new_quote_version(quote_id):
     (that one is the version being worked on)."""
     check_csrf()
     source = db.get_or_404(Quote, quote_id)
-    working = [q for q in Quote.query.filter(Quote.job_id == source.job_id, Quote.status == "draft").all() if quote_has_work(q)]
+    working = [q for q in Quote.query.filter(Quote.job_id == source.job_id, Quote.status == "draft", Quote.is_template.isnot(True)).all() if quote_has_work(q)]
     if working:
         flash(f"Quote version {working[0].revision} is still being worked on in Generate quote: confirm it first, then start the next version.", "error")
         return redirect(url_for("quote_assistant", job_id=source.job_id))
@@ -7000,21 +7008,80 @@ def active_templates():
 
 
 def quote_template_of(quote):
-    return QuoteTemplate.query.filter_by(quote_id=quote.id, active=True).first()
+    """The active template made from this quote (1.105.0: by its source; a template's own copy is its quote)."""
+    return (QuoteTemplate.query.filter(db.or_(QuoteTemplate.source_quote_id == quote.id, QuoteTemplate.quote_id == quote.id),
+                                       QuoteTemplate.active.is_(True)).first())
 
 
-app.jinja_env.globals.update(active_templates=active_templates, quote_template_of=quote_template_of, can_copy_into=can_copy_into, quote_label=quote_label)
+def template_source(row):
+    """The job's quote a template was made from, when it is still there (only named on the Quote templates page)."""
+    source_id = row.source_quote_id or (row.quote_id if row.quote is not None and not row.quote.is_template else None)
+    return db.session.get(Quote, source_id) if source_id else None
+
+
+app.jinja_env.globals.update(active_templates=active_templates, quote_template_of=quote_template_of, can_copy_into=can_copy_into, quote_label=quote_label,
+                             template_source=template_source)
+
+
+def template_quote_copy(source):
+    """1.105.0 (the user, Dec 21, 2026: "once a job is saved as a template, in the quote templates page i want to be able to edit the quote
+    without going into that job. it is now a quote template associated with no job"): the template's own copy of a quote: its settings,
+    options, lines and parts, never its conversation, bid documents, review or client. A draft so the option editors work on it, with
+    `is_template` and nobody as its maker, so no job's page, list or draft ever picks it up. `job_id` (NOT NULL in the table) stays the
+    source's job only to anchor it; the source is only read."""
+    skip = {"id", "job_id", "created_by_user_id", "status", "revision", "created_at", "confirmed_at", "tax_rate_snapshot", "ai_working_since",
+            "ai_heartbeat", "ai_run", "ai_stage", "from_quote_id", "reviewed_at", "reviewed_by_user_id", "is_template", "review_json",
+            "observations_json", "bid_review_json", "ai_snapshot_json", "setup_confirmed_at"}
+    values = {c.key: getattr(source, c.key) for c in Quote.__mapper__.column_attrs if c.key not in skip}
+    quote = Quote(job_id=source.job_id, created_by_user_id=None, status="draft", revision=0, from_quote_id=source.id, is_template=True,
+                  setup_confirmed_at=datetime.utcnow(), **values)
+    db.session.add(quote)
+    for option in sorted(source.options, key=lambda o: o.position):
+        copy = _copy_row(option, quote_id=None)
+        for line in option.lines:
+            new_line = _copy_row(line, option_id=None)
+            for part in line.parts:
+                new_line.parts.append(_copy_row(part, line_id=None))
+            copy.lines.append(new_line)
+        quote.options.append(copy)
+    quote.option_count = len(quote.options) or quote.option_count
+    return quote
 
 
 def make_template(quote, name):
-    """A template from a quote (one per quote: naming it again renames it, and brings it back if it was taken off the list)."""
+    """A template from a quote (one per quote: naming it again renames it, and brings it back if it was taken off the list; its edits are
+    kept). 1.105.0: a new template takes its own copy of the quote, edited on Quote templates, tied to no job."""
     name = " ".join((name or "").split())[:TEMPLATE_NAME_MAX] or quote.title[:TEMPLATE_NAME_MAX]
-    row = QuoteTemplate.query.filter_by(quote_id=quote.id).first()
+    row = (QuoteTemplate.query.filter(db.or_(QuoteTemplate.source_quote_id == quote.id, QuoteTemplate.quote_id == quote.id))
+           .order_by(QuoteTemplate.id).first())
     if row is None:
-        row = QuoteTemplate(quote_id=quote.id, created_by_user_id=current_user.id)
+        row = QuoteTemplate(quote=quote if quote.is_template else template_quote_copy(quote), source_quote_id=None if quote.is_template else quote.id,
+                            created_by_user_id=current_user.id if current_user and current_user.is_authenticated else None)
         db.session.add(row)
     row.name, row.active = name, True
     return row
+
+
+def template_own_quote(row):
+    """A template made before 1.105.0 points at the job's quote itself: give it its own copy (the job's quote stays as it is)."""
+    if row.quote is None or row.quote.is_template:
+        return False
+    source = row.quote
+    row.source_quote_id = source.id
+    row.quote = template_quote_copy(source)
+    return True
+
+
+def templates_own_quotes_once():
+    """1.105.0, at start: every template still on a job's quote gets its own copy, once (only the rows that need it are read)."""
+    try:
+        rows = (QuoteTemplate.query.join(Quote, QuoteTemplate.quote_id == Quote.id).filter(Quote.is_template.isnot(True)).all())
+        moved = sum(1 for row in rows if template_own_quote(row))
+        if moved:
+            db.session.commit()
+    except Exception:  # noqa: BLE001
+        db.session.rollback()
+        app.logger.warning("Quote templates were not given their own copies at this start (the database was busy)")
 
 
 @app.route("/quotes/<int:quote_id>/copy-from/lookup")
@@ -7024,7 +7091,7 @@ def copy_quote_lookup(quote_id):
     target = db.get_or_404(Quote, quote_id)
     words = [w for w in request.args.get("q", "").lower().split() if w][:6]
     query = (Quote.query.join(Job, Quote.job_id == Job.id).outerjoin(Client, Job.client_id == Client.id)
-             .filter(Quote.id != target.id, Quote.job_id != target.job_id, Quote.options.any(), Job.archived_at.is_(None)))
+             .filter(Quote.id != target.id, Quote.job_id != target.job_id, Quote.options.any(), Job.archived_at.is_(None), Quote.is_template.isnot(True)))
     for word in words:
         like = f"%{word}%"
         query = query.filter(db.or_(db.func.lower(Job.title).like(like), db.func.lower(Quote.title).like(like),
@@ -7087,6 +7154,57 @@ def make_quote_template(quote_id):
     db.session.commit()
     flash(f'Saved as the template "{row.name}". Pick it under Start from another quote on any job.', "success")
     return redirect(url_for("quote_presentation", quote_id=quote.id))
+
+
+@app.route("/quotes/templates/<int:template_id>/edit")
+@login_required
+def quote_template_edit(template_id):
+    """1.105.0: a template's quote edited right here, with Generate quote's option editors and none of a job: every change saves by itself
+    (the editors' saves come back here, `template_redirects_back`)."""
+    row = db.get_or_404(QuoteTemplate, template_id)
+    if template_own_quote(row):
+        db.session.commit()
+    quote = row.quote
+    if quote is None:
+        abort(404)
+    return render_quote_builder(quote.job, quote, template=row)
+
+
+def quote_of_request():
+    """The quote a quote page's address names (its quote_id, an option's or a line's), else None."""
+    args = request.view_args or {}
+    rule = request.url_rule.rule if request.url_rule else ""
+    if not rule.startswith("/quote"):
+        return None
+    if "quote_id" in args:
+        return db.session.get(Quote, args["quote_id"])
+    if "option_id" in args:
+        option = db.session.get(QuoteOption, args["option_id"])
+        return option.quote if option else None
+    if "line_id" in args:
+        line = db.session.get(QuoteOptionService, args["line_id"])
+        return line.option.quote if line and line.option else None
+    return None
+
+
+@app.after_request
+def template_redirects_back(response):
+    """An editor's save on a template's quote comes back to the template's page, never to its anchor job's Generate quote."""
+    try:
+        if response.status_code not in (301, 302, 303) or not response.location or request.endpoint == "copy_quote_from":
+            return response
+        where = urlsplit(response.location)
+        if not where.path.startswith("/quoting/generate/"):
+            return response
+        quote = quote_of_request()
+        if quote is None or not quote.is_template or where.path != url_for("quote_assistant", job_id=quote.job_id):
+            return response
+        row = QuoteTemplate.query.filter_by(quote_id=quote.id).first()
+        if row is not None:
+            response.location = url_for("quote_template_edit", template_id=row.id) + (f"?{where.query}" if where.query else "") + (f"#{where.fragment}" if where.fragment else "")
+    except Exception:  # noqa: BLE001
+        pass
+    return response
 
 
 @app.route("/quotes/templates/<int:template_id>/rename", methods=["POST"])
@@ -10733,12 +10851,27 @@ def edit_job(job_id):
     return render_job_form(job, {})
 
 
+def keep_template_quotes(job):
+    """1.105.0: a template's quote is tied to no job, but its row names one (job_id is NOT NULL): before a job is deleted its template
+    copies move to another job, so they are never deleted with it."""
+    copies = Quote.query.filter_by(job_id=job.id, is_template=True).all()
+    other = Job.query.filter(Job.id != job.id).order_by(Job.id).first() if copies else None
+    if other is not None:
+        for quote in copies:
+            quote.job = other                    # moves it out of this job's quotes with a parent, so nothing deletes it
+        db.session.flush()
+    return other is not None or not copies
+
+
 @app.route("/jobs/<int:job_id>/delete", methods=["POST"])
 @login_required
 def delete_job(job_id):
     check_csrf()
     job = db.get_or_404(Job, job_id)
     title = job.title
+    if not keep_template_quotes(job):
+        flash("This is the only job, and a quote template's copy is kept on it: it can't be deleted.", "error")
+        return redirect(url_for("job_detail", job_id=job.id))
     visit_count = JobVisit.query.filter_by(job_id=job.id).count()
     JobVisit.query.filter_by(job_id=job.id).delete(synchronize_session=False)
     Expense.query.filter_by(job_id=job.id).update({"job_id": None})
@@ -18132,7 +18265,7 @@ def caleb_run_tool(name, args, user):
                         "options": [{"tier": option.tier, "title": option.title, "description": option.description, "bullets": option.bullets,
                                      "total": option.client_total if prices else "hidden for this role",  # 1.103.1: only the client's price
                                      "chosen": bool(job.material_order and job.material_order.quote_option_id == option.id)}
-                                    for option in quote.options]} for quote in job.quotes[:4]],
+                                    for option in quote.options]} for quote in [q for q in job.quotes if not q.is_template][:4]],
             "site_visits": [{"date": visit.updated_at.strftime("%Y-%m-%d"), "client_wants": (visit.client_wants or "")[:800],
                              "client_why": (visit.client_why or "")[:600], "observations": visit.observations[:1500],
                              "client_priorities": visit.client_priorities[:800], "challenges": (visit.challenges or "")[:800],
@@ -18824,7 +18957,7 @@ with app.app_context():
         ("job", "jobber_request_id", "VARCHAR(80) NOT NULL DEFAULT ''"), ("job", "jobber_raw", "TEXT NOT NULL DEFAULT ''"),
         ("job", "jobber_synced_at", "DATETIME"), ("job", "archived_at", "DATETIME"),
         ("job", "archive_reason", "VARCHAR(400) NOT NULL DEFAULT ''"), ("job", "archived_by_user_id", "INTEGER"),
-        ("quote", "pricing_needed_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "sheet_matches_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "web_prices_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "cooper_parts_json", "TEXT NOT NULL DEFAULT ''"), ("price_sync_run", "search_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "labor_suggest_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "scope_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "review_json", "TEXT NOT NULL DEFAULT ''"),
+        ("quote", "pricing_needed_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "sheet_matches_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "web_prices_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "cooper_parts_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "is_template", "BOOLEAN NOT NULL DEFAULT 0"), ("quote_template", "source_quote_id", "INTEGER"), ("price_sync_run", "search_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "labor_suggest_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "scope_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "review_json", "TEXT NOT NULL DEFAULT ''"),
         ("quote", "tax_rate_snapshot", "FLOAT"), ("quote", "observations_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_item", "picture_asked_at", "DATETIME"),
         ("price_item", "lumens", "FLOAT"), ("price_item", "lumens_source", "VARCHAR(20) NOT NULL DEFAULT ''"),
@@ -18995,6 +19128,7 @@ with app.app_context():
     maintenance_plans_once()
     maintenance_plans_commercial_once()
     typed_price_base_once()
+    templates_own_quotes_once()
     admin_role = Role.query.filter_by(name="Admin").first()
     for user in User.query.filter_by(role_id=None).all(): user.role = admin_role
     next_number = 700

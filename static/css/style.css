@@ -2860,3 +2860,4 @@ dialog.older-version h2 { color:#e0a03c; letter-spacing:.02em; }
 .cooper-suggested { border-color:rgba(59,130,246,.6); background:rgba(59,130,246,.12); }
 .cooper-suggested-tag { font-style:normal; font-size:10px; color:#bfdbfe; border:1px solid rgba(59,130,246,.6); border-radius:999px; padding:0 6px; margin-right:2px; }
 .cooper-part-missing { margin:0; font-size:.85rem; display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.quote-builder-layout.is-template { grid-template-columns: minmax(0, 1fr); }

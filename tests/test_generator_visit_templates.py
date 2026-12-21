@@ -125,7 +125,7 @@ with app.app_context():
     check(all(l.labor_rate_snapshot == d.labor_rate for o in d.options for l in o.lines), "labor is at this quote's rate")
     check("Started from Job #4101" in d.messages[-1].content, "the conversation says where it came from")
     t = m.QuoteTemplate.query.one()
-    check(t.name == "20 kW whole home generator" and t.quote_id == src_id and t.active, "and the template is made, with its name")
+    check(t.name == "20 kW whole home generator" and t.source_quote_id == src_id and t.quote.is_template and t.active, "and the template is made, with its name (1.105.0: as its own copy)")
     template_id = t.id
 r = owner.post("/quotes/%d/copy-from" % draft_id, data=dict(CSRF, source_id=src_id, make_template="0"))
 with app.app_context():
@@ -163,7 +163,7 @@ with app.app_context():
     db.session.add(other); db.session.commit(); other_id = other.id
 owner.post("/quotes/%d/template" % other_id, data=dict(CSRF, template_name="200 A service upgrade"))
 with app.app_context():
-    check(m.QuoteTemplate.query.filter_by(quote_id=other_id).one().name == "200 A service upgrade", "Save as a template on a saved quote's page")
+    check(m.QuoteTemplate.query.filter_by(source_quote_id=other_id).one().name == "200 A service upgrade", "Save as a template on a saved quote's page")
 
 # ======== KPN and COSTARS ========
 with app.app_context():
