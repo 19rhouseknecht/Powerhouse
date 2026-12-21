@@ -661,3 +661,16 @@ price), notes it in the conversation and runs `apply_client_wording`. Residentia
 On a job, an option is only ever priced as `QuoteOption.client_total` (the quote's tax folded in): the job page's "Which option did the
 customer choose?" list and its Selected option, the job's analytics revenue (`job_money`) and what the job assistant is told. Never show
 `option.total` (before tax) anywhere on the job side. `tests/test_client_price_only.py`.
+
+## Cooper's part numbers suggest a Pricing Sheet item (1.104.0, the user, Dec 21, 2026: "when generating a quote residental, to make it go quicker ... search online and just search cooper electric with the ai and get a part number and the since we have that part number in our database pull it for a suggested use this item. this shouldnt take much time and or damage really anything")
+ONE AI call with web search kept to Cooper Electric's site (`ask_cooper_part_numbers`, `COOPER_PARTS_SCHEMA`, web_search `allowed_domains`
+[`COOPER_SITE`]; a model that refuses the filter is asked once more without it; `COOPER_PARTS_TIMEOUT`, no retries) for every unpriced item
+at once (`cooper_lookup_items`, at most `COOPER_PARTS_MAX`). It runs only (1) when a residential build ends: `after_caden_build` marks
+`CADEN_BEAT.cooper_after` and `_caden_worker` starts it after the build is committed, in its own thread (`start_cooper_parts` →
+`look_up_cooper_parts`), or (2) when a person presses **Look up Cooper part numbers** on Needs a price (`quote_cooper_part_numbers`, POST;
+GET is the page's cheap "how is it going" while `state` is working). Only part numbers are kept (`Quote.cooper_parts_json`: state, parts by
+card key: Cooper's number, the maker's, the product, Cooper's page only (`cooper_url`), a note). The page matches them on the Pricing Sheet
+by the indexed part keys each time it opens (`cooper_part_rows`: `PriceItem.part_key`, `SupplierPartNumber.part_key`, two queries), so an
+item added later shows up; each match is **Suggested** with Use this (`use_sheet_item`); a number not on the sheet offers Find #… (the
+card's search box, which has Search Cooper). Nothing is priced, added or confirmed by the lookup. Tests: `COOPER_PARTS_SYNC` runs it in the
+request; other QUOTE_SYNC tests never start it. `tests/test_cooper_part_suggest.py`.
