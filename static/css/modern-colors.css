@@ -616,3 +616,8 @@
 :where(html[data-theme="modern"]) .qd-empty { color: #524d6b; }
 :where(html[data-theme="modern"]) .qd-foot { border-top: 1px solid #444059; color: #b4b1c6; }
 :where(html[data-theme="modern"]) .qd-foot strong { color: #f5f4f9; }
+:where(html[data-theme="modern"]) .cooper-lookup { border: 1px dashed rgba(4, 79, 201, .45); color: #003b85; }
+:where(html[data-theme="modern"]) .cooper-lookup-said small { color: #31445d; }
+:where(html[data-theme="modern"]) .cooper-part { border: 1px solid rgba(4, 79, 201, .35); background: rgba(4, 79, 201, .07); }
+:where(html[data-theme="modern"]) .cooper-suggested { border-color: rgba(4, 79, 201, .6); background: rgba(4, 79, 201, .12); }
+:where(html[data-theme="modern"]) .cooper-suggested-tag { color: #003b85; border: 1px solid rgba(4, 79, 201, .6); }

@@ -1445,6 +1445,7 @@ class Quote(db.Model):
     pricing_needed_json = db.Column(db.Text, nullable=False, default="")    # Caden's suggested prices for unpriced items
     sheet_matches_json = db.Column(db.Text, nullable=False, default="")     # 1.58.4: likely Pricing Sheet matches found for its unpriced items, kept
     web_prices_json = db.Column(db.Text, nullable=False, default="")        # 1.60.0: prices found online for its unpriced items {key: find}
+    cooper_parts_json = db.Column(db.Text, nullable=False, default="")      # 1.104.0: Cooper Electric part numbers looked up for its unpriced items
     labor_suggest_json = db.Column(db.Text, nullable=False, default="")     # Mike's suggested labor times: {price_item_id: {hours, reason}}
     scope_json = db.Column(db.Text, nullable=False, default="")             # how Caden worked the job out: {site, assumptions, tiers: [{tier, intent, components}]}
     review_json = db.Column(db.Text, nullable=False, default="")            # Caleb's peer review of the draft: {approved, summary, findings, rounds, fixed}
@@ -4809,6 +4810,7 @@ class CadenRetired(Exception):
 def _caden_worker(quote_id, work, run=""):
     CADEN_BEAT.quote_id = quote_id
     CADEN_BEAT.run = run
+    CADEN_BEAT.cooper_after = None
     with app.app_context():
         try:
             quote = db.session.get(Quote, quote_id)
@@ -4828,6 +4830,14 @@ def _caden_worker(quote_id, work, run=""):
                 quote.ai_working_since = None
                 quote.ai_heartbeat = None
                 db.session.commit()
+                if getattr(CADEN_BEAT, "cooper_after", None) == quote_id and quote.status == "draft" and os.environ.get("OPENAI_API_KEY") \
+                        and quote.options and any(line.is_missing for option in quote.options for line in option.lines):
+                    try:
+                        start_cooper_parts(quote)
+                    except Exception:  # noqa: BLE001
+                        db.session.rollback()
+                        app.logger.exception("Starting the Cooper part number lookup failed")
+            CADEN_BEAT.cooper_after = None
             db.session.remove()
             CADEN_BEAT.quote_id = None
             CADEN_BEAT.run = ""
@@ -4933,6 +4943,7 @@ def quote_assistant(job_id):
     thin_steps = options_apart(quote) if not caden_busy(quote) else []
     return render_template("quote_assistant.html", job=job, quote=quote, api_ready=bool(os.environ.get("OPENAI_API_KEY")), missing_groups=missing_groups,
                            web_prices=quote_web_prices(quote),
+                           cooper_parts=cooper_part_rows(quote) if pricing_rows else {}, cooper_lookup=quote_cooper_parts(quote) if pricing_rows else {},
                            caden_working=caden_busy(quote), picture_watch=picture_watch, zero_labor=zero_labor_items(quote),
                            pricing_rows=pricing_rows, options_apart=thin_steps, fewer_options=fewer_options_plan(quote) if thin_steps else [],
                            options_apart_ask=OPTIONS_APART_ASK,
@@ -5088,6 +5099,220 @@ def quote_web_price(quote_id):
     quote.web_prices_json = json.dumps(kept)
     db.session.commit()
     return jsonify(find)
+
+
+# ---------------- Cooper's part numbers for what needs a price (1.104.0) ----------------
+# The user (Dec 21, 2026): "when generating a quote residental, to make it go quicker ... search online and just search cooper electric
+# with the ai and get a part number and the since we have that part number in our database pull it for a suggested use this item. this
+# shouldnt take much time and or damage really anything". ONE AI call with web search on Cooper Electric's site for every unpriced item
+# at once (COOPER_PARTS_TIMEOUT, no retries), started by a residential build when it ends (in its own thread, after the build is
+# committed) or by the Needs a price panel's button. It only remembers part numbers (Quote.cooper_parts_json); the page looks them up
+# on the Pricing Sheet by the indexed part keys each time it opens (so an item Search Cooper adds later shows up) and offers Use
+# this. Nothing is priced, added, confirmed or changed until a person presses Use this.
+COOPER_PARTS_TIMEOUT = 120
+COOPER_PARTS_MAX = 20              # items asked about in one call
+COOPER_SITE = "cooper-electric.com"
+COOPER_PARTS_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["items"],
+                       "properties": {"items": {"type": "array", "items": {
+                           "type": "object", "additionalProperties": False,
+                           "required": ["key", "found", "product_name", "cooper_number", "maker", "maker_part_number", "url", "note"],
+                           "properties": {"key": {"type": "string"}, "found": {"type": "boolean"}, "product_name": {"type": "string"},
+                                          "cooper_number": {"type": "string"}, "maker": {"type": "string"},
+                                          "maker_part_number": {"type": "string"}, "url": {"type": "string"}, "note": {"type": "string"}}}}}}
+
+
+def quote_cooper_parts(quote):
+    """{"state": '' · working · done · failed, "at", "error", "parts": {key: {...}}}; a lookup that never finished reads failed."""
+    try:
+        kept = json.loads(quote.cooper_parts_json or "{}")
+    except ValueError:
+        kept = {}
+    if not isinstance(kept, dict):
+        kept = {}
+    kept.setdefault("state", ""); kept.setdefault("parts", {})
+    if kept["state"] == "working" and time.time() - (kept.get("at") or 0) > COOPER_PARTS_TIMEOUT + 90:
+        kept.update(state="failed", error="The lookup didn't finish. Try it again.")
+    return kept
+
+
+def _write_cooper_parts(quote_id, kept):
+    """One quick UPDATE (never through a session holding other work)."""
+    try:
+        db.session.execute(db.text("UPDATE quote SET cooper_parts_json = :v WHERE id = :i"), {"v": json.dumps(kept), "i": quote_id})
+        db.session.commit()
+        db.session.expire_all()
+    except Exception:  # noqa: BLE001
+        db.session.rollback()
+        app.logger.warning("Keeping Cooper's part numbers on quote %s failed", quote_id)
+
+
+def cooper_url(url):
+    """Cooper Electric's own page, else ''."""
+    url = str(url or "").strip()
+    host = (urlsplit(url).hostname or "").lower() if public_https(url) else ""
+    return url[:400] if host == COOPER_SITE or host.endswith("." + COOPER_SITE) else ""
+
+
+def ask_cooper_part_numbers(items, job=None):
+    """ONE AI call with web search on Cooper Electric's site: [{key, found, product_name, cooper_number, maker, maker_part_number,
+    url, note}] for [(key, name, quantity words)]. Raises when the AI isn't connected or doesn't answer."""
+    if OpenAI is None or not os.environ.get("OPENAI_API_KEY"):
+        raise RuntimeError("Looking up Cooper's part numbers needs the AI connection (Settings → AI).")
+    instructions = ("You help Power House Electrical Solutions, a residential electrical contractor in central Pennsylvania, price a "
+                    "quote. Its supplier is Cooper Electric (cooper-electric.com). For each part listed, search Cooper Electric's website "
+                    "for the product Cooper sells that is exactly that part, or the standard part an electrician would buy for it (same "
+                    "kind, size, rating, amperage, poles, gauge and material; a common brand for homes). Give Cooper's own item number "
+                    "as shown on its product page (cooper_number), the manufacturer and the manufacturer's catalog / part number "
+                    "(maker_part_number) and the Cooper page's address. Answer every key you were given, once, with the same key. "
+                    "Never invent a part number or a page: when Cooper's site doesn't show one you found, set found to false and leave "
+                    "the numbers empty. note: one short sentence on how well it matches (or why nothing fits).")
+    asked = "Parts (key | part | quantity on the quote):\n" + "\n".join(f"{key} | {name} | {qty or '1'}" for key, name, qty in items)
+    if job is not None:
+        asked += f"\n\nJob, for context only: {job.title} — {(job.description or '')[:300]}"
+    client = OpenAI(max_retries=0)
+    model = os.environ.get("OPENAI_MODEL", "gpt-5-mini")
+    fmt = {"format": {"type": "json_schema", "name": "powerhouse_cooper_parts", "schema": COOPER_PARTS_SCHEMA, "strict": True}}
+    try:
+        response = client.responses.create(model=model, instructions=instructions, input=asked, timeout=COOPER_PARTS_TIMEOUT, text=fmt,
+                                           tools=[{"type": "web_search", "filters": {"allowed_domains": [COOPER_SITE]}}])
+    except Exception as error:  # noqa: BLE001 — a model that can't keep the search to one site searches the web, told to use Cooper's
+        if "filter" not in str(error).lower() and "allowed_domains" not in str(error):
+            raise
+        response = client.responses.create(model=model, instructions=instructions, input=asked, timeout=COOPER_PARTS_TIMEOUT, text=fmt,
+                                           tools=[{"type": "web_search"}])
+    try:
+        rows = json.loads(response.output_text or "{}").get("items") or []
+    except (ValueError, AttributeError):
+        rows = []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def cooper_lookup_items(quote, keys=None):
+    """[(key, name, quantity words)] of the draft's unpriced items (the Needs a price cards), at most COOPER_PARTS_MAX."""
+    rows = []
+    for group in build_missing_quote_groups(quote, seconds=0):
+        if keys is not None and group["key"] not in keys:
+            continue
+        quantities = sorted({line.multiplier for line in group["lines"]})
+        rows.append((group["key"], group["name"], " / ".join("%g" % q for q in quantities)))
+    return rows[:COOPER_PARTS_MAX]
+
+
+def look_up_cooper_parts(quote_id):
+    """The lookup itself, in its own thread: every unpriced item's Cooper part numbers, kept on the quote. Never raises."""
+    with app.app_context():
+        try:
+            _look_up_cooper_parts(quote_id)
+        finally:
+            db.session.remove()
+
+
+def _look_up_cooper_parts(quote_id):
+    """The lookup in the current session (the thread's, or the request's in tests). Never raises."""
+    try:
+        quote = db.session.get(Quote, quote_id)
+        if quote is None or quote.status != "draft":
+            return
+        items, job = cooper_lookup_items(quote), quote.job
+        kept = quote_cooper_parts(quote)
+        if not items:
+            kept.update(state="done", at=time.time(), error="")
+            _write_cooper_parts(quote_id, kept)
+            return
+        db.session.commit()                                     # never hold the database while the AI searches
+        names = {key: name for key, name, _ in items}
+        try:
+            rows = ask_cooper_part_numbers(items, job)
+        except Exception as error:  # noqa: BLE001
+            app.logger.warning("Looking up Cooper's part numbers for quote %s failed: %s", quote_id, error)
+            kept = quote_cooper_parts(db.session.get(Quote, quote_id))
+            kept.update(state="failed", at=time.time(), error=(str(error) if isinstance(error, RuntimeError) else
+                                                               "Cooper's site didn't answer in time. Try it again.")[:300])
+            _write_cooper_parts(quote_id, kept)
+            return
+        quote = db.session.get(Quote, quote_id)
+        kept = quote_cooper_parts(quote)
+        for row in rows:
+            key = str(row.get("key") or "").strip()
+            if key not in names:
+                continue
+            numbers = [" ".join(str(row.get(field) or "").split())[:100] for field in ("cooper_number", "maker_part_number")]
+            found = bool(row.get("found")) and any(canonical_part_number(n) for n in numbers)
+            kept["parts"][key] = {"asked": names[key], "found": found, "cooper": numbers[0] if found else "",
+                                  "maker_part": numbers[1] if found else "", "maker": str(row.get("maker") or "")[:60] if found else "",
+                                  "name": " ".join(str(row.get("product_name") or "").split())[:180] if found else "",
+                                  "url": cooper_url(row.get("url")) if found else "", "note": str(row.get("note") or "")[:300], "at": time.time()}
+        for key, name in names.items():                       # an item the answer left out is said as not found
+            kept["parts"].setdefault(key, {"asked": name, "found": False, "note": "Cooper's site didn't show it.", "at": time.time()})
+        kept.update(state="done", at=time.time(), error="")
+        _write_cooper_parts(quote_id, kept)
+    except Exception:  # noqa: BLE001
+        db.session.rollback()
+        app.logger.exception("Cooper's part numbers for quote %s failed", quote_id)
+
+
+def start_cooper_parts(quote):
+    """Mark the lookup working and run it in its own thread (in the request when COOPER_PARTS_SYNC is set, as in tests; other tests,
+    which answer Caden in the request, never start it)."""
+    if app.config.get("QUOTE_SYNC") and not app.config.get("COOPER_PARTS_SYNC"):
+        return
+    kept = quote_cooper_parts(quote)
+    kept.update(state="working", at=time.time(), error="")
+    quote.cooper_parts_json = json.dumps(kept)
+    db.session.commit()
+    if app.config.get("COOPER_PARTS_SYNC"):
+        _look_up_cooper_parts(quote.id)
+        return
+    threading.Thread(target=look_up_cooper_parts, args=(quote.id,), daemon=True).start()
+
+
+def cooper_part_rows(quote):
+    """{key: the find + "items" (Pricing Sheet items with that part number, as the page's candidates)} for the page: two indexed
+    lookups by part key, whatever the number of items."""
+    parts = {key: dict(row) for key, row in quote_cooper_parts(quote)["parts"].items() if isinstance(row, dict)}
+    numbers = {canonical_part_number(n) for row in parts.values() for n in (row.get("cooper"), row.get("maker_part")) if canonical_part_number(n)}
+    by_key = {}
+    if numbers:
+        matches = db.or_(PriceItem.part_key.in_(numbers),
+                         PriceItem.id.in_(db.session.query(SupplierPartNumber.price_item_id).filter(SupplierPartNumber.part_key.in_(numbers))))
+        items = PriceItem.query.filter(PriceItem.active.is_(True), matches).options(db.defer(PriceItem.specs_json)).limit(200).all()
+        others = {}
+        if items:
+            for pid, pk in db.session.query(SupplierPartNumber.price_item_id, SupplierPartNumber.part_key).filter(
+                    SupplierPartNumber.price_item_id.in_([i.id for i in items]), SupplierPartNumber.part_key.in_(numbers)):
+                others.setdefault(pid, set()).add(pk)
+        for item in items:
+            for number in ({item.part_key} | others.get(item.id, set())) & numbers:
+                by_key.setdefault(number, []).append(item)
+    for row in parts.values():
+        seen, found = set(), []
+        for number in (row.get("cooper"), row.get("maker_part")):
+            for item in by_key.get(canonical_part_number(number), []):
+                if item.id not in seen:
+                    seen.add(item.id)
+                    found.append({"id": item.id, "name": item.name, "price": item.price, "unit": item.unit, "labor": item.labor_hours_per_unit,
+                                  "unconfirmed": item.category == UNCONFIRMED, "part": item.cooper_part_number,
+                                  "image": url_for("static", filename=item.image_path) if item.image_path else ""})
+        row["items"] = sorted(found, key=lambda c: (c["unconfirmed"], c["price"] <= 0, c["name"]))[:3]
+    return parts
+
+
+@app.route("/quotes/<int:quote_id>/cooper-parts", methods=["GET", "POST"])
+@login_required
+def quote_cooper_part_numbers(quote_id):
+    """POST: look up Cooper's part numbers for every unpriced item (the person pressed it). GET: where the lookup is, for the page."""
+    if not current_user.can("view_quoting"):
+        abort(403)
+    quote = db.get_or_404(Quote, quote_id)
+    if request.method == "POST":
+        check_csrf()
+        if quote.status != "draft":
+            return jsonify({"error": "Only a draft quote is priced here."}), 400
+        if quote_cooper_parts(quote)["state"] != "working":
+            start_cooper_parts(quote)
+        quote = db.session.get(Quote, quote_id)
+    kept = quote_cooper_parts(quote)
+    return jsonify({"state": kept["state"], "error": kept.get("error") or "", "found": sum(1 for row in kept["parts"].values() if row.get("found"))})
 
 
 @app.route("/quotes/<int:quote_id>/likely-matches", methods=["POST"])
@@ -15465,6 +15690,8 @@ def after_caden_build(quote, result):
         apply_client_wording(quote)                       # 1.88.0: the office's wording over Caden's (after the golden rules and lights)
     except Exception:  # noqa: BLE001
         app.logger.exception("Saving Caden's scope and review failed")
+    if quote.kind != "commercial" and getattr(CADEN_BEAT, "quote_id", None) == quote.id:
+        CADEN_BEAT.cooper_after = quote.id                # 1.104.0: once the build is committed, look up Cooper's part numbers
 
 
 def fill_labor_suggestions(quote):
@@ -18597,7 +18824,7 @@ with app.app_context():
         ("job", "jobber_request_id", "VARCHAR(80) NOT NULL DEFAULT ''"), ("job", "jobber_raw", "TEXT NOT NULL DEFAULT ''"),
         ("job", "jobber_synced_at", "DATETIME"), ("job", "archived_at", "DATETIME"),
         ("job", "archive_reason", "VARCHAR(400) NOT NULL DEFAULT ''"), ("job", "archived_by_user_id", "INTEGER"),
-        ("quote", "pricing_needed_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "sheet_matches_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "web_prices_json", "TEXT NOT NULL DEFAULT ''"), ("price_sync_run", "search_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "labor_suggest_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "scope_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "review_json", "TEXT NOT NULL DEFAULT ''"),
+        ("quote", "pricing_needed_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "sheet_matches_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "web_prices_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "cooper_parts_json", "TEXT NOT NULL DEFAULT ''"), ("price_sync_run", "search_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "labor_suggest_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "scope_json", "TEXT NOT NULL DEFAULT ''"), ("quote", "review_json", "TEXT NOT NULL DEFAULT ''"),
         ("quote", "tax_rate_snapshot", "FLOAT"), ("quote", "observations_json", "TEXT NOT NULL DEFAULT ''"),
         ("price_item", "picture_asked_at", "DATETIME"),
         ("price_item", "lumens", "FLOAT"), ("price_item", "lumens_source", "VARCHAR(20) NOT NULL DEFAULT ''"),

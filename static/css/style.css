@@ -2849,3 +2849,14 @@ dialog.older-version h2 { color:#e0a03c; letter-spacing:.02em; }
 .materials-list .item-table-wrap { overflow-x: auto; max-width: 100%; }
 .materials-list .commercial-head { flex-wrap: wrap; }
 .materials-add > button { justify-self: start; grid-column: 1 / -1; }
+
+/* 1.104.0: Cooper Electric's part numbers for what needs a price */
+.cooper-lookup { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:8px 0 10px; padding:8px 10px; border:1px dashed rgba(59,130,246,.45); border-radius:10px; font-size:.9rem; color:#bfdbfe; }
+.cooper-lookup-said { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; }
+.cooper-lookup-said small { color:#93a8c4; }
+.cooper-part { display:grid; gap:4px; margin-top:8px; padding:8px 10px; border-radius:10px; border:1px solid rgba(59,130,246,.35); background:rgba(59,130,246,.07); }
+.cooper-part .sheet-picks-label { display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; overflow-wrap:anywhere; }
+.cooper-part-picks { margin-top:2px; }
+.cooper-suggested { border-color:rgba(59,130,246,.6); background:rgba(59,130,246,.12); }
+.cooper-suggested-tag { font-style:normal; font-size:10px; color:#bfdbfe; border:1px solid rgba(59,130,246,.6); border-radius:999px; padding:0 6px; margin-right:2px; }
+.cooper-part-missing { margin:0; font-size:.85rem; display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
