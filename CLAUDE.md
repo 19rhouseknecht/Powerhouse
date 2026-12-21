@@ -689,3 +689,12 @@ panel, Caden, Confirm & save, repair, AI improvement loop or Start over; the opt
 Their answers come back to it: `template_redirects_back` (after_request) turns a redirect to the anchor job's Generate quote into the template's
 page when the address's quote (`quote_of_request`: quote_id, option_id, line_id) is a template copy. A job started from the template gets it
 as edited; quotes already made from it don't change. `quote_template_of` matches the source too. `tests/test_quote_template_edit.py`.
+
+## Client-facing wording is never saved over (1.105.1, the user, Dec 21, 2026: "when i add things in the autoquoter manually like a service or an item to an option with client facing wording it isnt adding that to the client facing text for the quote?")
+It was added, then lost: live saves take seconds, and a box changed while a line was being added sent a second save from the page as it was
+drawn, putting the old bullets back over the wording (and adding the line twice); the option remembered the source, so it never came back.
+Now: the option's form posts the bullets as drawn (`bullets_was`, JSON); `posted_bullets` keeps the option's bullets when the box wasn't
+changed, and when it was, keeps the office's box plus any line put in since the page was drawn. A new line / part row is emptied as its
+save takes it (put back if the save fails), so it is sent once; `keepAndReload` waits for the saves already queued. A Service or item no
+longer on the option is forgotten with its lines (`forget_gone_sources`, `wording_source_keys`), so adding it again brings its wording
+again; a wording line the office took out stays out only while its source is still on the option. `tests/test_client_wording_kept.py`.
