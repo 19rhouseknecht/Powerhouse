@@ -705,3 +705,24 @@ The material order's tick bar (`[data-tick-bar]`, sticky under the top bar so it
 positions renumbered, `material_list_changed`); the page asks first, naming them. The ticks and Remove the ticked are for everyone who may open the
 page (as Remove is); Update from Cooper stays admins' only. Every form posted from the page comes back at the same scroll (the page's own script,
 sessionStorage `material-order-scroll:<path>`, held against the redirect's `#anchor` jump until the person scrolls). `tests/test_job_materials.py`.
+
+## The generator site visit, and a Service's measurements (1.107.0, the user, Dec 22, 2026: "this is a whole bunch of information to help the onsite checklist if its a generator ... please make sure this is utilized", "mark certain items in a service to say "when i say 100 feet from generator to propane tank this is the part footage that has to be adjusted in this service" ... there could be multiple measurments like that within 1 service ... a statement thats sent to AI when the quote is being made")
+**The site visit**: a generator job's questions are four steps (`GENERATOR_STEP_KEYS`): **Why a generator** (why, why Power House, how long it should run
+before more propane, `GENERATOR_RUNTIME_TIP`), **The home** (whole or essential circuits and their list, square footage, existing service,
+appliances, HVAC with data plates, hot water `GENERATOR_HOT_WATER`, well / sewage / sump `GENERATOR_LOADS`), **Where it goes** (feet to the
+house and to the panel `panel_ft`, the clearance table `GENERATOR_CLEARANCES` ticked as checked, notes), **Propane** (`GENERATOR_FUEL`, existing
+propane, feet to the tank, crosses a driveway; a new tank: `GENERATOR_TANK_SIZES`, the NFPA 58 placement rules `PROPANE_TANK_RULES` ticked,
+`PROPANE_TANK_FACTS` and the supplier's guide `static/docs/propane-250-500-aboveground.pdf`). `generator_answers_from_form` keeps 1.101's keys as
+they were and a new answer only when given. `generator_visit_text` says it all to Caden, the job assistant, Observations and the site tip: the
+clearances / tank rules NOT confirmed (only once some were ticked), and a new tank's pad, distances and burial. `visit_distances(job)` gives the
+measured feet (tank, panel, house) for measurements.
+**Measurements**: a Service has `Service.measures_json` (`measures`: [{name, feet}], at most `MEASURES_MAX`, the form's Measurements section,
+`measure_name[]` / `measure_feet[]`, saved only with `measures_sent`) and each part `ServiceItem.measure` (its Follows choice, `item_measure[]`;
+a form without the section keeps them); `copy_service` copies both. A part's quantity on the Service is for the measurement's feet. On a
+quote, `apply_line_measures(line, feet, by)` makes the line's own parts (QuoteLineParts) and sets each following part to the Service's quantity
+× feet ÷ the Service's feet, then `reprice_service_line`; the Service never changes. Each line's feet are filled once (`fill_line_measures`,
+from `put_options_in_price_order`, kept in `QuoteOptionService.measures_json`: feet, by caden · visit · office · service, done): Caden's feet
+(SERVICE_LIBRARY lists `measurements`; his pick's `measurements` in the schema; `MEASUREMENT_RULES` in his prompt only when a Service has one),
+else the site visit's by words (`visit_feet_for`, `MEASURE_WORDS_TANK` / `_PANEL` / `_HOUSE`), else the Service's. The Service line's arrow
+shows each measurement's feet (`line_measure_rows`, `measure_sent` to `save_line_parts`: a changed one is the office's and is never put back);
+Back to the Service's own parts fills them again. No AI call added. `tests/test_generator_visit_measures.py`.

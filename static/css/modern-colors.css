@@ -608,6 +608,9 @@
 :where(html[data-theme="modern"]) .saved-line-row.is-new > input:not([type=hidden]) { background: rgba(108, 78, 255, .08); }
 :where(html[data-theme="modern"]) .onsite-steps a b { background: #f0eef6; }
 :where(html[data-theme="modern"]) .onsite-steps a.is-here b { color: #f7f6fa; }
+:where(html[data-theme="modern"]) .measure-row { background: #f2f1f7; border: 1px solid #eae8f3; }
+:where(html[data-theme="modern"]) .svc-measure-note { background: #f3f2f8; color: #444059; }
+:where(html[data-theme="modern"]) .onsite-tip { background: #f3f2f8; color: #444059; }
 :where(html[data-theme="modern"]) .copy-quote-ask::backdrop { background: rgba(30, 22, 70, 0.193); }
 :where(html[data-theme="modern"]) .quote-doc-page { background: #16141f; color: #f5f4f9; border: 1px solid #444059; box-shadow: 0 10px 30px rgba(30, 22, 70, 0.087); }
 :where(html[data-theme="modern"]) .quote-doc-page h1, :where(html[data-theme="modern"]) .quote-doc-page h2 { color: #f5f4f9; }

@@ -574,7 +574,8 @@ document.addEventListener('DOMContentLoaded', function () {           /* 1.58.4:
   var queue = Promise.resolve(), signature = sig(document);
   function sig(doc) {
     return Array.prototype.map.call(doc.querySelectorAll('article.draft-option'), function (a) {
-      return a.id + ':' + Array.prototype.map.call(a.querySelectorAll('[name="line_id[]"]'), function (i) { return i.value; }).join(',') + ':' + a.querySelectorAll('[data-part-row]').length + ':' + (a.getAttribute('data-wording') || '');
+      return a.id + ':' + Array.prototype.map.call(a.querySelectorAll('[name="line_id[]"]'), function (i) { return i.value; }).join(',') + ':' + a.querySelectorAll('[data-part-row]').length + ':' + (a.getAttribute('data-wording') || '') +
+        ':' + Array.prototype.map.call(a.querySelectorAll('[data-svc-measures]'), function (m) { return m.getAttribute('data-svc-measures'); }).join(';');   /* 1.107.0: a footage change moves part quantities: reload in place */
     }).join('|');
   }
   var leaving = false;

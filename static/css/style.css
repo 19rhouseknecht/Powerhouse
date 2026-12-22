@@ -2745,6 +2745,46 @@ dialog.older-version h2 { color:#e0a03c; letter-spacing:.02em; }
 .onsite-gen legend { font-weight:600; padding:0; }
 .onsite-gen input[type=number] { max-width:180px; }
 .onsite-step label[hidden] { display:none; }
+/* 1.107.0: a Service's measurements */
+.measure-rows { display:grid; gap:9px; margin-top:14px; }
+.measure-row { display:flex; gap:8px; align-items:end; background:#24201e; border:1px solid #383431; border-radius:9px; padding:11px; }
+.measure-row label { display:grid; gap:5px; color:var(--muted); font-size:11px; }
+.measure-row .grow { flex:1; min-width:180px; }
+.measure-feet { display:flex; align-items:center; gap:6px; color:var(--text); }
+.measure-feet input { width:90px; }
+.measures-section .btn { margin-top:10px; }
+.item-row .item-measure-field { width:150px !important; }
+.item-row .item-measure-field[hidden] { display:none; }
+.item-row .item-measure-field select { width:100%; }
+.svc-measure-note { margin:4px 0 10px; padding:8px 10px; border-radius:8px; background:#241d17; color:#d6d3d1; font-size:13px; }
+.svc-part-measure { color:var(--accent-hover); }
+.draft-option details .svc-measures, .svc-measures { display:grid; grid-template-columns:minmax(0, 1fr); gap:8px; margin:8px 0 12px; padding:10px 12px; font-size:13px; border:1px dashed var(--border); border-radius:8px; }
+.svc-measures h4 { margin:0; font-size:12px; color:var(--muted); font-weight:600; }
+.svc-measures .svc-measure { display:flex !important; flex-wrap:wrap; align-items:center; gap:4px 10px; margin:0; font-size:13px; }
+.svc-measures .svc-measure > span { font-weight:600; min-width:180px; }
+.svc-measures .svc-measure input { width:90px; margin:0; }
+.svc-measures .svc-measure small { flex-basis:100%; }
+.svc-measure small { color:var(--muted); }
+/* 1.107.0: the generator steps, their rules and facts */
+.onsite-step [hidden] { display:none !important; }
+.onsite-gen > label, .onsite-gen > div > label { display:grid; gap:6px; margin-top:14px; }
+.onsite-pair { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:0 16px; align-items:end; }
+.onsite-pair > label { display:grid; gap:6px; margin-top:14px; }
+.onsite-step .onsite-choice-small label { padding:7px 12px; font-size:13px; }
+.onsite-tip { margin:12px 0 0; padding:10px 12px; border-left:3px solid var(--accent); border-radius:6px; background:#241d17; color:#d6d3d1; font-size:13px; }
+.onsite-rule-table { width:100%; margin-top:8px; border-collapse:collapse; font-size:13px; }
+.onsite-rule-table th { text-align:left; color:var(--muted); font-size:11px; font-weight:600; padding:6px 8px; border-bottom:1px solid var(--border); }
+.onsite-rule-table td { padding:8px; border-bottom:1px solid var(--border); vertical-align:top; }
+.onsite-rule-table td:first-child { width:34px; }
+.onsite-rule-table td:last-child { white-space:nowrap; font-weight:600; }
+.onsite-rule-table input { width:18px; height:18px; accent-color:var(--accent); }
+.onsite-rule-table label { margin:0; cursor:pointer; }
+.onsite-facts { margin-top:14px; padding:10px 12px; border:1px solid var(--border); border-radius:10px; }
+.onsite-facts summary { cursor:pointer; font-weight:600; }
+.onsite-facts ul { margin:8px 0; padding-left:20px; font-size:13px; line-height:1.5; }
+.onsite-facts p { margin:0; font-size:13px; }
+.onsite-facts a { color:var(--accent-hover); }
+@media (max-width: 620px) { .onsite-rule-table td:last-child { white-space:normal; } }
 /* 1.101.0: start from another quote; quote templates; KPN and COSTARS */
 .copy-quote { margin-top:16px; padding-top:14px; border-top:1px solid var(--border); text-align:left; display:grid; gap:10px; }
 .copy-quote h3 { margin:0; font-size:15px; }
