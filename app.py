@@ -140,6 +140,7 @@ class Service(db.Model):
     drawing_spots_json = db.Column(db.Text, nullable=False, default="")       # where each part is on the drawing: {spot_key: [{x, y}]} in % of the picture
     info_json = db.Column(db.Text, nullable=False, default="")                # 1.61.0: information lines, no cost: ["Permit and inspection included", …]
     client_lines_json = db.Column(db.Text, nullable=False, default="")        # 1.88.0: the office's own wording for the client, used over Caden's
+    measures_json = db.Column(db.Text, nullable=False, default="")       # 1.107.0: [{"name", "feet"}]: what the parts' quantities are for
     markets = db.Column(db.String(20), nullable=False, default="both")        # 1.65.0: residential · commercial · both (which quotes may use it)
     # 1.74.0: options of one Service (the user, Dec 11, 2026: "each service should have options that you should be able to swap between or
     # duplicate an option to a second option that would have slightly different parts. and then each option gets a sort order 10 20 30 so
@@ -176,6 +177,30 @@ class Service(db.Model):
         except ValueError:
             return []
         return [str(v) for v in value if str(v).strip()] if isinstance(value, list) else []
+
+    @property
+    def measures(self):
+        """1.107.0: the Service's measurements ([{"name", "feet"}]): the parts marked with one have their quantity for that many feet."""
+        try:
+            value = json.loads(self.measures_json or "[]")
+        except ValueError:
+            return []
+        rows = []
+        for row in value if isinstance(value, list) else []:
+            if isinstance(row, dict) and str(row.get("name") or "").strip() and (row.get("feet") or 0) > 0:
+                rows.append({"name": " ".join(str(row["name"]).split())[:80], "feet": float(row["feet"])})
+        return rows
+
+    @property
+    def measured_items(self):
+        """{measurement name: [ServiceItem]} for the measurements that have parts marked."""
+        names = {m["name"].casefold(): m["name"] for m in self.measures}
+        found = {}
+        for item in self.items:
+            name = names.get((item.measure or "").casefold())
+            if name:
+                found.setdefault(name, []).append(item)
+        return found
 
     @property
     def client_lines(self):
@@ -399,6 +424,7 @@ class ServiceItem(db.Model):
     unit_price = db.Column(db.Float, nullable=False, default=0)
     notes = db.Column(db.String(255), nullable=False, default="")
     position = db.Column(db.Integer, nullable=False, default=0)
+    measure = db.Column(db.String(80), nullable=False, default="")   # 1.107.0: the Service's measurement this part's quantity follows ('' = fixed)
     pricing_link = db.relationship("ServiceItemPricingLink", backref=db.backref("service_item", lazy="joined"), uselist=False, cascade="all, delete-orphan", lazy="selectin")
 
     @property
@@ -1859,6 +1885,7 @@ class QuoteOptionService(db.Model):
     source_at = db.Column(db.DateTime, nullable=True)                         # when it was taken
     source_item_id = db.Column(db.Integer, nullable=True)                     # the Pricing Sheet item the source was read from
     markup_pct = db.Column(db.Float, nullable=False, default=0)               # 1.61.0: mark-up % on this line's part cost × quantity only, never labor
+    measures_json = db.Column(db.Text, nullable=False, default="")            # 1.107.0: {"feet": {name: ft}, "by": {name: who}, "done": bool}
     service = db.relationship("Service")
     price_item = db.relationship("PriceItem", back_populates="quote_lines")
     parts = db.relationship("QuoteLinePart", cascade="all, delete-orphan", order_by="QuoteLinePart.position", lazy="selectin")
@@ -4209,10 +4236,11 @@ def copy_service(source, name):
                    use_calculated_labor=bool(source.use_calculated_labor),
                    has_steps=source.has_steps, drawing_filename=_copy_service_file(source.drawing_filename),
                    drawing_spots_json=source.drawing_spots_json if source.drawing_filename else "", info_json=source.info_json or "", markets=source.markets or "both",
-                   client_lines_json=source.client_lines_json or "")
+                   client_lines_json=source.client_lines_json or "", measures_json=source.measures_json or "")
     db.session.add(copy)
     for item in source.items:
-        row = ServiceItem(name=item.name, quantity=item.quantity, unit=item.unit, unit_price=item.unit_price, notes=item.notes, position=item.position)
+        row = ServiceItem(name=item.name, quantity=item.quantity, unit=item.unit, unit_price=item.unit_price, notes=item.notes, position=item.position,
+                          measure=item.measure or "")
         if item.pricing_link:
             row.pricing_link = ServiceItemPricingLink(price_item_id=item.pricing_link.price_item_id)
         copy.items.append(row)
@@ -9215,12 +9243,48 @@ def onsite_checklist():
 # if yes then whole home or partial home, how far from the house will the generator be, does it need propane tank, how far for the propane tank
 # from the generator", "Generator flow of questions and then add additional work at the end"): a generator job's steps are generator ->
 # the generator -> the checklist -> challenges; any other job's generator -> what they want -> why -> the checklist -> challenges.
-ONSITE_STEPS = [("generator", "Generator job?"), ("gen", "The generator"), ("want", "What they want done"), ("why", "Why they want it"),
+ONSITE_STEPS = [("generator", "Generator job?"), ("gen", "Why a generator"), ("gen_home", "The home"), ("gen_place", "Where it goes"),
+                ("gen_fuel", "Propane"), ("want", "What they want done"), ("why", "Why they want it"),
                 ("more", "The checklist"), ("challenge", "Challenges")]
 ONSITE_STEP_KEYS = {key for key, _ in ONSITE_STEPS}
-GENERATOR_COVERAGE = [("whole", "Whole home"), ("partial", "Partial home")]
+GENERATOR_STEP_KEYS = ("gen", "gen_home", "gen_place", "gen_fuel")
+GENERATOR_COVERAGE = [("whole", "Whole home"), ("partial", "Partial home (essential circuits)")]
 GENERATOR_FUEL = [("need", "Yes, a new propane tank"), ("has", "No, they already have a propane tank"), ("gas", "No, natural gas")]
-app.jinja_env.globals.update(GENERATOR_COVERAGE=GENERATOR_COVERAGE, GENERATOR_FUEL=GENERATOR_FUEL)
+# 1.107.0 (the user, Dec 22, 2026: the office's generator questions and the propane supplier's 250-500 gallon aboveground guide, "please make
+# sure this is utilized"): what the site visit asks on a generator job, and the rules it shows while the tech is standing there.
+GENERATOR_HOT_WATER = [("electric", "Electric"), ("propane", "Propane"), ("natural_gas", "Natural gas"), ("oil", "Oil"), ("other", "Other / not sure")]
+GENERATOR_TANK_SIZES = [("250", "250 gallon"), ("500", "500 gallon"), ("1000", "1,000 gallon"), ("unsure", "Not sure yet")]
+GENERATOR_YES_NO = [("yes", "Yes"), ("no", "No"), ("unsure", "Not sure")]
+GENERATOR_LOADS = [("well", "Do they have a well?"), ("sewage", "Do they have a sewage (ejector) pump?"), ("sump", "Do they have sump pumps in the basement?")]
+# The generator's clearances (the office's table): each is ticked when the spot was checked and meets it
+GENERATOR_CLEARANCES = [("windows", "Windows", "5 ft from the exhaust end"), ("doors", "Exterior doors", "5 ft from the exhaust end"),
+                        ("vents", "Building vents and openings", "5 ft from the exhaust end"),
+                        ("intakes", "Furnace and mechanical air intakes", "10 ft from the exhaust end"),
+                        ("rear", "Rear of the generator to the building", "18 in."),
+                        ("shrubs_exhaust", "Shrubs and vegetation, exhaust end", "48 in."),
+                        ("shrubs_intake", "Shrubs and vegetation, air intake end", "30 in."),
+                        ("front", "Front service access", "36 in."), ("overhang", "Overhangs and awnings", "60 in.")]
+# The propane tank's (NFPA 58, Appendix G, as the supplier's 250-500 gallon aboveground guide draws it): all are minimums
+PROPANE_TANK_RULES = [("buildings", "Tank to buildings and property lines (and lines that may be built on later)", "10 ft"),
+                      ("ignition", "Filling connection and gauge to any source of ignition (A/C compressor, window A/C, open flame), a direct-vent "
+                       "appliance's intake or a mechanical ventilation intake", "10 ft"),
+                      ("crawl", "Tank to a crawl space opening", "10 ft"),
+                      ("regulator", "Second-stage regulator vent to a source of ignition (window A/C, generator, central A/C)", "5 ft"),
+                      ("reg_opening", "Regulator vent to a crawl space or other opening below it", "3 ft"),
+                      ("reg_ground", "Regulator vent above the ground", "18 in."),
+                      ("pad", "Tank set on solid concrete slabs and lintels, landscape fabric under them", ""),
+                      ("traffic", "Protected from vehicles where it could be hit", "")]
+PROPANE_TANK_FACTS = ["A 500 gallon tank weighs about 1,000 lb empty and 2,700 lb full; it is 10 ft long and 37 in. across, its supports 5 ft on center.",
+                      "Its concrete pad: 10 ft long, 36 in. wide.",
+                      "Two tanks: at least 3 ft apart, end to end or side by side.",
+                      "Transferring liquid propane: the tank must be 25 ft from buildings and property lines.",
+                      "Gas line: buried 12 in. below grade, 18 in. inside conduit under a driveway; locator wire along it and caution tape at 6 in. from grade."]
+GENERATOR_RUNTIME_TIP = ("Talk it through: in a long outage it can be hard to get a propane delivery, so how many days they want before more propane "
+                         "decides the tank size.")
+app.jinja_env.globals.update(GENERATOR_COVERAGE=GENERATOR_COVERAGE, GENERATOR_FUEL=GENERATOR_FUEL, GENERATOR_HOT_WATER=GENERATOR_HOT_WATER,
+                             GENERATOR_TANK_SIZES=GENERATOR_TANK_SIZES, GENERATOR_YES_NO=GENERATOR_YES_NO, GENERATOR_LOADS=GENERATOR_LOADS,
+                             GENERATOR_CLEARANCES=GENERATOR_CLEARANCES, PROPANE_TANK_RULES=PROPANE_TANK_RULES, PROPANE_TANK_FACTS=PROPANE_TANK_FACTS,
+                             GENERATOR_RUNTIME_TIP=GENERATOR_RUNTIME_TIP, GENERATOR_STEP_KEYS=GENERATOR_STEP_KEYS)
 
 
 def clean_feet(value):
@@ -9232,21 +9296,51 @@ def clean_feet(value):
     return int(round(feet)) if 0 <= feet <= 2000 else None
 
 
+def _clean_whole(value, top):
+    try:
+        number = float(str(value).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return None
+    return int(round(number)) if 0 <= number <= top else None
+
+
 def generator_answers_from_form(form):
     """The generator questions as posted (only read when the form carries gen_sent)."""
     job = form.get("gen_job", "")
     answers = {"job": job if job in ("yes", "no") else ""}
     if answers["job"] == "yes":
         coverage, propane = form.get("gen_coverage", ""), form.get("gen_propane", "")
+
+        def pick(name, choices):
+            value = form.get(name, "")
+            return value if value in dict(choices) else ""
+
+        def words(name, top=2000):
+            return form.get(name, "").strip()[:top]
         answers.update({"coverage": coverage if coverage in dict(GENERATOR_COVERAGE) else "",
                         "distance_ft": clean_feet(form.get("gen_distance_ft")), "propane": propane if propane in dict(GENERATOR_FUEL) else "",
                         "tank_distance_ft": None if propane == "gas" else clean_feet(form.get("gen_tank_distance_ft")),
-                        "why": form.get("gen_why", "").strip()[:2000]})
+                        "why": words("gen_why"),
+                        # 1.107.0: the rest of the office's generator questions
+                        "why_us": words("gen_why_us"), "runtime": words("gen_runtime", 300),
+                        "circuits": words("gen_circuits") if coverage == "partial" else "", "sqft": _clean_whole(form.get("gen_sqft"), 100000),
+                        "existing_propane": words("gen_existing_propane"), "service": words("gen_service", 600),
+                        "appliances": words("gen_appliances"), "hvac": words("gen_hvac"), "hot_water": pick("gen_hot_water", GENERATOR_HOT_WATER),
+                        "panel_ft": clean_feet(form.get("gen_panel_ft")),
+                        "clear": [key for key, _, _ in GENERATOR_CLEARANCES if form.get(f"gen_clear_{key}")],
+                        "place_notes": words("gen_place_notes", 1000),
+                        "tank_size": "" if propane != "need" else pick("gen_tank_size", GENERATOR_TANK_SIZES),
+                        "driveway": "" if propane == "gas" else pick("gen_driveway", GENERATOR_YES_NO),
+                        "tank_ok": [] if propane != "need" else [key for key, _, _ in PROPANE_TANK_RULES if form.get(f"gen_tank_{key}")]})
+        for key, _ in GENERATOR_LOADS:
+            answers[key] = pick(f"gen_{key}", GENERATOR_YES_NO)
+        old_keys = ("job", "coverage", "distance_ft", "propane", "tank_distance_ft", "why")
+        answers = {k: v for k, v in answers.items() if k in old_keys or v not in ("", None, [])}   # 1.107.0's questions kept only when answered
     return answers
 
 
 def generator_visit_text(answers):
-    """The site visit's generator answers in one plain sentence (for Caden and the job), '' when it is not a generator job."""
+    """The site visit's generator answers in plain words (for Caden and the job), '' when it is not a generator job."""
     if not answers or answers.get("job") != "yes":
         return ""
     parts = ["Generator job"]
@@ -9254,15 +9348,57 @@ def generator_visit_text(answers):
         parts.append(dict(GENERATOR_COVERAGE)[answers["coverage"]].lower())
     if answers.get("distance_ft") is not None:
         parts.append(f"the generator {answers['distance_ft']} ft from the house")
+    if answers.get("panel_ft") is not None:
+        parts.append(f"{answers['panel_ft']} ft from the generator to the electric panel / transfer switch")
     fuel = answers.get("propane")
     if fuel == "need":
-        parts.append("needs a new propane tank" + (f", {answers['tank_distance_ft']} ft from the generator" if answers.get("tank_distance_ft") is not None else ""))
+        size = dict(GENERATOR_TANK_SIZES).get(answers.get("tank_size", ""), "")
+        parts.append("needs a new propane tank" + (f" ({size.lower()})" if size and answers.get("tank_size") != "unsure" else "")
+                     + (f", {answers['tank_distance_ft']} ft from the generator" if answers.get("tank_distance_ft") is not None else ""))
     elif fuel == "has":
         parts.append("has a propane tank" + (f" {answers['tank_distance_ft']} ft from the generator" if answers.get("tank_distance_ft") is not None else ""))
     elif fuel == "gas":
         parts.append("natural gas, no propane tank")
+    if answers.get("driveway") == "yes":
+        parts.append("the gas line crosses a driveway (conduit, 18 in. down)")
     text = ": ".join([parts[0], ", ".join(parts[1:])]) if len(parts) > 1 else parts[0]
-    return text + "." + (f" Why: {answers['why']}" if answers.get("why") else "")
+    text += "."
+    more = []
+    for key, label in (("why", "Why"), ("why_us", "Why they called Power House"), ("runtime", "How long it should run before more propane"),
+                       ("circuits", "Essential circuits"), ("existing_propane", "Existing propane appliances / tanks"), ("service", "Existing service"),
+                       ("appliances", "Appliances"), ("hvac", "HVAC equipment"), ("place_notes", "Placement notes")):
+        if answers.get(key):
+            more.append(f"{label}: {answers[key]}")
+    if answers.get("sqft"):
+        more.append(f"Home: {answers['sqft']:,} sq ft")
+    if answers.get("hot_water"):
+        more.append("Hot water: " + dict(GENERATOR_HOT_WATER)[answers["hot_water"]].lower())
+    loads = [label.replace("Do they have ", "").rstrip("?") for key, label in GENERATOR_LOADS if answers.get(key) == "yes"]
+    if loads:
+        more.append("Has " + ", ".join(loads))
+    if answers.get("clear"):            # 1.107.0: once some were ticked, say which clearances weren't confirmed
+        missing = [name for key, name, need in GENERATOR_CLEARANCES if key not in answers.get("clear", [])]
+        more.append("Generator clearances all checked" if not missing else "Generator clearances NOT confirmed: " + "; ".join(missing))
+    if fuel == "need":
+        more.append("A new tank sits on solid concrete slabs and lintels (a 500 gallon tank's pad is 10 ft by 36 in.), at least 10 ft from "
+                    "buildings, property lines and sources of ignition; the gas line is buried 12 in. (18 in. in conduit under a driveway)")
+    if fuel == "need" and answers.get("tank_ok"):
+        missing = [name for key, name, need in PROPANE_TANK_RULES if key not in answers.get("tank_ok", [])]
+        if missing:
+            more.append("Propane tank placement NOT confirmed: " + "; ".join(m.split(" (")[0] for m in missing))
+    return text + "".join(f" {line}." if not line.endswith(".") else f" {line}" for line in more)
+
+
+def visit_distances(job):
+    """1.107.0: the distances the site visit measured on a generator job, for a Service's measurements: [(label, feet, words)]."""
+    inspection = OnsiteInspection.query.filter_by(job_id=job.id).order_by(OnsiteInspection.updated_at.desc()).first() if job else None
+    answers = inspection.generator if inspection else {}
+    if answers.get("job") != "yes":
+        return []
+    rows = [("Propane tank to the generator", answers.get("tank_distance_ft"), MEASURE_WORDS_TANK),
+            ("Generator to the electric panel / transfer switch", answers.get("panel_ft"), MEASURE_WORDS_PANEL),
+            ("Generator to the house", answers.get("distance_ft"), MEASURE_WORDS_HOUSE)]
+    return [row for row in rows if row[1] is not None]
 
 
 @app.route("/sales/onsite-checklist/<int:job_id>")
@@ -14940,7 +15076,9 @@ def build_ai_quote_response(job, quote):
     caden_stage("Reading the request and your services")
     services = [dict({"service_id": s.id, "name": s.name, "description": (s.description or "")[:240], "covers": s.example_quantity,
                       "parts": [i.current_name for i in s.items][:12]},
-                     **({"option_group": s.option_group_id, "option": option_label(s), "option_sort": s.option_sort} if s.option_group_id else {}))
+                     **({"option_group": s.option_group_id, "option": option_label(s), "option_sort": s.option_sort} if s.option_group_id else {}),
+                     **({"measurements": [{"name": m["name"], "built_for_feet": m["feet"],
+                                           "parts": [i.current_name for i in s.measured_items.get(m["name"], [])][:6]} for m in s.measures]} if s.measures else {}))
                 for s in generator_services(quote, services_for(quote).order_by(Service.name).all())]
     tiers = quote_tiers(getattr(quote, "option_count", 6))
     agent = AiAgent.query.filter(db.func.lower(AiAgent.name) == "caden", AiAgent.active.is_(True)).first()
@@ -14983,13 +15121,16 @@ GENERATOR_WORK (saved on this job from Generators -> Sizing / Upgrading):
 {generator_context(job) or "Nothing saved for this job."}
 When the request involves a generator, build the generator scope from GENERATOR_WORK (the model, the transfer switch, the wire,
 ground, conduit and gas pipe sizes it lists, the pad, the rip-out of an old unit) and say you used it; otherwise ignore it.
-{golden}{generator_rules}{bid}{memory}SERVICE_LIBRARY{" (only the generator Services: this quote is just a generator)" if generator_rules else ""}:
+{golden}{generator_rules}{bid}{memory}{MEASUREMENT_RULES if any("measurements" in row for row in services) else ""}SERVICE_LIBRARY{" (only the generator Services: this quote is just a generator)" if generator_rules else ""}:
 {json.dumps(services)}"""
     option = {"type": "object", "additionalProperties": False, "required": ["tier", "title", "description", "bullets", "services", "parts"], "properties": {
         "tier": {"type": "string", "enum": tiers}, "title": {"type": "string"}, "description": {"type": "string"},
         "bullets": {"type": "array", "items": {"type": "string"}},
-        "services": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["service_id", "multiplier"],
-                                                "properties": {"service_id": {"type": "integer"}, "multiplier": {"type": "number"}}}},
+        "services": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["service_id", "multiplier", "measurements"],
+                                                "properties": {"service_id": {"type": "integer"}, "multiplier": {"type": "number"},
+                                                               "measurements": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                                                                                "required": ["name", "feet"],
+                                                                                "properties": {"name": {"type": "string"}, "feet": {"type": "number"}}}}}}},
         "parts": QUOTE_PLAN_SCHEMA_PARTS}}
     schema = {"type": "object", "additionalProperties": False, "required": ["ready", "message", "questions", "quote_title", "introduction", "options"],
               "properties": {"ready": {"type": "boolean"}, "message": {"type": "string"}, "questions": {"type": "array", "items": {"type": "string"}},
@@ -15215,7 +15356,13 @@ def apply_ai_quote_options(quote, option_data):
                 pending(option, f"Service #{selection.get('service_id')} (no longer in the library)", max(multiplier, 1))
                 notes.append(f"{data['tier']}: a service Caden picked is not in the library; it is marked to price.")
                 continue
-            option.lines.append(QuoteOptionService(service=service, service_name=service.name, example_quantity=service.example_quantity, multiplier=multiplier, unit_price=service.example_total, material_unit_price=service.material_total, labor_hours_per_unit=service.labor_hours, labor_rate_snapshot=get_labor_rate(), position=len(option.lines)))
+            line = QuoteOptionService(service=service, service_name=service.name, example_quantity=service.example_quantity, multiplier=multiplier, unit_price=service.example_total, material_unit_price=service.material_total, labor_hours_per_unit=service.labor_hours, labor_rate_snapshot=get_labor_rate(), position=len(option.lines))
+            said_feet = {str(m.get("name")): m.get("feet") for m in selection.get("measurements") or [] if isinstance(m, dict) and (_num(m.get("feet")) or 0) > 0}
+            if said_feet and service.measures:      # 1.107.0: Caden's feet for the job; fill_line_measures applies them (and the site visit's for the rest)
+                known = {m["name"].casefold(): m["name"] for m in service.measures}
+                feet = {known[n.casefold()]: _num(f) for n, f in said_feet.items() if n.casefold() in known}
+                line.measures_json = json.dumps({"feet": feet, "by": {n: "caden" for n in feet}, "done": False})
+            option.lines.append(line)
         for selection in data.get("items", []):
             price_item = item_lookup.get(selection.get("price_item_id"))
             try:
@@ -15412,6 +15559,7 @@ def put_options_in_price_order(quote):
     options are re-ordered by total so the cheaper scope carries the lower tier name. Returns a sentence when it moved them.
     1.88.0: every change to a draft's lines comes through here, so the office's client-facing wording is put in first."""
     if quote.status == "draft":
+        fill_line_measures(quote)          # 1.107.0: a Service's measurements, once per line, before the totals are compared
         apply_client_wording(quote)
     if not tiers_out_of_order(quote):
         return []
@@ -16033,6 +16181,145 @@ def suggest_quote_labor(quote_id):
     return jsonify({"suggestions": saved, "filled": labor_filled_payload(quote, changed)})
 
 
+MEASURES_MAX = 6
+MEASUREMENT_RULES = """MEASUREMENTS: a Service in SERVICE_LIBRARY may list "measurements" (a distance its parts are sized for, built_for_feet, and the parts whose
+quantity follows it, such as gas pipe from the propane tank to the generator, or wire from the generator to the panel). For each one, give
+in that pick's "measurements" the feet THIS job needs, read from the site visit (its measured distances) or the request; give only ones you
+can read from them, never a guess (an empty list keeps the Service's own footage). The app changes those parts' quantities.
+"""
+MEASURE_WORDS_TANK = ("tank", "propane", "lp", "gas line", "gas pipe", "fuel")
+MEASURE_WORDS_PANEL = ("panel", "transfer", "switch", "ats", "meter", "service", "wire run", "breaker")
+MEASURE_WORDS_HOUSE = ("house", "home", "building", "wall")
+
+
+def measures_from_form(form):
+    """The Service form's Measurements rows: [{"name", "feet"}], names once, at most MEASURES_MAX. Returns (rows, error)."""
+    rows, seen = [], set()
+    names, feet = form.getlist("measure_name[]"), form.getlist("measure_feet[]")
+    for i, name in enumerate(names):
+        name = " ".join(name.split())[:80]
+        if not name:
+            continue
+        value = _num(feet[i] if i < len(feet) else "")
+        if not value or value <= 0:
+            return [], f'Say how many feet the parts are for in the measurement "{name}" (more than 0).'
+        if name.casefold() in seen:
+            return [], f'Two measurements are called "{name}": give each its own name.'
+        seen.add(name.casefold())
+        rows.append({"name": name, "feet": round(value, 2)})
+    return rows[:MEASURES_MAX], None
+
+
+def line_measure_state(line):
+    try:
+        value = json.loads(line.measures_json or "{}")
+    except ValueError:
+        value = {}
+    value = value if isinstance(value, dict) else {}
+    return {"feet": dict(value.get("feet") or {}), "by": dict(value.get("by") or {}), "done": bool(value.get("done"))}
+
+
+def _measure_part_key(item_id, name):
+    return f"p{item_id}" if item_id else "n" + canonical_item_name(name)
+
+
+def line_measure_rows(line):
+    """A Service line's measurements as the draft shows them: name, the Service's feet, this line's feet, who set it, the parts it changes."""
+    service = line.service if line.service_id else None
+    if service is None or not service.measures:
+        return []
+    state, measured = line_measure_state(line), service.measured_items
+    said = {"caden": "Caden, from the job", "visit": "the site visit", "office": "typed here", "service": "the Service's own"}
+    return [{"name": m["name"], "base": m["feet"], "feet": state["feet"].get(m["name"], m["feet"]), "by": said.get(state["by"].get(m["name"], "service"), ""),
+             "parts": [i.current_name for i in measured.get(m["name"], [])]} for m in service.measures]
+
+
+def apply_line_measures(line, feet_by_name, by):
+    """Set a Service line's measurements (this quote only): each part marked with a measurement gets the Service's quantity × feet ÷ the
+    Service's feet; the rest stay as they are. The line is priced again. Returns what changed, in words."""
+    service = line.service if line.service_id else None
+    if service is None or not service.measures:
+        return []
+    known = {m["name"].casefold(): m for m in service.measures}
+    state = line_measure_state(line)
+    wanted = {}
+    for name, feet in (feet_by_name or {}).items():
+        m = known.get(str(name).casefold())
+        value = _num(feet)
+        if m and value is not None and 0 < value <= 5000:
+            wanted[m["name"]] = round(value, 2)
+    if not wanted:
+        state["done"] = True
+        line.measures_json = json.dumps(state)
+        return []
+    measured = service.measured_items
+    if not line.parts:                  # the Service's parts become this quote's, so their quantities can follow the footage
+        for row in line.part_rows:
+            item = db.session.get(PriceItem, row["item_id"]) if row["item_id"] else None
+            line.parts.append(QuoteLinePart(price_item=item, name=row["name"][:180], unit=(row["unit"] or "ea")[:40], quantity=row["qty"],
+                                            base_quantity=row["base"], unit_price=row["price"] or 0, labor_hours=row["labor"] or 0,
+                                            position=len(line.parts)))
+    said = []
+    for name, feet in wanted.items():
+        base_feet = known[name.casefold()]["feet"]
+        for item in measured.get(name, []):
+            key = _measure_part_key(item.catalog_item.id if item.catalog_item else None, item.current_name)
+            for part in line.parts:
+                if _measure_part_key(part.price_item_id or (part.price_item.id if part.price_item else None), part.name) == key:
+                    part.quantity = round((item.quantity or 0) * feet / base_feet, 2)
+        state["feet"][name], state["by"][name] = feet, by
+        if feet != base_feet:
+            said.append(f"{name}: {feet:g} ft (the Service is built for {base_feet:g} ft)")
+    state["done"] = True
+    line.measures_json = json.dumps(state)
+    reprice_service_line(line)
+    return said
+
+
+app.jinja_env.globals["line_measure_rows"] = lambda line: line_measure_rows(line)
+
+
+def visit_feet_for(name, distances):
+    """The site visit's distance a measurement's name means: the tank first, then the panel, then the house."""
+    words = " " + " ".join(re.split(r"[^a-z0-9]+", str(name).lower())) + " "
+    for label, feet, keys in distances:
+        if any(f" {k} " in words for k in keys):
+            return feet, label
+    return None, None
+
+
+def fill_line_measures(quote):
+    """1.107.0: every Service line of a draft whose measurements haven't been set yet gets them, once: what Caden said for the job, else the
+    distance the site visit measured, else the Service's own (nothing changes). A person's own feet are never put back."""
+    if quote.status != "draft":
+        return []
+    lines = [l for o in quote.options for l in o.lines if l.service_id and l.service and l.service.measures and not line_measure_state(l)["done"]]
+    if not lines:
+        return []
+    distances = visit_distances(quote.job) if quote.job else []
+    said = []
+    for line in lines:
+        state = line_measure_state(line)
+        feet, by = dict(state["feet"]), dict(state["by"])
+        for m in line.service.measures:
+            if m["name"] in feet:
+                continue
+            value, label = visit_feet_for(m["name"], distances)
+            if value is not None:
+                feet[m["name"]], by[m["name"]] = value, "visit"
+        line.measures_json = json.dumps({"feet": {}, "by": {}, "done": False})
+        changed = []
+        for who in ("caden", "visit"):
+            part = {n: f for n, f in feet.items() if by.get(n, "caden") == who}
+            if part:
+                changed += apply_line_measures(line, part, who)
+        if not changed:
+            apply_line_measures(line, {}, "service")
+        if changed:
+            said.append(f"{line.option.tier if line.option else ''} · {line.service_name}: " + "; ".join(changed) + ".")
+    return said
+
+
 def reprice_service_line(line):
     """A Service line's price from its parts: this quote's own parts when changed (materials, the Service's rentals, and the
     Service's labor plus the labor of what changed), else the Service as it is."""
@@ -16200,6 +16487,7 @@ def save_line_parts(line_id):
         return autosave_reply(None, back, f"{line.service_name} uses the Service's labor time again.")
     if request.form.get("reset"):
         line.parts.clear()
+        line.measures_json = ""                       # 1.107.0: back to the Service's parts: its measurements are filled again
         reprice_service_line(line)
         db.session.flush()
         for said in put_options_in_price_order(quote):
@@ -16232,10 +16520,20 @@ def save_line_parts(line_id):
         line.parts.append(row)
     reprice_service_line(line)
     line.manually_edited = True
+    measured = []
+    if request.form.get("measure_sent"):              # 1.107.0: a measurement's feet changed here: its parts follow (this quote only)
+        now = {row["name"]: row["feet"] for row in line_measure_rows(line)}
+        typed = dict(zip(request.form.getlist("measure_name[]"), request.form.getlist("measure_feet[]")))
+        changed = {name: _num(value) for name, value in typed.items() if name in now and _num(value) and abs(_num(value) - now[name]) > 1e-9}
+        if changed:
+            db.session.flush()
+            measured = apply_line_measures(line, changed, "office")
     db.session.flush()
     for said in put_options_in_price_order(quote):
         quote.messages.append(QuoteMessage(role="assistant", content=said))
     db.session.commit()
+    if measured:
+        return autosave_reply(None, back, f"{line.service_name}: " + "; ".join(measured) + f". Its parts follow: ${line.total:,.2f} for this line.")
     return autosave_reply(None, back, f"Saved {line.service_name}'s parts for this quote: {len(rows)} part(s), ${line.total:,.2f} for this line.")
 
 
@@ -16841,11 +17139,18 @@ def populate_service_from_form(service):
         service.info_json = json.dumps([t.strip()[:300] for t in request.form.getlist("info_line[]") if t.strip()][:INFO_LINES_MAX])
     if request.form.get("client_sent"):
         service.client_lines_json = json.dumps([" ".join(t.split())[:300] for t in request.form.getlist("client_line[]") if t.strip()][:INFO_LINES_MAX])
+    if request.form.get("measures_sent"):              # 1.107.0: the distances its parts are sized for
+        measures, error = measures_from_form(request.form)
+        if error:
+            return error
+        service.measures_json = json.dumps(measures)
     error = save_service_steps(service)
     if error:
         return error
 
     item_names = request.form.getlist("item_name[]")
+    item_measures = request.form.getlist("item_measure[]") if request.form.get("measures_sent") else None
+    measure_names = {m["name"].casefold(): m["name"] for m in service.measures}
     quantities = request.form.getlist("item_quantity[]")
     units = request.form.getlist("item_unit[]")
     prices = request.form.getlist("item_price[]")
@@ -16858,6 +17163,7 @@ def populate_service_from_form(service):
     for position, typed in enumerate(labors):          # checked before anything on the Service changes
         if typed.strip() and _num(typed) is None:
             return f'The labor time for "{item_names[position].strip() or "a part"}" must be a number of hours.'
+    kept_measures = {i.pricing_link.price_item_id: i.measure for i in service.items if i.pricing_link and i.measure}   # a form without the choice keeps them
     service.items.clear()
     service_lines_by_price_item = {}
     added_to_sheet, confirmed_on_sheet = [], []
@@ -16932,6 +17238,10 @@ def populate_service_from_form(service):
                 existing_line.notes = "; ".join(filter(None, [existing_line.notes, extra_note]))
             continue
         line = ServiceItem(name=price_item.name, quantity=quantity, unit=price_item.unit, unit_price=price_item.price, notes=notes[position].strip() if position < len(notes) else "", position=position)
+        if item_measures is not None:
+            line.measure = measure_names.get((item_measures[position] if position < len(item_measures) else "").strip().casefold(), "")
+        else:
+            line.measure = kept_measures.get(price_item.id, "")
         line.pricing_link = ServiceItemPricingLink(price_item=price_item)
         service.items.append(line)
         db.session.add(line)
@@ -19126,6 +19436,9 @@ with app.app_context():
     add_column_if_missing("quote", "show_kpn", "BOOLEAN NOT NULL DEFAULT 0")                   # 1.101.0
     add_column_if_missing("quote", "show_costars", "BOOLEAN NOT NULL DEFAULT 0")               # 1.101.0
     add_column_if_missing("onsite_inspection", "generator_json", "TEXT NOT NULL DEFAULT ''")   # 1.101.0
+    add_column_if_missing("service", "measures_json", "TEXT NOT NULL DEFAULT ''")             # 1.107.0: a Service's measurements
+    add_column_if_missing("service_item", "measure", "VARCHAR(80) NOT NULL DEFAULT ''")
+    add_column_if_missing("quote_option_service", "measures_json", "TEXT NOT NULL DEFAULT ''")
     add_column_if_missing("quote", "from_quote_id", "INTEGER")                                # 1.89.0
     add_column_if_missing("job", "kind", "VARCHAR(20) NOT NULL DEFAULT ''")                    # 1.90.0
     add_column_if_missing("quote", "reviewed_at", "DATETIME")                                 # 1.91.0

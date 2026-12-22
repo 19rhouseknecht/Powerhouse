@@ -55,7 +55,7 @@ with app.app_context():
 # ======== the site visit's generator questions ========
 page = owner.get("/sales/onsite-checklist/%d" % new_job_id).get_data(as_text=True)
 check(page.index("Is this a generator job?") < page.index("What does the client want done?"), "the first question is: is this a generator job")
-check(all(s in page for s in ["Whole home or partial home?", "How far from the house will the generator be?", "Does it need a propane tank?",
+check(all(s in page for s in ["Whole home or essential circuits?", "How far from the house?", "Does it need a propane tank?",
                               "How far will the propane tank be from the generator?"]), "with the generator questions")
 r = owner.post("/sales/onsite-checklist/%d/save" % new_job_id, data=dict(CSRF, gen_sent="1", gen_job="yes", gen_coverage="partial",
                                                                          gen_distance_ft="6", gen_propane="need", gen_tank_distance_ft="12",
@@ -66,7 +66,7 @@ with app.app_context():
     check(v.is_generator and v.generator == {"job": "yes", "coverage": "partial", "distance_ft": 6, "propane": "need", "tank_distance_ft": 12,
                                              "why": "Sump pump in the basement"}, "kept on the site visit")
     said = m.generator_visit_text(v.generator)
-    check(said == "Generator job: partial home, the generator 6 ft from the house, needs a new propane tank, 12 ft from the generator. Why: Sump pump in the basement",
+    check(said == "Generator job: partial home (essential circuits), the generator 6 ft from the house, needs a new propane tank, 12 ft from the generator. Why: Sump pump in the basement. A new tank sits on solid concrete slabs and lintels (a 500 gallon tank's pad is 10 ft by 36 in.), at least 10 ft from buildings, property lines and sources of ignition; the gas line is buried 12 in. (18 in. in conduit under a driveway).",
           "said in one plain sentence")
     check(dict(m._visit_words(db.session.get(m.Job, new_job_id)))["Generator"] == said, "the site tip reads it")
 page = owner.get("/sales/onsite-checklist/%d" % new_job_id).get_data(as_text=True)
@@ -218,17 +218,29 @@ else:
             tabs = lambda: [a.get_attribute("data-step-go") for a in page.locator("[data-step-go]").all() if a.is_visible()]
             check(visible() == ["generator"] and tabs() == ["generator", "want", "why", "more", "challenge"], "it opens on the generator question")
             page.check('[data-gen-job-pick][value="yes"]')
-            check(tabs() == ["generator", "gen", "more", "challenge"], "Yes: the generator questions, then the checklist and challenges")
+            check(tabs() == ["generator", "gen", "gen_home", "gen_place", "gen_fuel", "more", "challenge"], "Yes: the generator questions, then the checklist and challenges")
             page.click("[data-step-next]")
-            check(visible() == ["gen"] and page.locator('[data-step="gen"] [data-step-num]').text_content() == "Step 2 of 4", "Next goes to the generator questions")
+            check(visible() == ["gen"] and page.locator('[data-step="gen"] [data-step-num]').text_content() == "Step 2 of 7", "Next goes to the generator questions")
+            page.click("[data-step-next]")
+            check(visible() == ["gen_home"], "then the home")
+            page.check('input[name="gen_coverage"][value="whole"]')
+            check(not page.locator("[data-gen-circuits]").is_visible(), "whole home: no essential circuits list")
+            page.check('input[name="gen_coverage"][value="partial"]')
+            check(page.locator("[data-gen-circuits]").is_visible(), "essential circuits: their list is asked")
+            page.check('input[name="gen_coverage"][value="whole"]')
+            page.click("[data-step-next]")
+            check(visible() == ["gen_place"], "then where it goes"); page.fill('input[name="gen_distance_ft"]', "8")
+            page.click("[data-step-next]")
+            check(visible() == ["gen_fuel"], "then propane")
             page.check('input[name="gen_propane"][value="gas"]')
-            check(not page.locator("[data-gen-tank]").is_visible(), "natural gas hides the tank's distance")
+            check(not page.locator("[data-gen-tank]").is_visible() and not page.locator("[data-gen-new-tank]").is_visible(), "natural gas hides the tank's distance and rules")
             page.check('input[name="gen_propane"][value="need"]')
-            page.check('input[name="gen_coverage"][value="whole"]'); page.fill('input[name="gen_distance_ft"]', "8"); page.fill('input[name="gen_tank_distance_ft"]', "15")
+            check(page.locator("[data-gen-new-tank]").is_visible(), "a new tank shows its size and placement rules")
+            page.fill('input[name="gen_tank_distance_ft"]', "15")
             page.click("[data-step-next]")
             check(visible() == ["more"], "then anything else they want done (the checklist)")
             page.click("text=Save the site visit"); page.wait_for_load_state()
-            check(tabs() == ["generator", "gen", "more", "challenge"], "saved, it opens on the generator path again")
+            check(tabs() == ["generator", "gen", "gen_home", "gen_place", "gen_fuel", "more", "challenge"], "saved, it opens on the generator path again")
             with app.app_context():
                 v = m.OnsiteInspection.query.filter_by(job_id=fifth_id).first()
                 check(v.generator.get("tank_distance_ft") == 15 and v.generator.get("coverage") == "whole", "the browser's answers are saved")

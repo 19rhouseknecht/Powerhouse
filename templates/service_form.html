@@ -22,6 +22,12 @@
   <br><small class="labor-calc-missing" data-labor-calc-missing {% if not (service and service.parts_without_labor) %}hidden{% endif %}>No labor time yet: {{ service.parts_without_labor|map(attribute='current_name')|join(', ') if service else '' }}.</small></p>
   <label class="check-line"><input type="checkbox" name="use_calculated_labor" value="1" {{ 'checked' if (form.get('use_calculated_labor') if form else (service and service.use_calculated_labor)) }}> Quotes use the calculated time</label>
   <small class="muted">Off: quotes charge the proposed time. On: quotes charge the calculated time, and taking a part off a quote takes its time with it.</small></div><label class="wide">Description<textarea name="description" rows="4" placeholder="What is included, when this option is used, and important scope notes…">{{ form.get('description', service.description if service else '') }}</textarea></label></div></div></section>
+  {% if form.getlist is defined and form.get('measures_sent') %}{% set measure_rows = [] %}{% for n in form.getlist('measure_name[]') %}{% if n.strip() %}{% set _ = measure_rows.append({'name': n.strip(), 'feet': (form.getlist('measure_feet[]')[loop.index0] if loop.index0 < form.getlist('measure_feet[]')|length else '')}) %}{% endif %}{% endfor %}{% else %}{% set measure_rows = service.measures if service else [] %}{% endif %}
+  <section class="panel form-section measures-section"><div class="form-section-number">↔</div><div class="form-section-content"><div class="section-title"><div><h2>Measurements</h2><p class="muted">A distance some parts depend on, like <em>Propane tank to generator</em> or <em>Generator to panel</em>. Say how many feet the quantities below are for, then pick the measurement on each part that follows it (gas pipe, wire, conduit). On a quote, the feet for that job change those parts' quantities: Caden reads them from the site visit or the request, and you can change them on the quote.</p></div></div>
+    <input type="hidden" name="measures_sent" value="1">
+    <div class="measure-rows" data-measure-rows>{% for m in measure_rows %}<div class="measure-row"><label class="grow">Measurement<input name="measure_name[]" value="{{ m.name }}" maxlength="80" data-measure-name placeholder="Propane tank to generator"></label><label>Parts are for<span class="measure-feet"><input type="number" name="measure_feet[]" min="0.1" step="any" value="{{ '%g'|format(m.feet|float) if m.feet else '' }}" placeholder="30"> ft</span></label><button type="button" class="remove-row" data-measure-remove title="Remove this measurement">×</button></div>{% endfor %}</div>
+    <button class="btn btn-secondary btn-small" type="button" data-measure-add>＋ Add a measurement</button>
+  </div></section>
   <section class="panel form-section"><div class="form-section-number">2</div><div class="form-section-content"><div class="section-title"><div><h2>Materials & items</h2><p class="muted">Start typing to reuse a Pricing Sheet item. New items are added to the Pricing Sheet automatically.</p></div></div><div class="repeater" id="items-rows">
     {% if service and service.items %}{% for item in service.items %}{% include '_item_row.html' %}{% endfor %}{% else %}{% include '_item_row.html' %}{% endif %}
   </div><button class="btn btn-secondary repeater-add-bottom" type="button" data-add-row="items">＋ Add another item</button></div></section>
@@ -75,6 +81,48 @@
   list.addEventListener('click', function (e) { var b = e.target.closest('[data-info-remove]'); if (b) b.parentNode.remove(); });
   list.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.name === kind[2]) { e.preventDefault(); row('').focus(); } });
 });
+</script>
+<script>
+(function () {           /* 1.107.0: measurements; each part's "Follows" lists them as they are typed */
+  var list = document.querySelector('[data-measure-rows]'), add = document.querySelector('[data-measure-add]'), items = document.getElementById('items-rows');
+  if (!list || !add) return;
+  function names() { return Array.prototype.map.call(list.querySelectorAll('[data-measure-name]'), function (i) { return i.value.trim(); }).filter(Boolean); }
+  function sync() {
+    var all = names();
+    document.querySelectorAll('[data-item-measure]').forEach(function (select) {
+      var keep = select.value || select.getAttribute('data-value') || '';
+      select.replaceChildren();
+      var fixed = document.createElement('option'); fixed.value = ''; fixed.textContent = 'Fixed'; select.appendChild(fixed);
+      all.forEach(function (n) { var o = document.createElement('option'); o.value = n; o.textContent = n; if (n.toLowerCase() === keep.toLowerCase()) o.selected = true; select.appendChild(o); });
+      select.setAttribute('data-value', select.value);
+      select.closest('.item-measure-field').hidden = !all.length;
+    });
+  }
+  function row() {
+    var div = document.createElement('div'); div.className = 'measure-row';
+    div.innerHTML = '<label class="grow">Measurement<input name="measure_name[]" maxlength="80" data-measure-name placeholder="Propane tank to generator"></label>' +
+      '<label>Parts are for<span class="measure-feet"><input type="number" name="measure_feet[]" min="0.1" step="any" placeholder="30"> ft</span></label>' +
+      '<button type="button" class="remove-row" data-measure-remove title="Remove this measurement">×</button>';
+    list.appendChild(div); return div.querySelector('input');
+  }
+  add.addEventListener('click', function () { row().focus(); sync(); });
+  list.addEventListener('click', function (e) { var b = e.target.closest('[data-measure-remove]'); if (b) { b.parentNode.remove(); sync(); } });
+  list.addEventListener('focusin', function (e) { if (e.target.matches('[data-measure-name]')) e.target.setAttribute('data-was', e.target.value.trim()); });
+  list.addEventListener('input', function (e) {         // a measurement renamed: the parts that follow it follow the new name
+    var box = e.target;
+    if (box.matches('[data-measure-name]')) {
+      var was = (box.getAttribute('data-was') || '').toLowerCase(), now = box.value.trim();
+      if (was) document.querySelectorAll('[data-item-measure]').forEach(function (select) {
+        if ((select.value || select.getAttribute('data-value') || '').toLowerCase() === was) select.setAttribute('data-value', now), select.value = '';
+      });
+      box.setAttribute('data-was', now);
+    }
+    sync();
+  });
+  if (items) { items.addEventListener('change', function (e) { if (e.target.matches('[data-item-measure]')) e.target.setAttribute('data-value', e.target.value); });
+               new MutationObserver(sync).observe(items, {childList: true}); }
+  sync();
+})();
 </script>
 <script src="{{ url_for('static', filename='js/image-crop.js', v=asset_version) }}"></script>
 <template id="step-row-template">{% with key='KEY', number='N', step=none, title='', body='' %}{% include '_step_row.html' %}{% endwith %}</template>
