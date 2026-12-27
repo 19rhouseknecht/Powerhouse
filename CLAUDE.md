@@ -726,3 +726,14 @@ from `put_options_in_price_order`, kept in `QuoteOptionService.measures_json`: f
 else the site visit's by words (`visit_feet_for`, `MEASURE_WORDS_TANK` / `_PANEL` / `_HOUSE`), else the Service's. The Service line's arrow
 shows each measurement's feet (`line_measure_rows`, `measure_sent` to `save_line_parts`: a changed one is the office's and is never put back);
 Back to the Service's own parts fills them again. No AI call added. `tests/test_generator_visit_measures.py`.
+
+## A built quote is edited, never rebuilt (1.108.0, the user, Dec 27, 2026: "once the quote is made, if i wanna use the ai to say add an emergency disconnect to all the options, it should never rebuild the quote all over again. once the quote is made the only way to rebuild it is to start a new version or start over.")
+A message to Caden on a draft that has options goes to `edit_quote_by_message`, never `answer_quote_message`: ONE AI call (`powerhouse_quote_edit`,
+`QUOTE_EDIT_SCHEMA`, `QUOTE_EDIT_RULES`, `STEP_TIMEOUTS` 45 s, after a commit) given the job, each option with its line ids, names, quantities and
+client lines, and the Services library (`quote_edit_context`), answering with changes (`QUOTE_EDIT_ACTIONS`: add_service · add_part · remove_line ·
+set_quantity · add_bullet · remove_bullet, at most `QUOTE_EDIT_MAX`) that `apply_quote_edits` applies on the options named and nothing else: a Service
+priced as adding it by hand, a part through `add_manual_line` (the one strong Pricing Sheet match, else Needs a price), never twice on an option;
+then `put_options_in_price_order`. The conversation says what changed and what was left alone. Asked to rebuild, Caden changes nothing and says
+to start a new version or start over. **Rework** (`rework_quote`) is refused once a quote has options (`REBUILD_ONLY_BY_VERSION`; its button is
+gone), and Lighting layout is offered only before the options are built. Only a new version or Start over builds the options again. The
+options-apart ask (`OPTIONS_APART_ASK`) is worded as an edit. `tests/test_quote_chat_edits.py`.
