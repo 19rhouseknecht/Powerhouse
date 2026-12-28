@@ -8,7 +8,7 @@ import threading
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import CSRF, check, done, make_site, sign_in, skip, skip_quote_setup  # noqa: E402
+from harness import clear_built, CSRF, check, done, make_site, sign_in, skip, skip_quote_setup  # noqa: E402
 
 m = make_site()
 skip_quote_setup(m)
@@ -60,7 +60,7 @@ check('name="lighting" value="1"' in page and "Lighting layout" in page and 'id=
 with app.app_context():
     quote = m.Quote.query.filter_by(job_id=job_id).first(); quote.option_count = 3; db.session.commit(); quote_id = quote.id
     tiers = m.quote_tiers(3)
-owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Add recessed lights to the kitchen please", lighting="1"))
+clear_built(m, job_id); owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Add recessed lights to the kitchen please", lighting="1"))
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
     check(not q.lighting_room and "I need the room's size" in q.messages[-1].content, "ticked with no room size: it asks for the size (and builds nothing)")
@@ -69,7 +69,7 @@ check("Surface mount LED flush mount light" not in page, "no lighting section ye
 owner.post("/quoting/pricing/%d/profile" % ids["flush"], data=dict(CSRF, lumens="1500"))
 with app.app_context():
     check(db.session.get(m.PriceItem, ids["flush"]).lumens == 1500, "lumens for a light without them can be typed on its profile")
-owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Kitchen is 14x12 with 9 ft ceilings", lighting="1"))
+clear_built(m, job_id); owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Kitchen is 14x12 with 9 ft ceilings", lighting="1"))
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
     check(q.lighting_room and (q.lighting_room["length"], q.lighting_room["width"], q.lighting_room["height"], q.lighting_room["type"]) == (14, 12, 9, "kitchen"),
@@ -104,7 +104,7 @@ class FakeOpenAI:
 
 m.OpenAI = FakeOpenAI
 os.environ["OPENAI_API_KEY"] = "test-key-not-used"
-owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Recessed lights for the kitchen, three choices.", lighting="1"))
+clear_built(m, job_id); owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Recessed lights for the kitchen, three choices.", lighting="1"))
 words = [k for k in SEEN if k.get("text", {}).get("format", {}).get("name") == "powerhouse_quote_plan"][-1]["instructions"]
 check("the app lays out this room's lights itself" in words and "Never ask about the" in words and '"price_item_id"' not in words,
       "Caden is told the app lays out the lights (and is never sent the Pricing Sheet)")
@@ -139,7 +139,7 @@ class RabOpenAI(FakeOpenAI):
 
 
 m.OpenAI = RabOpenAI
-owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Use the RAB 1500 lm downlights.", lighting="1"))
+clear_built(m, job_id); owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Use the RAB 1500 lm downlights.", lighting="1"))
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
     line = q.options[0].lines[0]
@@ -166,7 +166,7 @@ with app.app_context():
     plain = m.PriceItem(name="RAB 6in LED wafer", lookup_key="rabplain", category="Lighting", unit="ea", price=19); db.session.add(plain); db.session.commit()
     NOLUMEN = plain.id
 m.OpenAI = NoLightOpenAI
-owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Lights, three choices.", lighting="1"))
+clear_built(m, job_id); owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Lights, three choices.", lighting="1"))
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
     layouts = [option.lighting for option in q.options]
@@ -182,7 +182,7 @@ with app.app_context():
     check(any("has no lumens" in msg.content for msg in q.messages if msg.role == "assistant"), "and Caden's message says so")
 check("Never ask about the" in [k for k in SEEN if k.get("text", {}).get("format", {}).get("name") == "powerhouse_quote_plan"][-1]["instructions"], "Caden is told to build the options rather than ask about the lights")
 m.OpenAI = FakeOpenAI
-owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Back to the Pricing Sheet lights.", lighting="1"))
+clear_built(m, job_id); owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Back to the Pricing Sheet lights.", lighting="1"))
 
 # 4. the client presentation: layout and pictures
 with app.app_context():
@@ -195,18 +195,18 @@ with app.app_context():
     q = db.session.get(m.Quote, quote_id)
     q.status = "draft"; db.session.commit()
 m.OpenAI = FakeOpenAI
-owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Actually it's a sunroom, 16 ft round, 9 ft ceiling", lighting="1"))
+clear_built(m, job_id); owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Actually it's a sunroom, 16 ft round, 9 ft ceiling", lighting="1"))
 page = owner.get("/quoting/generate/%d" % job_id).get_data(as_text=True)
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
     check(all(option.lighting and option.lighting["shape"] == "circle" for option in q.options), "every option's layout is round now")
 check('Update from Cooper</button>' in owner.get("/quoting/pricing").get_data(as_text=True), "selected Pricing Sheet items: Update from Cooper (price and picture)")
 
-owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Never mind the lights, just the outlets"))
+clear_built(m, job_id); owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Never mind the lights, just the outlets"))
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
     check(not q.lighting_room and not any(option.lighting for option in q.options), "unticked, it is not a lighting quote any more")
-owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Lights after all: the 16 ft round sunroom, 9 ft ceiling", lighting="1"))
+clear_built(m, job_id); owner.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message="Lights after all: the 16 ft round sunroom, 9 ft ceiling", lighting="1"))
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
     check(all(option.lighting for option in q.options), "ticked again, the layouts come back")

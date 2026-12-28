@@ -62,7 +62,8 @@ with app.app_context():
           "the next build writes exactly the 2 options asked for")
 # the option-count page retires a running build itself
 with app.app_context():
-    q = db.session.get(m.Quote, quote_id); q.ai_working_since = m.datetime.utcnow(); q.ai_run = "running"; db.session.commit()
+    q = db.session.get(m.Quote, quote_id); q.options.clear()     # 1.108.0: only a draft with nothing built changes its count
+    q.ai_working_since = m.datetime.utcnow(); q.ai_run = "running"; db.session.commit()
 owner.post("/quotes/%d/option-count" % quote_id, data=dict(CSRF, option_count="3"))
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)

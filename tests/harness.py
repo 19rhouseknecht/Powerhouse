@@ -82,3 +82,12 @@ def skip_quote_setup(m):
     call this so their drafts count as confirmed (tests/test_quote_setup_popup.py covers the popup itself)."""
     m.quote_needs_setup = lambda quote: False
     m.app.jinja_env.globals["quote_needs_setup"] = m.quote_needs_setup
+
+
+def clear_built(m, job_id):
+    """1.108.0: a message to Caden on a built quote only edits it; tests about BUILDING again clear the draft's options first (as Start over
+    or a new version would), keeping the conversation."""
+    with m.app.app_context():
+        for quote in m.Quote.query.filter_by(job_id=job_id, status="draft").all():
+            quote.options.clear()
+        m.db.session.commit()

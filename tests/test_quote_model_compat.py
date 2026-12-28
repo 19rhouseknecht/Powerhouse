@@ -7,7 +7,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import CSRF, check, done, make_site, sign_in, skip_quote_setup  # noqa: E402
+from harness import clear_built, CSRF, check, done, make_site, sign_in, skip_quote_setup  # noqa: E402
 
 m = make_site()
 skip_quote_setup(m)
@@ -88,7 +88,7 @@ CALLS.clear()
 MODE["refuse_reasoning"] = False
 real = FakeOpenAI.create
 FakeOpenAI.create = lambda self, **kw: (_ for _ in ()).throw(BadRequestError("The model `gpt-6-luna` is not available for this request.")) if kw.get("model") == "gpt-6-luna" else real(self, **kw)
-owner.post(url, data=dict(CSRF, message="Again please."))
+clear_built(m, job_id); owner.post(url, data=dict(CSRF, message="Again please."))
 FakeOpenAI.create = real
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)
