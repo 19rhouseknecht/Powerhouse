@@ -65,6 +65,11 @@ with app.app_context():
     opts = sorted(q.options, key=lambda o: o.position)
     check([o.tier for o in opts] == ["Economy", "Bronze", "Silver", "Gold"], "the quote has exactly 4 options, lowest to highest")
 owner.post("/quotes/%d/option-count" % quote_id, data=dict(CSRF, option_count="2"))
+with app.app_context():
+    q = db.session.get(m.Quote, quote_id)
+    check(q.option_count == 4 and len(q.options) == 4, "1.108.0: a built quote keeps its number of options")
+    q.options.clear(); db.session.commit()              # as after Start over: nothing built
+owner.post("/quotes/%d/option-count" % quote_id, data=dict(CSRF, option_count="2"))
 owner.post(url, data=dict(CSRF, message="Generator hookup and transfer switch; second option adds an SPD and a pad."))
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)

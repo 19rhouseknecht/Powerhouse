@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import CSRF, check, done, make_site, sign_in, skip, skip_quote_setup  # noqa: E402
+from harness import clear_built, CSRF, check, done, make_site, sign_in, skip, skip_quote_setup  # noqa: E402
 
 m = make_site()
 skip_quote_setup(m)
@@ -94,10 +94,11 @@ with app.app_context():
     check("nothing changed" in db.session.get(m.Quote, quote_id).messages[-1].content, "and says nothing changed")
 
 m.OpenAI = SlowOpenAI; GO.clear(); CALLS.clear()
+with app.app_context():                               # 1.108.0: a built quote is never reworked
+    q = db.session.get(m.Quote, quote_id); built = len(q.options)
 r = owner.post("/quotes/%d/rework" % quote_id, data=CSRF)
-check(r.status_code == 302 and wait_until(lambda: CALLS) and owner.get("/quotes/%d/caden-status" % quote_id).json["working"], "Rework all options also runs in the background")
+check(r.status_code == 302 and not CALLS and not owner.get("/quotes/%d/caden-status" % quote_id).json["working"], "Rework is refused once the options are built")
 GO.set()
-check(wait_until(lambda: not owner.get("/quotes/%d/caden-status" % quote_id).json["working"]), "and finishes")
 
 try:
     from playwright.sync_api import sync_playwright

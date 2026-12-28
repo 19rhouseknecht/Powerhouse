@@ -7,7 +7,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import CSRF, check, done, make_site, sign_in, skip_quote_setup  # noqa: E402
+from harness import clear_built, CSRF, check, done, make_site, sign_in, skip_quote_setup  # noqa: E402
 
 m = make_site()
 skip_quote_setup(m)
@@ -22,7 +22,7 @@ class FakeOpenAI:
         self.responses = self
 
     def create(self, **kwargs):
-        if kwargs.get("text", {}).get("format", {}).get("name") != "powerhouse_quote_plan":
+        if kwargs.get("text", {}).get("format", {}).get("name") not in ("powerhouse_quote_plan", "powerhouse_quote_edit"):
             return type("Reply", (), {"output_text": "{}"})()          # the scope, wording and labor steps: nothing to add
         SEEN.append(kwargs)
         reply = SCRIPT.pop(0)
@@ -63,7 +63,9 @@ with app.app_context():
     tiers = m.quote_tiers(3)
 
 
-def send(text):
+def send(text, keep=False):
+    if not keep:
+        clear_built(m, job_id)
     return client.post("/quoting/generate/%d" % job_id, data=dict(CSRF, message=text), follow_redirects=True).get_data(as_text=True)
 
 
@@ -133,9 +135,9 @@ check(len(st["options"]) == 3, "and the options are built")
 
 # 5. a question is still allowed
 SCRIPT.append(reply([], ready=False, questions=["Are the fixtures 4 ft or 8 ft?"], message="One quick question first."))
-send("Rebuild for the back room")
+send("Rebuild for the back room", keep=True)        # 1.108.0: on a built quote a message is an edit, never a rebuild
 st = state()
-check(st["messages"][-1].endswith("1. Are the fixtures 4 ft or 8 ft?") and len(st["options"]) == 3, "Caden can still ask one question; the last draft stays")
+check(st["messages"][-1].startswith("One quick question first.") and len(st["options"]) == 3, "Caden can still ask one question; the last draft stays")
 
 # 6. a restatement is not listed twice; Not needed removes an item the quote already covers
 SCRIPT.append(reply([
@@ -158,7 +160,7 @@ check(not st["missing"] and not any(name == "Ceiling access panel" for _, lines 
 
 # 7. only an unreachable AI service stops a build, and it says so plainly
 SCRIPT.append(ConnectionError("network down"))
-send("One more change")
+send("One more change", keep=True)
 st = state()
-check("couldn’t reach the AI service" in st["messages"][-1] and len(st["options"]) == 3, "an AI outage says so; the draft is untouched")
+check("nothing changed" in st["messages"][-1] and len(st["options"]) == 3, "an AI outage says so; the draft is untouched")
 done()

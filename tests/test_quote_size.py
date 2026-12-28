@@ -6,7 +6,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import CSRF, check, done, make_site, sign_in, skip_quote_setup  # noqa: E402
+from harness import clear_built, CSRF, check, done, make_site, sign_in, skip_quote_setup  # noqa: E402
 
 m = make_site()
 skip_quote_setup(m)
@@ -87,7 +87,7 @@ m.ask_mike_labor_question = lambda mike, q: (_ for _ in ()).throw(RuntimeError("
 budget = m.QUOTE_BUDGET_SECONDS
 m.QUOTE_BUDGET_SECONDS = 0
 SENT.clear()
-owner.post(url, data=dict(CSRF, message="Make it 8 lights."))
+clear_built(m, job_id); owner.post(url, data=dict(CSRF, message="Make it 8 lights."))
 m.QUOTE_BUDGET_SECONDS = budget; m.ask_mike_labor_question = broken_mike; FakeOpenAI.create = real
 with app.app_context():
     q = db.session.get(m.Quote, quote_id)

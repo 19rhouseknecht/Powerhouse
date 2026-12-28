@@ -737,3 +737,14 @@ then `put_options_in_price_order`. The conversation says what changed and what w
 to start a new version or start over. **Rework** (`rework_quote`) is refused once a quote has options (`REBUILD_ONLY_BY_VERSION`; its button is
 gone), and Lighting layout is offered only before the options are built. Only a new version or Start over builds the options again. The
 options-apart ask (`OPTIONS_APART_ASK`) is worded as an edit. `tests/test_quote_chat_edits.py`.
+**The options the office spells out are built exactly (the user, Dec 27, 2026, after a generator quote came back without the transfer switch and
+with its tiers swapped: "fix what you need to so that something like this cant happen")**: Caden's build gets `OFFICE_OPTIONS_RULES` and answers
+`office_spelled_options` and, per option, `builds_on` (the option it is "the same as"), `replaced` (what that option has that this one swaps),
+`office_items` (every thing the office named for it, with the line covering it) and `extras` (what he added that wasn't named, and why).
+`enforce_office_options` (before `order_service_options` and the golden rules) puts back what the option it builds on has (never what was
+replaced, never another level of a Service it already has), adds a named thing no line covers (the Service whose name holds its telling words,
+`OFFICE_FILLER`, else a part to price) and says both, and the extras, in the conversation. **Nothing reorders or renames the options by
+itself**: `put_options_in_price_order(quote, reorder=False)` only fills measurements and wording; the draft warns (`#tier-order`) and Put in
+price order (`quote_price_order`) is a person's press; a build reorders only when the office didn't spell the options out. **A built quote's
+number of options stays** (`set_quote_option_count` refuses, `set_quote_kind` keeps it; the toolbar shows the count): add, duplicate or remove
+options in the editor, or start a new version. `tests/test_office_options.py`.

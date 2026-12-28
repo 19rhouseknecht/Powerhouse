@@ -4891,7 +4891,7 @@ def answer_quote_message(job, quote):
                     assistant_message = "Tell me a little more about the work, or say \"go ahead\" and I'll build the options with stated assumptions."
             quote.messages.append(QuoteMessage(role="assistant", content=assistant_message))
             if result.get("ready"):
-                notes, line_suggestions = apply_ai_quote_options(quote, result.get("options", []))
+                notes, line_suggestions = apply_ai_quote_options(quote, result.get("options", []), reorder=not result.get("office_spelled_options"))
                 remember_pricing_suggestions(quote, result.get("pricing_needed"), line_suggestions)
                 after_caden_build(quote, result)
                 db.session.flush()
@@ -5551,6 +5551,10 @@ def set_quote_option_count(quote_id):
     if option_count is None:
         flash(f"Type how many options you want, from {MIN_OPTIONS} to {MAX_OPTIONS}.", "error")
         return redirect(url_for("quote_assistant", job_id=quote.job_id))
+    if quote.option_count != option_count and quote.options:       # 1.108.0: a built quote is never cleared to be rebuilt
+        flash("This quote's options are built, so the number of options stays. Add, duplicate or remove an option in the editor, or start a new "
+              "version or start over to build a different number.", "error")
+        return redirect(url_for("quote_assistant", job_id=quote.job_id))
     if quote.option_count != option_count:
         if quote.ai_working_since:
             retire_caden_run(quote)              # the build in progress was for the old number: it will not write its options
@@ -5575,6 +5579,8 @@ def set_quote_kind(quote_id):
     if quote.kind != kind:
         quote.kind = kind
         wanted = 1 if kind == "commercial" else (6 if quote.option_count == 1 else quote.option_count)
+        if quote.options:
+            wanted = quote.option_count              # 1.108.0: a built quote keeps its options (never cleared to be rebuilt)
         if quote.option_count != wanted:
             if quote.ai_working_since:
                 retire_caden_run(quote)
@@ -15217,6 +15223,105 @@ def generator_services(quote, services):
     return picked or services
 
 
+# 1.108.0 (the user, Dec 27, 2026, on a generator quote whose request said "option 1 is 20kw generator, 350 gallon propane tank ..., custom
+# concrete pad, and whole home transfer switch service. option 2 is the same as option one but add a residential SPD and cold weather kit,
+# and cellular kit option 3 is same as option 2 but with 10 year warrenty, 500 gallon propane tank": Caden left the transfer switch off,
+# option 2 then cost less than option 1 and the app swapped their tier names; "fix what you need to so that something like this cant
+# happen"): when the office spells out the options, Caden says, per option, every thing the office named for it (what it gets from the
+# option it is "the same as" included) and the line that covers it; the app checks it (`enforce_office_options`): an option missing
+# something of the option it builds on gets it (unless Caden says it was swapped out, or the option has another level of that Service),
+# and a named thing no line covers is added (its Service when one has that name, else a part to price). What Caden added that the office
+# didn't name is said in the conversation. The options are never put in another order or renamed by themselves.
+OFFICE_OPTIONS_RULES = """WHEN THE OFFICE SPELLS OUT THE OPTIONS (the request or the conversation says what goes in option 1, option 2, ... or in a named
+tier): set office_spelled_options true and build EXACTLY those options, option 1 as the first (lowest) tier, option 2 the next, and so on.
+Every thing the office named for an option goes on that option. "Option 2 is the same as option 1 but add X" means option 2 has EVERYTHING
+option 1 has plus X: builds_on = 1 (the number of the option it is the same as; 0 when none). "...but with a 500 gallon tank" in place of
+option 1's 350 gallon tank swaps it: name what was swapped out in "replaced". In office_items list every thing the office named for this
+option, including everything it gets from builds_on, each with covered_by = the exact Service name or part name you used for it on this
+option. Do not leave anything the office named off. Add nothing the office did not name except what a golden rule requires or what the named
+work cannot be installed without; list each such addition in "extras" (what and why). If the office spelled out a different number of
+options than OPTION_COUNT, set ready false and ask whether to change the number of options. When the office did NOT spell out the options,
+office_spelled_options is false and builds_on 0, office_items, replaced and extras are empty."""
+
+
+OFFICE_FILLER = {"a", "an", "the", "and", "with", "of", "for", "new", "service", "services", "install", "installation", "installed", "add", "plus"}
+
+
+def _office_line_names(opt, service_names):
+    names = [service_names.get(row.get("service_id"), "") for row in opt.get("services") or [] if isinstance(row, dict)]
+    names += [str(p.get("name") or "") for p in opt.get("missing_services") or [] if isinstance(p, dict)]
+    return [canonical_item_name(n) for n in names if n]
+
+
+def _office_covered(want, names):
+    want = canonical_item_name(want)
+    return bool(want) and any(want == n or (len(want) > 3 and (want in n or n in want)) for n in names)
+
+
+def enforce_office_options(result, library):
+    """Check Caden's plan against the options the office spelled out (OFFICE_OPTIONS_RULES). Fixes the plan in place and returns sentences
+    for the office: what was put back, what was added, and what Caden added that the office didn't name."""
+    options = [o for o in result.get("options") or [] if isinstance(o, dict)]
+    if not result.get("office_spelled_options") or not options:
+        return []
+    by_id = {s.id: s for s in library}
+    service_names = {s.id: s.name for s in library}
+    by_name = {canonical_item_name(s.name): s for s in library}
+    notes = []
+    for index, opt in enumerate(options):
+        opt.setdefault("services", []); opt.setdefault("missing_services", [])
+        base = opt.get("builds_on") or 0
+        if isinstance(base, (int, float)) and 1 <= int(base) <= index:
+            lower = options[int(base) - 1]
+            replaced = [canonical_item_name(r) for r in opt.get("replaced") or [] if str(r).strip()]
+            have_ids = {row.get("service_id") for row in opt["services"] if isinstance(row, dict)}
+            groups = {by_id[i].option_group_id for i in have_ids if i in by_id and by_id[i].option_group_id}
+            put_back = []
+            for row in lower.get("services") or []:
+                service = by_id.get(row.get("service_id")) if isinstance(row, dict) else None
+                if service is None or service.id in have_ids or (service.option_group_id and service.option_group_id in groups) \
+                        or _office_covered(service.name, replaced):
+                    continue
+                opt["services"].append(dict(row)); have_ids.add(service.id); put_back.append(service.name)
+            names = _office_line_names(opt, service_names)
+            for part in lower.get("missing_services") or []:
+                name = str(part.get("name") or "") if isinstance(part, dict) else ""
+                if not name or _office_covered(name, names) or _office_covered(name, replaced):
+                    continue
+                opt["missing_services"].append(dict(part)); names.append(canonical_item_name(name)); put_back.append(name)
+            if put_back:
+                notes.append(f"{opt.get('tier')} is the same as {lower.get('tier')} plus more, so it also gets: {', '.join(put_back)}.")
+        names = _office_line_names(opt, service_names)
+        added = []
+        for item in opt.get("office_items") or []:
+            asked = str((item or {}).get("asked") or "").strip() if isinstance(item, dict) else ""
+            covered = str((item or {}).get("covered_by") or "").strip() if isinstance(item, dict) else ""
+            if not asked or (covered and _office_covered(covered, names)) or _office_covered(asked, names):
+                continue
+            service = by_name.get(canonical_item_name(covered)) or by_name.get(canonical_item_name(asked))
+            if service is None:                  # every telling word of what was asked is in the Service's name ("whole home transfer switch")
+                words = set(canonical_item_name(asked).split()) - OFFICE_FILLER
+                fits = [s for key, s in by_name.items() if words and words <= set(key.split())]
+                service = min(fits, key=lambda s: len(s.name)) if fits else None
+            if service is None:
+                close = [(similar(canonical_item_name(asked), key, 0.8), s) for key, s in by_name.items()]
+                close = [row for row in close if row[0] >= 0.8]
+                service = max(close, key=lambda row: row[0])[1] if close else None
+            if service is not None:
+                opt["services"].append({"service_id": service.id, "multiplier": 1, "measurements": []})
+                names.append(canonical_item_name(service.name)); added.append(service.name)
+            else:
+                opt["missing_services"].append({"name": covered or asked, "quantity": 1, "unit": "ea"})
+                names.append(canonical_item_name(covered or asked)); added.append(covered or asked)
+        if added:
+            notes.append(f"You asked for {', '.join(added)} on {opt.get('tier')} and it wasn't on it, so it was added.")
+        extras = [f"{e.get('what')} ({e.get('why')})" if e.get("why") else str(e.get("what")) for e in opt.get("extras") or []
+                  if isinstance(e, dict) and str(e.get("what") or "").strip()]
+        if extras:
+            notes.append(f"Not in your list, added on {opt.get('tier')}: {'; '.join(extras)}. Take any of them off if you don't want them.")
+    return notes
+
+
 def build_ai_quote_response(job, quote):
     """Caden's options, in ONE call (about 30 seconds): he is given the job, the site visit, any lighting layout or generator
     work, and the Services library (never the Pricing Sheet). Each option uses premade Services where one fits; anything else
@@ -15276,9 +15381,16 @@ GENERATOR_WORK (saved on this job from Generators -> Sizing / Upgrading):
 {generator_context(job) or "Nothing saved for this job."}
 When the request involves a generator, build the generator scope from GENERATOR_WORK (the model, the transfer switch, the wire,
 ground, conduit and gas pipe sizes it lists, the pad, the rip-out of an old unit) and say you used it; otherwise ignore it.
+{OFFICE_OPTIONS_RULES}
 {golden}{generator_rules}{bid}{memory}{MEASUREMENT_RULES if any("measurements" in row for row in services) else ""}SERVICE_LIBRARY{" (only the generator Services: this quote is just a generator)" if generator_rules else ""}:
 {json.dumps(services)}"""
-    option = {"type": "object", "additionalProperties": False, "required": ["tier", "title", "description", "bullets", "services", "parts"], "properties": {
+    option = {"type": "object", "additionalProperties": False, "required": ["tier", "title", "description", "bullets", "services", "parts",
+                                                                            "builds_on", "replaced", "office_items", "extras"], "properties": {
+        "builds_on": {"type": "integer"}, "replaced": {"type": "array", "items": {"type": "string"}},
+        "office_items": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["asked", "covered_by"],
+                                                    "properties": {"asked": {"type": "string"}, "covered_by": {"type": "string"}}}},
+        "extras": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["what", "why"],
+                                              "properties": {"what": {"type": "string"}, "why": {"type": "string"}}}},
         "tier": {"type": "string", "enum": tiers}, "title": {"type": "string"}, "description": {"type": "string"},
         "bullets": {"type": "array", "items": {"type": "string"}},
         "services": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["service_id", "multiplier", "measurements"],
@@ -15287,8 +15399,9 @@ ground, conduit and gas pipe sizes it lists, the pad, the rip-out of an old unit
                                                                                 "required": ["name", "feet"],
                                                                                 "properties": {"name": {"type": "string"}, "feet": {"type": "number"}}}}}}},
         "parts": QUOTE_PLAN_SCHEMA_PARTS}}
-    schema = {"type": "object", "additionalProperties": False, "required": ["ready", "message", "questions", "quote_title", "introduction", "options"],
-              "properties": {"ready": {"type": "boolean"}, "message": {"type": "string"}, "questions": {"type": "array", "items": {"type": "string"}},
+    schema = {"type": "object", "additionalProperties": False, "required": ["ready", "message", "questions", "quote_title", "introduction", "options",
+                                                                            "office_spelled_options"],
+              "properties": {"ready": {"type": "boolean"}, "office_spelled_options": {"type": "boolean"}, "message": {"type": "string"}, "questions": {"type": "array", "items": {"type": "string"}},
                              "quote_title": {"type": "string"}, "introduction": {"type": "string"}, "options": {"type": "array", "items": option}}}
     conversation = [{"role": m.role, "content": m.content} for m in quote.messages[-14:]]
     args = {"instructions": cap_instructions(instructions), "text": {"format": {"type": "json_schema", "name": "powerhouse_quote_plan", "schema": schema, "strict": True}}}
@@ -15311,7 +15424,9 @@ ground, conduit and gas pipe sizes it lists, the pad, the rip-out of an old unit
             opt["missing_services"] = [p for p in parts or [] if isinstance(p, dict) and str(p.get("name") or "").strip()]
             opt["items"], opt["direct_priced_items"] = [], []
             opt.setdefault("services", [])
-    rule_notes = (order_service_options(result, tiers) + apply_golden_rules(job, quote, result)) if result.get("ready") else []
+    library = generator_services(quote, services_for(quote).order_by(Service.name).all())
+    rule_notes = (enforce_office_options(result, library) + order_service_options(result, tiers) + apply_golden_rules(job, quote, result)) \
+        if result.get("ready") else []
     if rule_notes:
         result["message"] = ((result.get("message") or "").strip() + " " + " ".join(rule_notes)).strip()
     result.setdefault("pricing_needed", [])
@@ -15473,7 +15588,7 @@ def normalize_ai_options(option_data, tiers):
     return options, notes
 
 
-def apply_ai_quote_options(quote, option_data):
+def apply_ai_quote_options(quote, option_data, reorder=True):
     """Save Caden's options on the draft. Never fails on content: anything that breaks a pricing rule becomes a
     line marked "pricing needed" (and a suggestion to confirm) instead of throwing the quote away.
     Returns (notes, suggestions): sentences for the office, and {name: Caden's suggested price} for unpriced lines."""
@@ -15558,7 +15673,7 @@ def apply_ai_quote_options(quote, option_data):
     # Parts are never matched to the Pricing Sheet automatically: the office picks each one (Needs a price shows likely matches)
     db.session.flush()                   # the new lines get their ids (and their Pricing Sheet links) before anything reads them
     notes.extend(apply_lighting_plan(quote))
-    notes.extend(put_options_in_price_order(quote))
+    notes.extend(put_options_in_price_order(quote, reorder=reorder))
     return list(dict.fromkeys(notes)), suggestions
 
 
@@ -15709,15 +15824,15 @@ def apply_client_wording(quote):
     return added
 
 
-def put_options_in_price_order(quote):
+def put_options_in_price_order(quote, reorder=False):
     """The first tier always costs the least and the last tier the most: when every option is priced and they are out of order, the
     options are re-ordered by total so the cheaper scope carries the lower tier name. Returns a sentence when it moved them.
     1.88.0: every change to a draft's lines comes through here, so the office's client-facing wording is put in first."""
     if quote.status == "draft":
         fill_line_measures(quote)          # 1.107.0: a Service's measurements, once per line, before the totals are compared
         apply_client_wording(quote)
-    if not tiers_out_of_order(quote):
-        return []
+    if not reorder or not tiers_out_of_order(quote):
+        return []        # 1.108.0: options are never moved or renamed by themselves (the draft warns; a person presses Put in price order)
     options = sorted(quote.options, key=lambda o: o.position)
     names = [o.tier for o in options]
     ordered = sorted(options, key=lambda o: o.total)
@@ -16946,7 +17061,7 @@ def quote_price_order(quote_id):
     """Put in price order: the draft's options re-ordered so every tier costs more than the one below."""
     check_csrf()
     quote = db.get_or_404(Quote, quote_id)
-    said = put_options_in_price_order(quote) if quote.status == "draft" else []
+    said = put_options_in_price_order(quote, reorder=True) if quote.status == "draft" else []
     for line in said:
         quote.messages.append(QuoteMessage(role="assistant", content=line))
     db.session.commit()
