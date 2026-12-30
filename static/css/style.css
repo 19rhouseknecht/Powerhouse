@@ -2902,3 +2902,6 @@ dialog.older-version h2 { color:#e0a03c; letter-spacing:.02em; }
 .cooper-suggested-tag { font-style:normal; font-size:10px; color:#bfdbfe; border:1px solid rgba(59,130,246,.6); border-radius:999px; padding:0 6px; margin-right:2px; }
 .cooper-part-missing { margin:0; font-size:.85rem; display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 .quote-builder-layout.is-template { grid-template-columns: minmax(0, 1fr); }
+/* 1.109.0: the on-site checklist's job search */
+.onsite-search { display:flex; gap:10px; margin:0 0 14px; }.onsite-search input { flex:1 1 auto; min-width:0; }.inspection-job-list > a[hidden] { display:none; }.onsite-search-none { margin:0 0 12px; }
+@media (max-width: 600px) { .onsite-search { flex-direction:column; } }
