@@ -748,3 +748,9 @@ itself**: `put_options_in_price_order(quote, reorder=False)` only fills measurem
 price order (`quote_price_order`) is a person's press; a build reorders only when the office didn't spell the options out. **A built quote's
 number of options stays** (`set_quote_option_count` refuses, `set_quote_kind` keeps it; the toolbar shows the count): add, duplicate or remove
 options in the editor, or start a new version. `tests/test_office_options.py`.
+
+## The on-site checklist's job search (1.109.0, the user, Dec 30, 2026: "can you make on site checklist page have a search bar")
+Sales → Onsite Checklist (`onsite_checklist`) has a search box (`[data-onsite-search]`): typing filters the jobs listed at once in the page
+(`data-onsite-text`: number, title, client, company, address; every word must match); Enter (`?q=`) searches every open job in SQL (job number
+with or without #, title, job street and town, client's first / last name, company, street), never a completed, declined or archived one,
+at most `ONSITE_SEARCH_MAX`. `tests/test_onsite_search.py`.

@@ -9392,9 +9392,27 @@ def quickbooks_read():
 @app.route("/sales/onsite-checklist")
 @login_required
 def onsite_checklist():
-    jobs = [job for job in Job.query.filter(~Job.status.in_(["completed", "declined"]), Job.archived_at.is_(None)).options(db.selectinload(Job.quotes), db.selectinload(Job.material_order)).order_by(Job.updated_at.desc()).all()
+    # 1.109.0 (the user, Dec 30, 2026: "can you make on site checklist page have a search bar"): what is typed filters the list at once in the
+    # page; sent (Enter), it searches every open job (number, title, client, company, street, town), not only the ones waiting for a visit.
+    q = " ".join(request.args.get("q", "").split())[:80]
+    open_jobs = Job.query.filter(~Job.status.in_(["completed", "declined"]), Job.archived_at.is_(None))
+    if q:
+        found = open_jobs.join(Client, Job.client_id == Client.id)
+        for word in q.split()[:5]:
+            like = f"%{word}%"
+            terms = [Job.title.ilike(like), Job.address_line1.ilike(like), Job.city.ilike(like), Client.first_name.ilike(like),
+                     Client.last_name.ilike(like), Client.company_name.ilike(like), Client.address_line1.ilike(like)]
+            if word.lstrip("#").isdigit():
+                terms.append(Job.job_number == int(word.lstrip("#")))
+            found = found.filter(db.or_(*terms))
+        jobs = found.options(db.selectinload(Job.quotes), db.selectinload(Job.material_order)).order_by(Job.updated_at.desc()).limit(ONSITE_SEARCH_MAX).all()
+        return render_template("onsite_checklist_select.html", jobs=jobs, q=q)
+    jobs = [job for job in open_jobs.options(db.selectinload(Job.quotes), db.selectinload(Job.material_order)).order_by(Job.updated_at.desc()).all()
             if job.bucket == "in_works"]
-    return render_template("onsite_checklist_select.html", jobs=jobs)
+    return render_template("onsite_checklist_select.html", jobs=jobs, q="")
+
+
+ONSITE_SEARCH_MAX = 40
 
 
 # 1.98.0 (the user, Dec 14, 2026: "On site checklist needs to be a step by step process, what does the client want done. Why do they

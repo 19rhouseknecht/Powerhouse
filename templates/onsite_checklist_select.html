@@ -2,7 +2,23 @@
 {% block title %}Onsite Checklist - Power House{% endblock %}
 {% block content %}
 <div class="page-heading"><span class="eyebrow">Sales</span><h1>Onsite Checklist</h1><p>Select the job you are inspecting. The request and saved inspection will stay connected to that job.</p></div>
-<section class="panel section-panel"><div class="section-title"><div><h2>Choose a job</h2><p class="muted">Active and in-progress jobs are shown below.</p></div></div>
-{% if jobs %}<div class="inspection-job-list">{% for job in jobs %}<a href="{{ url_for('onsite_checklist_job', job_id=job.id) }}"><div><span class="status-pill status-{{ job.bucket }}">{{ job.status_label }}</span><strong>#{{ job.job_number }} - {{ job.title }}</strong><small>{{ job.client.full_name }} · {{ job.job_address or 'No work address' }}</small><p>{{ job.description or 'No job description added.' }}</p></div><b>{{ job.inspections[0].checked_count ~ ' saved findings' if job.inspections else 'Start inspection' }} ›</b></a>{% endfor %}</div>{% else %}<p class="muted">No jobs in the works right now. Jobs that already have a quote are not listed here.</p>{% endif %}
+<section class="panel section-panel"><div class="section-title"><div><h2>Choose a job</h2><p class="muted">{% if q %}Open jobs matching “{{ q }}”. <a href="{{ url_for('onsite_checklist') }}">Show the jobs waiting for a visit</a>{% else %}Active and in-progress jobs are shown below.{% endif %}</p></div></div>
+<form method="GET" action="{{ url_for('onsite_checklist') }}" class="onsite-search" role="search"><input type="search" name="q" value="{{ q }}" placeholder="Search by job #, client, company, address or title" aria-label="Search jobs" autocomplete="off" data-onsite-search><button class="btn btn-secondary">Search all open jobs</button></form>
+<p class="muted onsite-search-none" data-onsite-none hidden>No job in this list matches. Press Enter to search every open job.</p>
+{% if jobs %}<div class="inspection-job-list" data-onsite-list>{% for job in jobs %}<a href="{{ url_for('onsite_checklist_job', job_id=job.id) }}" data-onsite-text="{{ ('#' ~ job.job_number ~ ' ' ~ job.title ~ ' ' ~ job.client.full_name ~ ' ' ~ (job.client.company_name or '') ~ ' ' ~ (job.job_address or ''))|lower }}"><div><span class="status-pill status-{{ job.bucket }}">{{ job.status_label }}</span><strong>#{{ job.job_number }} - {{ job.title }}</strong><small>{{ job.client.full_name }} · {{ job.job_address or 'No work address' }}</small><p>{{ job.description or 'No job description added.' }}</p></div><b>{{ job.inspections[0].checked_count ~ ' saved findings' if job.inspections else 'Start inspection' }} ›</b></a>{% endfor %}</div>{% elif q %}<p class="muted">No open job matches “{{ q }}”.</p>{% else %}<p class="muted">No jobs in the works right now. Jobs that already have a quote are not listed here; search to find one.</p>{% endif %}
+<script>
+(function () {
+  var box = document.querySelector('[data-onsite-search]'), list = document.querySelector('[data-onsite-list]'), none = document.querySelector('[data-onsite-none]');
+  if (!box || !list) return;
+  box.addEventListener('input', function () {
+    var words = box.value.toLowerCase().split(/\s+/).filter(Boolean), shown = 0;
+    list.querySelectorAll('[data-onsite-text]').forEach(function (row) {
+      var text = row.getAttribute('data-onsite-text'), hit = words.every(function (w) { return text.indexOf(w) >= 0; });
+      row.hidden = !hit; if (hit) shown++;
+    });
+    none.hidden = shown > 0;
+  });
+})();
+</script>
 </section>
 {% endblock %}
