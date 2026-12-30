@@ -25,7 +25,7 @@ RGB = re.compile(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)
 NAMED = re.compile(r"(?<![\w-])(white|black)(?![\w-])")
 ACCENT_HUE = 258 / 360          # violet
 # Pages that are light in both looks (the client presentation, a printed proposal): their colors are never flipped
-ALREADY_LIGHT = re.compile(r"(?<![\w-])(client-presentation|proposal-(header|intro|options|option|price|pictures|footer)|presentation-(controls|tabs))(?![\w-])")
+ALREADY_LIGHT = re.compile(r"(?<![\w-])(client-presentation|proposal-(header|intro|options|option|price|pictures|footer|compare)|presentation-(controls|tabs|layout)|compare-[a-z]+)(?![\w-])")
 NEUTRAL_HUE = 250 / 360         # a cool, faintly violet grey
 
 

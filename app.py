@@ -7755,8 +7755,10 @@ def quote_presentation(quote_id):
     if view not in {"with-pricing", "without-pricing"}:
         view = "with-pricing"
     show_obs = request.args.get("obs", "1") != "0"
+    layout = "compare" if request.args.get("layout") == "compare" else "cards"       # 1.110.0: the comparison table, or the options as before
     memory = QuoteMemory.query.filter_by(quote_id=quote.id).first()
-    return render_template("quote_presentation.html", quote=quote, show_pricing=view == "with-pricing", view=view, show_obs=show_obs, memory=memory)
+    return render_template("quote_presentation.html", quote=quote, show_pricing=view == "with-pricing", view=view, show_obs=show_obs, memory=memory,
+                           layout=layout, compare=quote_comparison(quote) if layout == "compare" else None)
 
 
 def set_typed_price(option, price):
@@ -8175,6 +8177,116 @@ TIER_DIFF_CHARS = 300
 def bullet_key(text):
     """A line item as compared between options: lower case, letters and digits only."""
     return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))
+
+
+# 1.110.0 (the user, Dec 30, 2026, with a mockup of a comparison table: "a little switch in the top of present a quote that switched between
+# the current quote view and then this one ... auto catagorize things that we have and include it this way but still keep an option for the
+# current way of seeing quotes"): the options side by side, cheapest on the left, each client line item a row, sorted into groups by its words.
+# Nothing is stored and no AI is asked: it is worked out from the options' line items each time the page opens.
+COMPARE_GROUPS = [      # (title, words), in the order they are drawn; a row goes to the first group in COMPARE_MATCH_ORDER whose words it has
+    ("generator", "Generator and transfer switch", ("generator", "kw", "transfer switch", "ats", "standby", "propane", "gas line", "gas piping",
+                                                    "regulator", "pad", "load shed", "load management", "load control", "soft start", "interlock",
+                                                    "inlet", "smart switch", "rts", "rdt", "rxt", "kohler", "generac")),
+    ("service", "Electrical service and panels", ("panel", "service", "meter", "breaker", "subpanel", "sub panel", "disconnect", "ground", "bond",
+                                                  "feeder", "conduit", "wire", "wiring", "circuit", "outlet", "receptacle", "amp", "trench", "utility")),
+    ("lighting", "Lighting", ("light", "lighting", "fixture", "recessed", "led", "lamp", "dimmer")),
+    ("protection", "Protection and monitoring", ("surge", "monitor", "cellular", "wifi", "wi fi", "smoke", "detector", "cold weather", "heater",
+                                                 "battery", "alarm", "gfci", "afci", "whole home protection")),
+    ("permits", "Permits and inspections", ("permit", "inspection", "inspector", "code", "coordination", "coordinate")),
+    ("warranty", "Warranty and upkeep", ("warranty", "maintenance", "start up", "startup", "registration", "plan", "service visit", "tune",
+                                         "craftsmanship")),
+    ("other", "Also included", ()),
+]
+COMPARE_MATCH_ORDER = ("warranty", "permits", "protection", "generator", "lighting", "service")
+COMPARE_PLAIN = {"install", "installation", "installed", "new", "a", "an", "the", "and", "with", "of", "for", "to", "on", "in", "at", "by", "or",
+                 "provide", "provided", "includes", "include", "including", "furnish", "furnished", "existing", "all", "your", "our", "home",
+                 "one", "per", "as", "is", "be", "from", "up", "into"}
+COMPARE_DIFF_WORDS = 5          # two options' line items are one row when what differs is at most this many words each
+
+
+def _compare_words(text):
+    return [w for w in re.findall(r"[a-z0-9]+", str(text or "").lower())]
+
+
+def compare_group(text):
+    """The group a client line item belongs to, by its words (whole words or phrases, so 'pad' never matches 'padding')."""
+    hay = " " + " ".join(_compare_words(text)) + " "
+    words = {key: words for key, _, words in COMPARE_GROUPS}
+    for key in COMPARE_MATCH_ORDER:
+        if any(" " + " ".join(_compare_words(w)) + end in hay for w in words[key] for end in (" ", "s ", "es ")):
+            return key
+    return "other"
+
+
+def _compare_tokens(text):
+    """The line item's words as written (for drawing), each with its compared form."""
+    return [(tok, tok.lower().strip(".,;:()")) for tok in str(text or "").split()]
+
+
+def _variant_of(row, text):
+    """True when `text` is the same thing as the row's line items with a few words different (e.g. a preformed pad / a custom pad)."""
+    words = set(_compare_words(text)) - COMPARE_PLAIN
+    common = row["common"] & words
+    if len(common) < 2:
+        return False
+    for other in row["texts"] + [text]:
+        own = set(_compare_words(other)) - COMPARE_PLAIN
+        if len(own - common) > COMPARE_DIFF_WORDS or len(common) < 0.5 * len(own):
+            return False
+    return True
+
+
+def quote_comparison(quote):
+    """{options: [option, …] cheapest first, groups: [{title, rows: [{label, cells: [None | True | 'words']}]}]}.
+    A line item every option has word for word is a check in each column; one written a few words differently on some options
+    (a preformed / custom pad, 1 year / 3 years of maintenance) is one row whose cells say that option's own words; an option
+    without it says Not included. The craftsmanship warranty is a row every option has."""
+    options = [o for o in quote.options]
+    n = len(options)
+    rows = []
+    by_key = {}
+    for col in sorted(range(n), key=lambda i: -i):       # the top option first: it has the most, and its order leads
+        option = options[col]
+        items = [b for b in option.bullets if b and "craftsmanship warrant" not in str(b).lower()] + list(option.info_lines)
+        for text in items:
+            text = professionalize_scope_bullet(str(text).strip())
+            key = bullet_key(text)
+            if not key:
+                continue
+            row = by_key.get(key)
+            if row is None or col in row["by_col"]:
+                row = next((r for r in rows if col not in r["by_col"] and _variant_of(r, text)), None)
+            if row is None:
+                row = {"texts": [], "common": set(_compare_words(text)) - COMPARE_PLAIN, "by_col": {}, "first": text}
+                rows.append(row)
+            row["texts"].append(text)
+            row["common"] &= set(_compare_words(text)) - COMPARE_PLAIN
+            row["by_col"][col] = text
+            by_key.setdefault(key, row)
+    groups = {key: [] for key, _, _ in COMPARE_GROUPS}
+    for row in rows:
+        same = len({bullet_key(t) for t in row["texts"]}) == 1
+        if same:
+            label = row["first"]
+            cells = [True if c in row["by_col"] else None for c in range(n)]
+        else:
+            kept = [tok for tok, low in _compare_tokens(row["first"]) if low in row["common"] or (low in COMPARE_PLAIN and low)]
+            while kept and kept[-1].lower().strip(".,;:()") in COMPARE_PLAIN:
+                kept.pop()
+            while kept and kept[0].lower().strip(".,;:()") in COMPARE_PLAIN - {"new"}:
+                kept.pop(0)
+            label = " ".join(kept).strip(" ,;:-")
+            label = label[:1].upper() + label[1:]
+            cells = []
+            for c in range(n):
+                text = row["by_col"].get(c)
+                if text is None:
+                    cells.append(None); continue
+                own = [tok for tok, low in _compare_tokens(text) if low and low not in row["common"] and low not in COMPARE_PLAIN]
+                cells.append(" ".join(own).strip(" ,;:-") or True)
+        groups[compare_group(label + " " + " ".join(row["texts"]))].append({"label": label, "cells": cells})
+    groups["warranty"].append({"label": WARRANTY_LINE, "cells": [True] * n})
+    return {"options": options, "groups": [{"key": key, "title": title, "rows": groups[key]} for key, title, _ in COMPARE_GROUPS if groups[key]]}
 
 
 def _client_bullets(option):

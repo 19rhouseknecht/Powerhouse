@@ -754,3 +754,14 @@ Sales → Onsite Checklist (`onsite_checklist`) has a search box (`[data-onsite-
 (`data-onsite-text`: number, title, client, company, address; every word must match); Enter (`?q=`) searches every open job in SQL (job number
 with or without #, title, job street and town, client's first / last name, company, street), never a completed, declined or archived one,
 at most `ONSITE_SEARCH_MAX`. `tests/test_onsite_search.py`.
+
+## Options side by side on Present a quote (1.110.0, the user, Dec 30, 2026, with a comparison-table mockup: "a little switch in the top of present a quote that switched between the current quote view and then this one ... auto catagorize things that we have ... but still keep an option for the current way of seeing quotes")
+The presentation's controls have **Options · Side by side** (`?layout=compare`; the pricing and Observations switches keep it). Options is the page
+as before and stays the default. Side by side is `_quote_compare.html` from `quote_comparison(quote)`, worked out each time the page opens (nothing
+stored, no AI): columns are the options cheapest first, rows are the client line items (bullets and information lines through
+`professionalize_scope_bullet`); the same line item is one row of checks; one written a few words differently on some options (`_variant_of`:
+at least 2 shared telling words, at most `COMPARE_DIFF_WORDS` different each) is one row labelled with the shared words, each cell that option's
+own words (preformed / custom concrete, 1 year / 3 years); an option without it reads Not included; `WARRANTY_LINE` is a row every option has.
+Rows go into `COMPARE_GROUPS` by whole words (`compare_group`, tried in `COMPARE_MATCH_ORDER`: warranty and permits before the generator, so a
+generator warranty is upkeep), else "Also included". Tapping an option's name highlights its column in the browser only. It stays light in
+both looks (`tools/build_modern_css.py` `ALREADY_LIGHT`). `tests/test_quote_compare.py`.
