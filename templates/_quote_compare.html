@@ -1,0 +1,29 @@
+{# 1.110.0: the options side by side (quote_comparison): cheapest on the left, each client line item a row, grouped by what it is. #}
+{% set n = compare.options|length %}
+<section class="proposal-compare" data-compare style="--compare-cols: {{ n }}" aria-label="The options side by side">
+  <div class="compare-scroll"><div class="compare-grid">
+    <div class="compare-corner">What's included</div>
+    {% for option in compare.options %}<div class="compare-plan" data-compare-col="{{ loop.index0 }}" tabindex="0" role="button" aria-pressed="false" title="Point this option out (nothing is saved)"><h2>{{ option.tier }}</h2>{% if show_pricing %}<div class="compare-price">{% if option.has_missing_price %}Pricing pending{% else %}${{ '{:,.2f}'.format(option.client_total) }}<small>Total investment</small>{% endif %}</div>{% endif %}</div>{% endfor %}
+    {% for group in compare.groups %}<div class="compare-group" data-compare-group="{{ group.key }}">{{ group.title }}</div>
+      {% for row in group.rows %}<div class="compare-label">{{ row.label }}</div>{% for cell in row.cells %}<div class="compare-cell" data-compare-col="{{ loop.index0 }}">{% if cell is sameas true %}<span class="compare-yes" aria-label="Included">✓</span>{% elif cell %}<span class="compare-detail"><span class="compare-yes" aria-hidden="true">✓</span>{{ cell }}</span>{% else %}<span class="compare-no">Not included</span>{% endif %}</div>{% endfor %}{% endfor %}
+    {% endfor %}
+  </div></div>
+  <p class="compare-note">Tap an option's name to point it out while you talk it through. Nothing is saved or sent.</p>
+</section>
+<script>
+(function () {
+  var box = document.querySelector('[data-compare]'); if (!box) return;
+  function pick(col) {
+    var same = box.querySelector('.compare-plan.is-picked[data-compare-col="' + col + '"]');
+    box.querySelectorAll('.is-picked').forEach(function (el) { el.classList.remove('is-picked'); });
+    box.querySelectorAll('.compare-plan').forEach(function (el) { el.setAttribute('aria-pressed', 'false'); });
+    if (same) return;
+    box.querySelectorAll('[data-compare-col="' + col + '"]').forEach(function (el) { el.classList.add('is-picked'); });
+    box.querySelector('.compare-plan[data-compare-col="' + col + '"]').setAttribute('aria-pressed', 'true');
+  }
+  box.querySelectorAll('.compare-plan').forEach(function (el) {
+    el.addEventListener('click', function () { pick(el.getAttribute('data-compare-col')); });
+    el.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(el.getAttribute('data-compare-col')); } });
+  });
+})();
+</script>
