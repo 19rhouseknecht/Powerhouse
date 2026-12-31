@@ -765,3 +765,12 @@ own words (preformed / custom concrete, 1 year / 3 years); an option without it 
 Rows go into `COMPARE_GROUPS` by whole words (`compare_group`, tried in `COMPARE_MATCH_ORDER`: warranty and permits before the generator, so a
 generator warranty is upkeep), else "Also included". Tapping an option's name highlights its column in the browser only. It stays light in
 both looks (`tools/build_modern_css.py` `ALREADY_LIGHT`). `tests/test_quote_compare.py`.
+
+## A recommended number of options in the setup popup (1.111.0, the user, Dec 31, 2026: "when i ask in the beginning of the quote how many options, thats assuming it doesnt have a recommended number based on the description (if i out right say it) or based on the on site checklist. provide a recommended number to select")
+The setup popup's How many options opens on `recommended_option_count(job, quote)` and says why ("Recommended: 4 options because …"); the person
+can change it, and nothing is decided until Confirm. Rules only, no AI, in order: a count written outright (`STATED_COUNT`: "three options",
+"2 choices", digits or `COUNT_WORDS`) in the job's description, then in the site visit's notes; options the description spells out one by one
+(`SPELLED_BULLET` ○ sub-bullets, or `SPELLED_NAMED` "Option 1:" / "Option B -"; at least 2); for a residential quote the site visit's ticked
+checklist items plus top sellers: the first option, then one more for every `VISIT_STEP_THINGS` (2..6). Nothing to go on: no line, the old
+default. Switching to Residential goes back to the recommendation (`data-setup-recommend`), Commercial still suggests 1.
+`tests/test_setup_recommend.py`.
