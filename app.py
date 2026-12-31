@@ -5647,6 +5647,47 @@ def quote_needs_setup(quote):
     return quote.status == "draft" and quote.setup_confirmed_at is None and not quote.options
 
 
+# 1.111.0 (the user, Dec 31, 2026: "when i ask in the beginning of the quote how many options ... provide a recommended number to select",
+# from the description "if i out right say it" or from the on site checklist): worked out by rules when the popup opens, no AI.
+COUNT_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+STATED_COUNT = re.compile(r"\b(\d{1,2}|" + "|".join(COUNT_WORDS) + r")\s+(?:different\s+|separate\s+|total\s+|price\s+)?(?:options|choices|tiers|packages)\b", re.I)
+SPELLED_BULLET = re.compile(r"[○◦]")
+SPELLED_NAMED = re.compile(r"\boption\s*(?:#\s*)?(\d{1,2}|[a-h])\b\s*[:\-–—)]", re.I)
+VISIT_STEP_THINGS = 2            # each option up adds at least two things (OPTIONS_APART_MIN)
+
+
+def recommended_option_count(job, quote):
+    """(number, why) or None. In order: a number of options the office wrote outright (the job's description, then the site visit's notes);
+    options the description spells out one by one (○ sub-bullets, "Option 1:", "Option B -"); for a residential quote, the site visit's
+    checklist: what it ticked and the top sellers picked are what the options are built from, so the first option plus one more for every two."""
+    visit = OnsiteInspection.query.filter_by(job_id=job.id).order_by(OnsiteInspection.updated_at.desc()).first()
+    texts = [("the job's description", job.description or "")]
+    if visit:
+        texts.append(("the site visit", " ".join([visit.client_wants or "", visit.client_priorities or "", visit.observations or "", visit.challenges or ""])))
+    for where, text in texts:
+        for match in STATED_COUNT.finditer(text):
+            word = match.group(1).lower()
+            number = COUNT_WORDS.get(word) or (int(word) if word.isdigit() else 0)
+            if MIN_OPTIONS <= number <= MAX_OPTIONS:
+                return number, f"{where} asks for {number} option{'' if number == 1 else 's'}"
+    description = job.description or ""
+    spelled = len(SPELLED_BULLET.findall(description))
+    named = len({m.group(1).lower() for m in SPELLED_NAMED.finditer(description)})
+    spelled = max(spelled, named)
+    if 2 <= spelled <= MAX_OPTIONS:
+        return spelled, f"the job's description spells out {spelled} options"
+    if visit and quote.kind != "commercial":
+        things = visit.checked_count + len(visit.top_sellers)
+        if things:
+            number = max(2, min(6, 1 + things // VISIT_STEP_THINGS))
+            return number, (f"the site visit ticked {things} thing{'' if things == 1 else 's'} to build options from: "
+                            f"the first option, then one more for every {VISIT_STEP_THINGS}")
+    return None
+
+
+app.jinja_env.globals["recommended_option_count"] = recommended_option_count
+
+
 SETUP_FIRST = "Confirm Residential or Commercial and how many options first."
 app.jinja_env.globals["quote_needs_setup"] = quote_needs_setup
 

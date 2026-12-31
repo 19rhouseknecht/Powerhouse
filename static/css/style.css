@@ -2926,3 +2926,5 @@ dialog.older-version h2 { color:#e0a03c; letter-spacing:.02em; }
 .compare-plan.is-picked { box-shadow:inset 0 3px #ea7a2a; }
 .compare-note { margin:9px 2px 0; color:#78716c; font-size:11px; }
 @media print { .compare-note { display:none; } .compare-scroll { box-shadow:none; overflow:visible; } .compare-grid { min-width:0; } .compare-label, .compare-cell { break-inside:avoid; } }
+/* 1.111.0: the setup popup's recommended number of options */
+.quote-setup-recommend { margin:-8px 0 16px; padding:9px 12px; border-radius:8px; background:rgba(244,166,35,.1); border:1px solid rgba(244,166,35,.3); font-size:12px; line-height:1.45; }
